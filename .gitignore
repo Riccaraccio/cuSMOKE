@@ -1,0 +1,21 @@
+# Build trees
+build*/
+CMakeUserPresets.json
+compile_commands.json
+
+# Binaries and objects
+*.o
+*.a
+*.so
+a.out
+
+# Profiler output
+*.nsys-rep
+*.ncu-rep
+*.sqlite
+*.qdrep
+
+# Editors
+.vscode/
+.idea/
+*.swp

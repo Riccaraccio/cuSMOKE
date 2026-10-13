@@ -1,0 +1,55 @@
+# cuSMOKE — GPU batch chemistry for OpenSMOKE++ (Phase 1: standalone library)
+#
+# Configure (always point CMake at the toolkit explicitly; it cannot see shell aliases):
+#   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+#         -DCMAKE_CUDA_COMPILER=/usr/local/cuda-12.6/bin/nvcc
+#   cmake --build build -j
+#   ctest --test-dir build --output-on-failure
+#
+# Other GPUs: override the architecture list, e.g.
+#   -DCMAKE_CUDA_ARCHITECTURES="75;80-real;86-real;89-real;90"   (guide ch. 13)
+cmake_minimum_required(VERSION 3.24)
+project(cuSMOKE LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+# --- CUDA: enable *before* any target is created (guide ch. 12 §2.2) ---------
+# Phase 1 is a standalone GPU library, so CUDA is required here. The optional
+# backend switch (OPENSMOKE_USE_CUDA) belongs in the flame solver's build.
+if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)       # a -D on the command line wins
+  set(CMAKE_CUDA_ARCHITECTURES 75)             # reference machine: GTX 1650 Ti
+endif()
+enable_language(CUDA)
+find_package(CUDAToolkit REQUIRED)
+set(CMAKE_CUDA_RUNTIME_LIBRARY Static)         # depend on the driver only
+set(CMAKE_CUDA_STANDARD 17)
+set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+
+# Catch the silent fallback to Ubuntu's /usr/bin/nvcc (guide ch. 12 §2.3).
+message(STATUS "cuSMOKE: nvcc ${CMAKE_CUDA_COMPILER_VERSION} at ${CMAKE_CUDA_COMPILER}")
+message(STATUS "cuSMOKE: CUDA architectures ${CMAKE_CUDA_ARCHITECTURES}")
+
+# Flags shared by every cuSMOKE target. Never add --use_fast_math here (ch. 5).
+add_library(cusmoke_flags INTERFACE)
+target_compile_options(cusmoke_flags INTERFACE
+    $<$<COMPILE_LANGUAGE:CUDA>:-lineinfo>
+    $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra>)
+target_include_directories(cusmoke_flags INTERFACE ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(cusmoke_flags INTERFACE CUDA::cudart_static)
+
+# TODO(M1.1+): add_library(cusmoke ...) once src/ has sources, linking cusmoke_flags.
+
+# --- Tests --------------------------------------------------------------------
+enable_testing()
+
+add_executable(test_smoke tests/test_smoke.cu)
+target_link_libraries(test_smoke PRIVATE cusmoke_flags)
+add_test(NAME smoke COMMAND test_smoke)
+
+# TODO(M1.1): add_executable(test_roundtrip tests/test_roundtrip.cu) + add_test(...)
