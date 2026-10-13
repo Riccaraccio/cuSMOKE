@@ -26,6 +26,10 @@ if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)       # a -D on the command line wins
   set(CMAKE_CUDA_ARCHITECTURES 75)             # reference machine: GTX 1650 Ti
 endif()
 enable_language(CUDA)
+# Put -I flags directly in compile_commands.json instead of an nvcc
+# --options-file, which clangd cannot read. Must come after enable_language,
+# which sets it to ON for nvcc.
+set(CMAKE_CUDA_USE_RESPONSE_FILE_FOR_INCLUDES OFF)
 find_package(CUDAToolkit REQUIRED)
 set(CMAKE_CUDA_RUNTIME_LIBRARY Static)         # depend on the driver only
 set(CMAKE_CUDA_STANDARD 17)
@@ -43,7 +47,11 @@ target_compile_options(cusmoke_flags INTERFACE
 target_include_directories(cusmoke_flags INTERFACE ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(cusmoke_flags INTERFACE CUDA::cudart_static)
 
-# TODO(M1.1+): add_library(cusmoke ...) once src/ has sources, linking cusmoke_flags.
+add_library(cusmoke STATIC src/BatchState.cu)
+target_link_libraries(cusmoke PUBLIC cusmoke_flags)
+# Internal headers (BatchState.cuh, ...). PRIVATE: they include CUDA headers and
+# are not part of the CUDA-free public interface in include/cusmoke/.
+target_include_directories(cusmoke PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
 # --- Tests --------------------------------------------------------------------
 enable_testing()
@@ -52,4 +60,9 @@ add_executable(test_smoke tests/test_smoke.cu)
 target_link_libraries(test_smoke PRIVATE cusmoke_flags)
 add_test(NAME smoke COMMAND test_smoke)
 
-# TODO(M1.1): add_executable(test_roundtrip tests/test_roundtrip.cu) + add_test(...)
+# M1.1: host -> device -> kernel -> host round trip through BatchState/BatchView.
+# Tests the internal classes directly, so it also sees src/.
+add_executable(test_roundtrip tests/test_roundtrip.cu)
+target_link_libraries(test_roundtrip PRIVATE cusmoke)
+target_include_directories(test_roundtrip PRIVATE ${PROJECT_SOURCE_DIR}/src)
+add_test(NAME roundtrip COMMAND test_roundtrip)
