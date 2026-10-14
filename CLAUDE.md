@@ -1,8 +1,15 @@
 # cuSMOKE
 
 Standalone CUDA library for batched chemistry: many states `(T, P, Y[Ns])` in,
-species formation rates and heat release out. Validated against OpenSMOKE++ and
-benchmarked against its CPU OpenMP sweep.
+species formation rates and heat release out (Phase 1), then batched stiff
+integration of many batch reactors with SUNDIALS CVODE (Phase 3). Consumers, in
+order: the premixed flame 1D (Phase 2), a GPU batch reactor (Phase 3), and the
+Basilisk chemistry step through a C API (Phase 4). Validated against OpenSMOKE++ and benchmarked against
+its CPU OpenMP sweep. Roadmap: `~/CUDA_SUMMER_PROJECT_PLAN.md`.
+
+The user writes the CUDA kernels; this project is for learning. Plumbing (parsers,
+CPU references, harnesses, scripts, the C API) may be written on request. Don't
+write finished kernels for milestone deliverables; review and explain instead.
 
 ## Build and test
 

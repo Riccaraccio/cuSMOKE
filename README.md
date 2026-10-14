@@ -1,8 +1,17 @@
 # cuSMOKE
 
-GPU batch chemistry for the OpenSMOKE++ suite: given many states `(T, P, Y[Ns])`,
-compute species formation rates and heat release on the GPU, validated against
-OpenSMOKE++ and benchmarked against the CPU OpenMP sweep.
+GPU batch chemistry for the OpenSMOKE++ suite. Given many states `(T, P, Y[Ns])`,
+cuSMOKE computes species formation rates and heat release on the GPU (Phase 1).
+It then integrates many stiff batch reactors over a time step with SUNDIALS
+CVODE (Phase 3). Results are validated against OpenSMOKE++ and benchmarked
+against the CPU OpenMP sweep.
+
+Consumers, in planned order:
+- the premixed laminar flame 1D, with GPU chemistry in its RHS (Phase 2) and later its Jacobian;
+- a GPU batch reactor (`cuSMOKE_BatchReactor`, Phase 3);
+- the chemistry step of the OpenSMOKE cases in Basilisk, through a C API (Phase 4).
+
+The roadmap is `~/CUDA_SUMMER_PROJECT_PLAN.md`.
 
 Status: Phase 1, milestone M1.1 (data contract and layout).
 
