@@ -72,10 +72,12 @@ pinned (`cudaMallocHost`) for `cudaMemcpyAsync` on a stream (guide ch. 14).
 
 # Mechanism tables (M1.2)
 
-Implemented in `src/MechanismView.cuh` / `src/MechanismView.cu`; filled from
-OpenSMOKE++ by `src/opensmoke/MechanismFromOpenSMOKE.h`; checked by
-`tests/test_mechload.cu` (round trip of every table, plus the adapter against
-OpenSMOKE++'s public interface).
+Host input `src/MechanismTables.h`; device side `src/MechanismView.cuh` /
+`src/MechanismView.cu`; filled from OpenSMOKE++ by the header-only adapter
+`src/opensmoke/MechanismFromOpenSMOKE.h`. Checked by `tests/test_mechanism.cpp`
+(hand-written mechanism: round trip and every validation rule, no OpenSMOKE++)
+and `tests/test_mechload.cpp` (real mechanisms: round trip of every table, plus
+the adapter against OpenSMOKE++'s public interface).
 
 ## Ownership
 

@@ -23,7 +23,7 @@ ctest --test-dir build -R roundtrip --output-on-failure   # one test, by CTest n
 ```
 
 Run `ctest` after every change. Each test executable returns non-zero on failure.
-Configure needs OpenSMOKE++ (`-DOpenSMOKEpp_ROOT=...` or the env var of that name), Eigen3 and Boost (filesystem, regex); the `opensmoke` INTERFACE target carries them, for tests only.
+With `CUSMOKE_WITH_OPENSMOKE=ON` (the default), configure needs OpenSMOKE++ (`-DOpenSMOKEpp_ROOT=...` or the env var of that name), Eigen3 and Boost (filesystem, regex); the `opensmoke` INTERFACE target carries them. `-DCUSMOKE_WITH_OPENSMOKE=OFF` builds the core library and the OpenSMOKE++-free tests only.
 The default architecture is `75`; pass `-DCMAKE_CUDA_ARCHITECTURES="..."` for other GPUs.
 The configure step prints `cuSMOKE: nvcc <version> at <path>`; check it to confirm which toolkit was picked up.
 
@@ -38,8 +38,9 @@ The configure step prints `cuSMOKE: nvcc <version> at <path>`; check it to confi
   Kernels receive a `BatchView`, a trivially copyable struct of raw pointers and sizes, passed by value.
 - `ld` is `n` rounded up to a multiple of 32. Padding states `n..ld-1` hold a benign valid state (T = 1000 K, P = 1 atm, Y = 1/ns), so kernels may compute them without producing inf/NaN.
   Compute device indices in `size_t` (`k*ld + s` overflows `int` at CRECK scale).
-- `Mechanism` (`src/MechanismView.cuh`) owns one device allocation holding all mechanism tables (Arrhenius, stoichiometry CSR, third body, falloff, PLOG) at 256-byte-aligned byte offsets; kernels receive a `MechanismView`. Layout and conventions: `docs/layout.md`.
-  `src/opensmoke/MechanismFromOpenSMOKE.h` (`tables_from_opensmoke`) is the only code that includes OpenSMOKE++; for now it is header-only and included by the tests.
+- `Mechanism` (`src/MechanismView.cuh`) takes a `MechanismTables` (`src/MechanismTables.h`, CUDA-free host vectors) and owns one device allocation holding all mechanism tables (Arrhenius, stoichiometry CSR, third body, falloff, PLOG) at 256-byte-aligned byte offsets; kernels receive a `MechanismView`. Layout and conventions: `docs/layout.md`.
+- `src/opensmoke/MechanismFromOpenSMOKE.h` (`tables_from_opensmoke`, target `cusmoke_opensmoke`) is the only code that includes OpenSMOKE++, and must stay header-only: OpenSMOKE++ defines non-inline functions in its headers, so only one translation unit per executable may include it.
+  Code that includes OpenSMOKE++ is host-only `.cpp`; device code it needs goes in a separate `.cu` (see `tests/test_mechload.cpp` + `tests/table_check.cu`).
 - `CUDA_CHECK` lives in `src/cuCommon.cuh`.
 - `tests/kinetics/<mech>/` holds mechanism inputs (CHEMKIN `.CKI`/`.TMD`/`.TRA`, `input.dic`) and the OpenSMOKE++ preprocessor output in `kinetics-compiled/` (`kinetics.xml`, `reaction_names.xml`).
 

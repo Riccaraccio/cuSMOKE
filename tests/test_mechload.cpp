@@ -1,4 +1,6 @@
 // M1.2: mechanism tables host -> device -> copy kernel -> host, compared bit for bit.
+// Host-only translation unit (OpenSMOKE++ may be included in only one per
+// executable); the copy kernel lives in table_check.cu.
 // Loads the mechanism with OpenSMOKE++ (folder given as argv[1] by CMake), builds
 // MechanismTables with the adapter, uploads through Mechanism, and checks:
 //   1. every table survives the round trip, read through the view's pointers;
@@ -8,74 +10,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <cstring>
 #include <string>
 #include <vector>
-#include <cuda_runtime.h>
-#include "cuCommon.cuh"
-#include "MechanismView.cu"
-#include "opensmoke/MechanismFromOpenSMOKE.h"
-
-// --- Round trip -----------------------------------------------------------------
-
-// Copies one table. A grid-stride loop, so any grid covers any length.
-template <typename T>
-__global__ void copy_table(const T* __restrict__ src, T* __restrict__ dst, int n) {
-  const int stride = gridDim.x * blockDim.x;
-  for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += stride)
-    dst[i] = src[i];
-}
-
-template <typename T>
-static std::vector<T> download(const T* d, std::size_t n) {
-  std::vector<T> h(n);
-  if (n > 0)
-    CUDA_CHECK(cudaMemcpy(h.data(), d, n * sizeof(T), cudaMemcpyDeviceToHost));
-  return h;
-}
-
-// Bit for bit: a copy must preserve every byte (including -0.0 and NaN payloads,
-// which == would not distinguish). Prints the first differing index.
-template <typename T>
-static bool same(const char* name, const std::vector<T>& got, const std::vector<T>& want) {
-  std::size_t i = 0;
-  while (i < got.size() && i < want.size() && std::memcmp(&got[i], &want[i], sizeof(T)) == 0)
-    ++i;
-  if (i == got.size() && i == want.size())
-    return true;
-  std::fprintf(stderr, "FAIL %s: differs at index %zu (sizes %zu, expected %zu)\n",
-               name, i, got.size(), want.size());
-  return false;
-}
-
-// Copies the device table that the view hands to kernels into a fresh buffer
-// with a kernel, downloads it, and compares it with the host table.
-template <typename T>
-static bool round_trip(const char* name, const T* d_table, const std::vector<T>& want) {
-  const std::size_t n = want.size();
-  if (n == 0)
-    return true;
-  T* d_out = nullptr;
-  CUDA_CHECK(cudaMalloc(&d_out, n * sizeof(T)));
-  const int threads = 128;
-  copy_table<<<static_cast<int>((n + threads - 1) / threads), threads>>>(d_table, d_out,
-                                                                         static_cast<int>(n));
-  CUDA_CHECK(cudaGetLastError());
-  const bool ok = same(name, download(d_out, n), want);
-  CUDA_CHECK(cudaFree(d_out));
-  return ok;
-}
-
-static bool same_count(const char* name, int got, std::size_t want) {
-  if (got >= 0 && static_cast<std::size_t>(got) == want)
-    return true;
-  std::fprintf(stderr, "FAIL view.%s = %d, expected %zu\n", name, got, want);
-  return false;
-}
+#include "MechanismView.cuh"
+#include "table_check.h"
+#include "opensmoke/MechanismFromOpenSMOKE.h"  // the only OpenSMOKE++ include in this executable
 
 // --- Cross-checks against OpenSMOKE++ ---------------------------------------------
 
-static bool close(const char* what, std::size_t i, double got, double want, double rtol) {
+static bool agrees(const char* what, std::size_t i, double got, double want, double rtol) {
   if (std::fabs(got - want) <= rtol * std::max(1., std::fabs(want)))
     return true;
   std::fprintf(stderr, "FAIL %s [%zu]: %.17g, OpenSMOKE++ %.17g\n", what, i, got, want);
@@ -96,9 +39,9 @@ static bool cross_check(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
   bool ok = true;
 
   for (int r = 0; r < t.nr; ++r) {
-    ok &= close("lnA", r, t.lnA[r], std::log(kin.A(r)), 1e-14);
-    ok &= close("beta", r, t.beta[r], kin.Beta(r), 0.);
-    ok &= close("EoverR", r, t.EoverR[r], kin.E_over_R(r), 0.);
+    ok &= agrees("lnA", r, t.lnA[r], std::log(kin.A(r)), 1e-14);
+    ok &= agrees("beta", r, t.beta[r], kin.Beta(r), 0.);
+    ok &= agrees("EoverR", r, t.EoverR[r], kin.E_over_R(r), 0.);
   }
 
   std::vector<int> rev;
@@ -114,7 +57,7 @@ static bool cross_check(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
     ok &= same_list("tb_idx", std::vector<int>(t.tb_idx.begin() + t.tb_ptr[i],
                                                t.tb_idx.begin() + t.tb_ptr[i + 1]), sp);
     for (int j = t.tb_ptr[i]; j < t.tb_ptr[i + 1]; ++j)
-      ok &= close("tb_eff", j, t.tb_eff[j] + 1., kin.ThirdBody(t.tb_rxn[i], t.tb_idx[j]), 1e-15);
+      ok &= agrees("tb_eff", j, t.tb_eff[j] + 1., kin.ThirdBody(t.tb_rxn[i], t.tb_idx[j]), 1e-15);
   }
 
   // Falloff: lists, species, efficiencies, k_inf.
@@ -124,10 +67,10 @@ static bool cross_check(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
     ok &= same_list("fo_idx", std::vector<int>(t.fo_idx.begin() + t.fo_ptr[i],
                                                t.fo_idx.begin() + t.fo_ptr[i + 1]), sp);
     for (int j = t.fo_ptr[i]; j < t.fo_ptr[i + 1]; ++j)
-      ok &= close("fo_eff", j, t.fo_eff[j] + 1., kin.ThirdBody(t.fo_rxn[i], t.fo_idx[j]), 1e-15);
-    ok &= close("fo_lnA", i, t.fo_lnA[i], std::log(kin.A_falloff_inf(i)), 1e-14);
-    ok &= close("fo_beta", i, t.fo_beta[i], kin.Beta_falloff_inf(i), 0.);
-    ok &= close("fo_EoverR", i, t.fo_EoverR[i], kin.E_over_R_falloff_inf(i), 0.);
+      ok &= agrees("fo_eff", j, t.fo_eff[j] + 1., kin.ThirdBody(t.fo_rxn[i], t.fo_idx[j]), 1e-15);
+    ok &= agrees("fo_lnA", i, t.fo_lnA[i], std::log(kin.A_falloff_inf(i)), 1e-14);
+    ok &= agrees("fo_beta", i, t.fo_beta[i], kin.Beta_falloff_inf(i), 0.);
+    ok &= agrees("fo_EoverR", i, t.fo_EoverR[i], kin.E_over_R_falloff_inf(i), 0.);
   }
 
   // PLOG: at each pressure level the interpolation weight is zero, so OpenSMOKE++'s
@@ -145,7 +88,7 @@ static bool cross_check(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
       double k = 0.;
       for (int s = t.plog_lev_ptr[l]; s < t.plog_lev_ptr[l + 1]; ++s)
         k += std::exp(t.plog_lnA[s] + t.plog_beta[s] * std::log(T) - t.plog_EoverR[s] / T);
-      ok &= close("PLOG k at level", l, k, kin.KArrhenius()[t.plog_rxn[i]], 1e-12 * k);
+      ok &= agrees("PLOG k at level", l, k, kin.KArrhenius()[t.plog_rxn[i]], 1e-12 * k);
     }
 
   return ok;

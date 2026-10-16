@@ -1,8 +1,11 @@
 #pragma once
 // OpenSMOKE++ -> MechanismTables (optional adapter; the only cuSMOKE code that
-// includes OpenSMOKE++). Header-only for now; it becomes the cusmoke_opensmoke
-// library (a .cpp built by the host compiler) once CMake has the
-// CUSMOKE_WITH_OPENSMOKE option.
+// includes OpenSMOKE++). Needs CUSMOKE_WITH_OPENSMOKE (the cusmoke_opensmoke
+// CMake target).
+//
+// Header-only on purpose: OpenSMOKE++ defines non-inline functions in its
+// headers, so only ONE translation unit per executable may include it. Include
+// this header from that translation unit (a host .cpp; there is no CUDA here).
 //
 // Sources: stoichiometry and the reversible list from the KineticsMap; kinetic
 // parameters from kinetics.xml, parsed exactly as KineticsMap_CHEMKIN and
@@ -12,11 +15,12 @@
 // Throws std::runtime_error for features the GPU tables do not represent yet,
 // instead of producing wrong rates silently.
 
-#include "MechanismView.cuh"
+#include "MechanismTables.h"
 #include "OpenSMOKEpp"
 #include "maps/Maps_CHEMKIN"
 
 #include <algorithm>
+#include <cmath>
 #include <sstream>
 #include <stdexcept>
 #include <string>

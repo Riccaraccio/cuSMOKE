@@ -47,27 +47,49 @@ target_compile_options(cusmoke_flags INTERFACE
 target_include_directories(cusmoke_flags INTERFACE ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(cusmoke_flags INTERFACE CUDA::cudart_static)
 
-add_library(cusmoke STATIC src/BatchState.cu)
+add_library(cusmoke STATIC src/BatchState.cu src/MechanismView.cu)
 target_link_libraries(cusmoke PUBLIC cusmoke_flags)
 # Internal headers (BatchState.cuh, ...). PRIVATE: they include CUDA headers and
 # are not part of the CUDA-free public interface in include/cusmoke/.
 target_include_directories(cusmoke PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
-# --- OpenSMOKE++ (CPU reference, tests only) ---------------------------------
-# Header-only from the library's point of view: point -DOpenSMOKEpp_ROOT (or the
+# --- OpenSMOKE++ adapter (optional) -------------------------------------------
+# The core library never depends on OpenSMOKE++. With the option ON, the
+# header-only adapter src/opensmoke/MechanismFromOpenSMOKE.h and the tests that
+# use OpenSMOKE++ as reference are available. Point -DOpenSMOKEpp_ROOT (or the
 # environment variable of the same name) at the checkout containing source/.
-find_path(OpenSMOKEpp_INCLUDE_DIR OpenSMOKE_Definitions.h
-          HINTS ${OpenSMOKEpp_ROOT} ENV OpenSMOKEpp_ROOT
-          PATH_SUFFIXES source REQUIRED)
-find_package(Eigen3 REQUIRED NO_MODULE)
-find_package(Boost REQUIRED COMPONENTS filesystem regex)
-message(STATUS "cuSMOKE: OpenSMOKE++ headers at ${OpenSMOKEpp_INCLUDE_DIR}")
+option(CUSMOKE_WITH_OPENSMOKE "Build the OpenSMOKE++ adapter and reference tests" ON)
+if(CUSMOKE_WITH_OPENSMOKE)
+  find_path(OpenSMOKEpp_INCLUDE_DIR OpenSMOKE_Definitions.h
+            HINTS ${OpenSMOKEpp_ROOT} ENV OpenSMOKEpp_ROOT
+            PATH_SUFFIXES source)
+  if(NOT OpenSMOKEpp_INCLUDE_DIR)
+    message(FATAL_ERROR "cuSMOKE: OpenSMOKE++ not found. Set OpenSMOKEpp_ROOT to the "
+                        "checkout containing source/, or configure with "
+                        "-DCUSMOKE_WITH_OPENSMOKE=OFF.")
+  endif()
+  find_package(Eigen3 REQUIRED NO_MODULE)
+  find_package(Boost REQUIRED COMPONENTS filesystem regex)
+  message(STATUS "cuSMOKE: OpenSMOKE++ headers at ${OpenSMOKEpp_INCLUDE_DIR}")
 
-add_library(opensmoke INTERFACE)
-# SYSTEM: silence warnings from OpenSMOKE++/Eigen/Boost headers.
-target_include_directories(opensmoke SYSTEM INTERFACE ${OpenSMOKEpp_INCLUDE_DIR})
-target_link_libraries(opensmoke INTERFACE Eigen3::Eigen Boost::headers
-                      Boost::filesystem Boost::regex)
+  add_library(opensmoke INTERFACE)
+  # SYSTEM: silence warnings from OpenSMOKE++/Eigen/Boost headers.
+  target_include_directories(opensmoke SYSTEM INTERFACE ${OpenSMOKEpp_INCLUDE_DIR})
+  target_link_libraries(opensmoke INTERFACE Eigen3::Eigen Boost::headers
+                        Boost::filesystem Boost::regex)
+  # TransportPropertiesMap_CHEMKIN::Test trips -Wmaybe-uninitialized, reported
+  # at an inlined libstdc++ location that SYSTEM does not cover.
+  target_compile_options(opensmoke INTERFACE
+                         $<$<COMPILE_LANGUAGE:CXX>:-Wno-maybe-uninitialized>)
+
+  # Header-only on purpose: OpenSMOKE++ defines non-inline functions in its
+  # headers, so it may be included in only one translation unit per executable
+  # (a compiled adapter library would collide with the consumer's own include).
+  add_library(cusmoke_opensmoke INTERFACE)
+  target_link_libraries(cusmoke_opensmoke INTERFACE cusmoke opensmoke)
+else()
+  message(STATUS "cuSMOKE: OpenSMOKE++ adapter and reference tests disabled")
+endif()
 
 # --- Tests --------------------------------------------------------------------
 enable_testing()
@@ -83,10 +105,22 @@ target_link_libraries(test_roundtrip PRIVATE cusmoke)
 target_include_directories(test_roundtrip PRIVATE ${PROJECT_SOURCE_DIR}/src)
 add_test(NAME roundtrip COMMAND test_roundtrip)
 
-# M1.2: load a mechanism (tests/kinetics/<mech>/kinetics-compiled) with OpenSMOKE++ as reference.
-# The folder is passed as argv[1]; add one add_test per mechanism.
-add_executable(test_mechload tests/test_mechload.cu)
-target_link_libraries(test_mechload PRIVATE cusmoke opensmoke)
-target_include_directories(test_mechload PRIVATE ${PROJECT_SOURCE_DIR}/src)
-add_test(NAME mechload
-         COMMAND test_mechload ${PROJECT_SOURCE_DIR}/tests/kinetics/hydrogen/kinetics-compiled)
+# Test helper: read device tables back through a kernel (tests/table_check.h).
+add_library(cusmoke_testutil STATIC tests/table_check.cu)
+target_link_libraries(cusmoke_testutil PUBLIC cusmoke_flags)
+target_include_directories(cusmoke_testutil PUBLIC ${PROJECT_SOURCE_DIR}/src
+                                                   ${PROJECT_SOURCE_DIR}/tests)
+
+# M1.2: Mechanism on a hand-written mechanism: round trip and every validation rule.
+add_executable(test_mechanism tests/test_mechanism.cpp)
+target_link_libraries(test_mechanism PRIVATE cusmoke cusmoke_testutil)
+add_test(NAME mechanism COMMAND test_mechanism)
+
+# M1.2: load a mechanism (tests/kinetics/<mech>/kinetics-compiled) through the
+# OpenSMOKE++ adapter. The folder is passed as argv[1]; add one add_test per mechanism.
+if(CUSMOKE_WITH_OPENSMOKE)
+  add_executable(test_mechload tests/test_mechload.cpp)
+  target_link_libraries(test_mechload PRIVATE cusmoke_opensmoke cusmoke_testutil)
+  add_test(NAME mechload
+           COMMAND test_mechload ${PROJECT_SOURCE_DIR}/tests/kinetics/hydrogen/kinetics-compiled)
+endif()
