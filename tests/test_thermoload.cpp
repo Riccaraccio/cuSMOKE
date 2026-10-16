@@ -2,13 +2,19 @@
 // CMake) through the adapter, uploaded through Thermo, and checked:
 //   1. every table survives the round trip, read through the view's pointers;
 //   2. the adapter agrees bit for bit with OpenSMOKE++'s ThermodynamicsMap
-//      (NASA_LowT/NASA_HighT/NASA_TRange/MW).
+//      (NASA_LowT/NASA_HighT/NASA_TRange/MW);
+//   3. cp/R, h/RT, s/R, g/RT evaluated on the GPU (ThermoDevice.cuh) agree with
+//      the ThermodynamicsMap over 300-3000 K and at/beside every T_mid.
 // Host-only translation unit: OpenSMOKE++ may be included in only one per
-// executable; the copy kernel lives in table_check.cu.
+// executable; the kernels live in table_check.cu and thermo_eval.cu.
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <limits>
 #include <vector>
 #include "ThermoView.cuh"
 #include "table_check.h"
+#include "thermo_eval.h"
 #include "opensmoke/ThermoFromOpenSMOKE.h"
 #include "OpenSMOKEpp"  // the only OpenSMOKE++ include in this executable
 #include "maps/Maps_CHEMKIN"
@@ -38,6 +44,65 @@ static bool cross_check(const OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo, cons
   ok &= same("T_high vs OpenSMOKE++", t.T_high, T_high);
   ok &= same("MW vs OpenSMOKE++", t.MW, MW);
   return ok;
+}
+
+// 300-3000 K every 10 K, plus each species' T_mid and the doubles just below
+// and above it: at T_mid itself the low set applies (strict T > T_mid), and
+// the two fits do not join exactly, so taking the wrong side shows up.
+static std::vector<double> sweep_temperatures(const ThermoTables& t) {
+  const double inf = std::numeric_limits<double>::infinity();
+  std::vector<double> T;
+  for (int i = 0; i <= 270; ++i)
+    T.push_back(300. + 10. * i);
+  for (double Tm : t.T_mid) {
+    T.push_back(Tm);
+    T.push_back(std::nextafter(Tm, -inf));
+    T.push_back(std::nextafter(Tm, inf));
+  }
+  std::sort(T.begin(), T.end());
+  T.erase(std::unique(T.begin(), T.end()), T.end());
+  return T;
+}
+
+// Device thermo against the ThermodynamicsMap at every sweep temperature.
+// Error relative to max(|value|, 1): h/RT and g/RT cross zero (h = 0 at 298 K
+// for the elements), where a purely relative error is meaningless. Horner vs
+// OpenSMOKE++'s explicit powers differ by a few ulp; the target is 1e-10.
+static bool device_check(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo, const ThermoView& v,
+                         const ThermoTables& tt) {
+  const double tol = 1e-10;
+  const std::vector<double> T = sweep_temperatures(tt);
+  const ThermoResults r = eval_thermo(v, T);
+  const std::size_t nT = T.size();
+  const char* names[4] = {"cp/R", "h/RT", "s/R", "g/RT"};
+  const std::vector<double>* got[4] = {&r.cp, &r.h, &r.s, &r.g};
+  double worst[4] = {0., 0., 0., 0.};
+  int bad = 0;
+
+  std::vector<double> cp(v.ns);
+  for (std::size_t i = 0; i < nT; ++i) {
+    thermo.SetTemperature(T[i]);
+    thermo.cpMolar_Species(cp.data());  // J/kmol/K; cp/R is not public
+    const std::vector<double>& h = thermo.Species_H_over_RT();
+    const std::vector<double>& s = thermo.Species_S_over_R();
+    for (int k = 0; k < v.ns; ++k) {
+      const double want[4] = {cp[k] / PhysicalConstants::R_J_kmol, h[k], s[k],
+                              h[k] - s[k]};
+      for (int p = 0; p < 4; ++p) {
+        const double g = (*got[p])[k * nT + i];
+        const double err = std::abs(g - want[p]) / std::max(std::abs(want[p]), 1.);
+        worst[p] = std::max(worst[p], err);
+        if (!(err <= tol) && bad++ < 10)  // !(<=) also catches NaN
+          std::fprintf(stderr, "FAIL %s of %s at T = %.17g: %.17g, OpenSMOKE++ %.17g\n",
+                       names[p], thermo.NamesOfSpecies()[k].c_str(), T[i], g, want[p]);
+      }
+    }
+  }
+  std::printf("thermoload: device thermo at %zu temperatures, max error cp %.1e h %.1e "
+              "s %.1e g %.1e\n", nT, worst[0], worst[1], worst[2], worst[3]);
+  if (bad > 10)
+    std::fprintf(stderr, "FAIL ... %d mismatches in total\n", bad);
+  return bad == 0;
 }
 
 int main(int argc, char** argv) {
@@ -70,6 +135,9 @@ int main(int argc, char** argv) {
 
   // 2. The adapter against OpenSMOKE++ itself.
   ok &= cross_check(thermodynamicsMap, tt);
+
+  // 3. Device evaluation against OpenSMOKE++.
+  ok &= device_check(thermodynamicsMap, v, tt);
 
   if (!ok) {
     std::fprintf(stderr, "thermoload: FAILED\n");

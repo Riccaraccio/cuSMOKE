@@ -172,3 +172,44 @@ uploads once; kernels receive a `ThermoView` by value.
 
 Measured sizes: 3 496 bytes for the H2/CO test mechanism (21 species), 89 960
 bytes for CRECK 2003 TOT_HT_LT_SOOT_NOX (621 species).
+
+## Device evaluation (`src/ThermoDevice.cuh`)
+
+Header-only `__device__`/`__host__ __device__ inline` functions (project rule:
+no separable compilation), included only by `.cu` files: `ThermoView.cuh` is
+also compiled by the host compiler, which does not know `__device__`.
+
+- **Selection:** `nasa_coeffs(view, k, T)` returns the 7 coefficients of species
+  `k` valid at `T` (`T > T_mid[k]` → high set). It selects an address, not a code
+  path, so lanes of a warp on both sides of `T_mid` do not diverge. It is the
+  only place that knows the table layout and the `T_mid` rule.
+- **Per-state terms:** the caller computes `invT = 1/T` and `lnT = log(T)` once
+  per state, before the species loop, and passes them in. Per species there is
+  then no division and no `log`.
+- **Horner form, raw coefficients.** cp/R, h/RT and s/R are evaluated in Horner
+  form from the raw `a1..a7`; the constant factors of h and s are written as
+  multiplications (`a3 * (1.0/3.0)`, not `a3/3`, which compiles to a real FP64
+  division per call). We do not precompute `T², T³, T⁴` as OpenSMOKE++ does:
+  with powers precomputed that form costs the same 4 FMAs per species as
+  Horner, but keeps 3 more doubles live across the species loop (registers,
+  hence occupancy, in the kinetics kernel). OpenSMOKE++'s real saving is
+  pre-scaling the h and s coefficients on load; that is the first thing to try
+  if profiling ever shows thermo evaluation matters (not measured yet).
+- **Stateless, no recompute flags.** OpenSMOKE++ caches cp/h/s behind
+  `*_must_be_recalculated_` flags because its map is a stateful object
+  (`SetTemperature`, then several getters). The device functions keep no state:
+  a kernel computes what it needs once per state and reuses it (for example
+  `g_k/RT` for all species before the reaction loop in M1.4). Caching across
+  launches would cost `ns` doubles of global memory traffic per state per
+  quantity, and `T` changes on every RHS call anyway.
+- **Two layers.** The raw layer takes coefficients (`cp_over_R(a, T)`, ...) and
+  also runs on the host. The convenience layer takes `(view, k, terms)`, where
+  `TemperatureTerms {T, invT, lnT}` comes from `temperature_terms(T)` once per
+  state; each call repeats `nasa_coeffs`. When one species needs several
+  properties, select once and use the raw layer.
+- **Agreement with OpenSMOKE++:** Horner and explicit powers round differently
+  by a few ulp (about 1e-15 relative); the validation target is 1e-10.
+  Measured (`test_thermoload`, error relative to max(|value|, 1)): H2 <= 7e-15;
+  CRECK <= 3e-13, largest in h/RT and g/RT, where terms of opposite sign
+  cancel. Taking the wrong range at `T_mid` (`>=` instead of `>`) gives ~5e-9
+  on H2, so the test catches it.

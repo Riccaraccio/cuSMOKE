@@ -105,8 +105,9 @@ target_link_libraries(test_roundtrip PRIVATE cusmoke)
 target_include_directories(test_roundtrip PRIVATE ${PROJECT_SOURCE_DIR}/src)
 add_test(NAME roundtrip COMMAND test_roundtrip)
 
-# Test helper: read device tables back through a kernel (tests/table_check.h).
-add_library(cusmoke_testutil STATIC tests/table_check.cu)
+# Test helpers: read device tables back through a kernel (tests/table_check.h);
+# evaluate species thermo on the GPU (tests/thermo_eval.h).
+add_library(cusmoke_testutil STATIC tests/table_check.cu tests/thermo_eval.cu)
 target_link_libraries(cusmoke_testutil PUBLIC cusmoke_flags)
 target_include_directories(cusmoke_testutil PUBLIC ${PROJECT_SOURCE_DIR}/src
                                                    ${PROJECT_SOURCE_DIR}/tests)
