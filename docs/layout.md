@@ -69,3 +69,71 @@ profiling shows packing matters.
 Phase 2 changes: the flame solver stores one vector per grid point, so
 `upload` will need a per-state-pointer variant, and the staging buffers become
 pinned (`cudaMallocHost`) for `cudaMemcpyAsync` on a stream (guide ch. 14).
+
+# Mechanism tables (M1.2)
+
+Implemented in `src/MechanismView.cuh` / `src/MechanismView.cu`; filled from
+OpenSMOKE++ by `src/opensmoke/MechanismFromOpenSMOKE.h`; checked by
+`tests/test_mechload.cu` (round trip of every table, plus the adapter against
+OpenSMOKE++'s public interface).
+
+## Ownership
+
+`MechanismTables` (host `std::vector`s) → `Mechanism(tables)` validates, packs
+and uploads once → `view()` returns a `MechanismView` of typed `const`
+pointers, passed by value to kernels. The tables never change after
+construction, so there is no `upload()`.
+
+## Buffer
+
+One `cudaMalloc`. Tables are stored back to back in the order of the struct,
+each starting at the next 256-byte-aligned **byte** offset, so `int` and
+`double` tables share the buffer and every table is aligned for its type.
+Offsets are produced by the same call that copies the table (`append`), and
+only `Mechanism` knows them.
+
+Measured sizes (device allocation, including padding):
+
+| Mechanism | species | reactions | bytes |
+|---|---|---|---|
+| H2/CO (tests/kinetics/hydrogen) | 21 | 62 | 10 440 |
+| CRECK 2003 TOT_HT_LT_SOOT_NOX | 621 | 27 829 | 2 881 120 |
+
+## Tables
+
+All indices are 0-based. Units: kmol, m³, s, K (OpenSMOKE++'s).
+
+| Group | Tables | Length |
+|---|---|---|
+| Arrhenius, every reaction | `lnA`, `beta`, `EoverR` (double) | `nr` |
+| Reactants, CSR over reactions | `reac_ptr` (int), `reac_idx` (int), `reac_nu` (double) | `nr+1`, `reac_nnz`, `reac_nnz` |
+| Products, CSR over reactions | `prod_ptr`, `prod_idx`, `prod_nu` | `nr+1`, `prod_nnz`, `prod_nnz` |
+| Reversibility | `reversible` (int, 0/1) | `nr` |
+| Third body (+M) | `tb_rxn`; CSR `tb_ptr`, `tb_idx`, `tb_eff` | `ntb`; `ntb+1`, `tb_nnz`, `tb_nnz` |
+| Falloff (+M) | `fo_rxn`, `fo_type`, `fo_lnA`, `fo_beta`, `fo_EoverR`; `fo_par`; CSR `fo_ptr`, `fo_idx`, `fo_eff` | `nfo`; `5*nfo`; `nfo+1`, `fo_nnz`, `fo_nnz` |
+| PLOG | `plog_rxn`, `plog_ptr`; `plog_lnP`, `plog_lev_ptr`; `plog_lnA`, `plog_beta`, `plog_EoverR` | `nplog`, `nplog+1`; `plog_nlev`, `plog_nlev+1`; `plog_nset` |
+
+Conventions the kernels must follow:
+
+- **Families.** A reaction is in at most one of third body, falloff, PLOG
+  (`Mechanism` rejects overlaps). Each family is a strictly increasing list of
+  reaction indices (`*_rxn`) with per-entry data in the same order.
+- **Third-body efficiencies** are stored as `eff - 1`:
+  `M = c_tot + Σ_j (eff_j - 1) c_{k_j}`. A third-body reaction with an empty
+  efficiency list still multiplies by `M = c_tot`.
+- **Falloff.** The reaction's own `lnA/beta/EoverR` are the low-pressure `k0`
+  (`LOW`); `fo_lnA/fo_beta/fo_EoverR` are `k_inf`. `fo_par` holds 5 doubles per
+  falloff reaction: Troe `(α, T***, T*, T**, 0)` with `T** = 0` meaning "no
+  third term"; SRI `(a, b, c, d, e)` with `d = 1, e = 0` when not given;
+  unused for Lindemann.
+- **PLOG.** The reaction's own Arrhenius parameters are not used. Levels of
+  PLOG `i` are `plog_ptr[i] .. plog_ptr[i+1]-1`, in increasing `plog_lnP`
+  (`ln(P/Pa)`); the Arrhenius sets of level `l` are
+  `plog_lev_ptr[l] .. plog_lev_ptr[l+1]-1` and their rate constants are summed.
+  Below the first level and above the last, OpenSMOKE++ uses that level's
+  value (no extrapolation).
+
+The adapter refuses (throws) what the tables cannot represent yet: explicit
+reverse parameters (`REV`), `FORD`/`RORD`, negative `A`, CABR, Chebyshev,
+extended PLOG/falloff, and falloff with a single named third body `(+X)`. The
+CRECK 2003 soot mechanism and the H2/CO test mechanism use none of these.

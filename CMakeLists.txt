@@ -53,6 +53,22 @@ target_link_libraries(cusmoke PUBLIC cusmoke_flags)
 # are not part of the CUDA-free public interface in include/cusmoke/.
 target_include_directories(cusmoke PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
+# --- OpenSMOKE++ (CPU reference, tests only) ---------------------------------
+# Header-only from the library's point of view: point -DOpenSMOKEpp_ROOT (or the
+# environment variable of the same name) at the checkout containing source/.
+find_path(OpenSMOKEpp_INCLUDE_DIR OpenSMOKE_Definitions.h
+          HINTS ${OpenSMOKEpp_ROOT} ENV OpenSMOKEpp_ROOT
+          PATH_SUFFIXES source REQUIRED)
+find_package(Eigen3 REQUIRED NO_MODULE)
+find_package(Boost REQUIRED COMPONENTS filesystem regex)
+message(STATUS "cuSMOKE: OpenSMOKE++ headers at ${OpenSMOKEpp_INCLUDE_DIR}")
+
+add_library(opensmoke INTERFACE)
+# SYSTEM: silence warnings from OpenSMOKE++/Eigen/Boost headers.
+target_include_directories(opensmoke SYSTEM INTERFACE ${OpenSMOKEpp_INCLUDE_DIR})
+target_link_libraries(opensmoke INTERFACE Eigen3::Eigen Boost::headers
+                      Boost::filesystem Boost::regex)
+
 # --- Tests --------------------------------------------------------------------
 enable_testing()
 
@@ -66,3 +82,11 @@ add_executable(test_roundtrip tests/test_roundtrip.cu)
 target_link_libraries(test_roundtrip PRIVATE cusmoke)
 target_include_directories(test_roundtrip PRIVATE ${PROJECT_SOURCE_DIR}/src)
 add_test(NAME roundtrip COMMAND test_roundtrip)
+
+# M1.2: load a mechanism (tests/kinetics/<mech>/kinetics-compiled) with OpenSMOKE++ as reference.
+# The folder is passed as argv[1]; add one add_test per mechanism.
+add_executable(test_mechload tests/test_mechload.cu)
+target_link_libraries(test_mechload PRIVATE cusmoke opensmoke)
+target_include_directories(test_mechload PRIVATE ${PROJECT_SOURCE_DIR}/src)
+add_test(NAME mechload
+         COMMAND test_mechload ${PROJECT_SOURCE_DIR}/tests/kinetics/hydrogen/kinetics-compiled)

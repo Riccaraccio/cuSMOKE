@@ -17,7 +17,9 @@ Status: Phase 1, milestone M1.1 (data contract and layout).
 
 ## Build
 
-Requires CMake ≥ 3.24 and a CUDA toolkit (developed with 12.6).
+Requires CMake ≥ 3.24 and a CUDA toolkit (developed with 12.6). The tests also need
+OpenSMOKE++ (set `OpenSMOKEpp_ROOT` to the checkout that contains `source/`),
+Eigen3 and Boost (filesystem, regex).
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \

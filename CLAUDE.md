@@ -1,6 +1,8 @@
-# cuSMOKE
+# CLAUDE.md
 
-Standalone CUDA library for batched chemistry: many states `(T, P, Y[Ns])` in,
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+cuSMOKE is a standalone CUDA library for batched chemistry: many states `(T, P, Y[Ns])` in,
 species formation rates and heat release out (Phase 1), then batched stiff
 integration of many batch reactors with SUNDIALS CVODE (Phase 3). Consumers, in
 order: the premixed flame 1D (Phase 2), a GPU batch reactor (Phase 3), and the
@@ -17,9 +19,29 @@ write finished kernels for milestone deliverables; review and explain instead.
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # add -DCMAKE_CUDA_COMPILER=... if nvcc is not on PATH
 cmake --build build -j
 ctest --test-dir build --output-on-failure
+ctest --test-dir build -R roundtrip --output-on-failure   # one test, by CTest name
 ```
 
 Run `ctest` after every change. Each test executable returns non-zero on failure.
+Configure needs OpenSMOKE++ (`-DOpenSMOKEpp_ROOT=...` or the env var of that name), Eigen3 and Boost (filesystem, regex); the `opensmoke` INTERFACE target carries them, for tests only.
+The default architecture is `75`; pass `-DCMAKE_CUDA_ARCHITECTURES="..."` for other GPUs.
+The configure step prints `cuSMOKE: nvcc <version> at <path>`; check it to confirm which toolkit was picked up.
+
+## Architecture
+
+- `src/` holds the internal CUDA headers and sources and builds the static library `cusmoke`.
+  `include/cusmoke/` is the CUDA-free public interface (still empty).
+  Internal headers are a PRIVATE include directory, so a test that uses internal classes must add `src/` to its own includes (see `test_roundtrip` in `CMakeLists.txt`).
+- `cusmoke_flags` (INTERFACE target) carries the shared compile flags, the `include/` path and static cudart. Link every new target to it, directly or through `cusmoke`.
+- `BatchState` (`src/BatchState.cuh`) owns a single device allocation holding all per-state arrays as SoA rows of `ld` doubles: `[T | P | Y | wdot | Q]`.
+  Callers pass AoS (`Y[s*ns + k]`). `upload`/`download` repack on the host through staging buffers allocated once.
+  Kernels receive a `BatchView`, a trivially copyable struct of raw pointers and sizes, passed by value.
+- `ld` is `n` rounded up to a multiple of 32. Padding states `n..ld-1` hold a benign valid state (T = 1000 K, P = 1 atm, Y = 1/ns), so kernels may compute them without producing inf/NaN.
+  Compute device indices in `size_t` (`k*ld + s` overflows `int` at CRECK scale).
+- `Mechanism` (`src/MechanismView.cuh`) owns one device allocation holding all mechanism tables (Arrhenius, stoichiometry CSR, third body, falloff, PLOG) at 256-byte-aligned byte offsets; kernels receive a `MechanismView`. Layout and conventions: `docs/layout.md`.
+  `src/opensmoke/MechanismFromOpenSMOKE.h` (`tables_from_opensmoke`) is the only code that includes OpenSMOKE++; for now it is header-only and included by the tests.
+- `CUDA_CHECK` lives in `src/cuCommon.cuh`.
+- `tests/kinetics/<mech>/` holds mechanism inputs (CHEMKIN `.CKI`/`.TMD`/`.TRA`, `input.dic`) and the OpenSMOKE++ preprocessor output in `kinetics-compiled/` (`kinetics.xml`, `reaction_names.xml`).
 
 ## Rules
 
