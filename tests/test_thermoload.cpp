@@ -126,12 +126,7 @@ int main(int argc, char** argv) {
   bool ok = true;
 
   // 1. Every table, through the pointers kernels will use.
-  ok &= round_trip("nasa_low",  v.nasa_low,  tt.nasa_low);
-  ok &= round_trip("nasa_high", v.nasa_high, tt.nasa_high);
-  ok &= round_trip("T_low",     v.T_low,     tt.T_low);
-  ok &= round_trip("T_mid",     v.T_mid,     tt.T_mid);
-  ok &= round_trip("T_high",    v.T_high,    tt.T_high);
-  ok &= round_trip("MW",        v.MW,        tt.MW);
+  ok &= round_trip_all(v, tt);
 
   // 2. The adapter against OpenSMOKE++ itself.
   ok &= cross_check(thermodynamicsMap, tt);

@@ -72,7 +72,7 @@ Thermo::Thermo(const ThermoTables& t) {
 }
 
 Thermo::~Thermo() {
-  CUDA_CHECK(cudaFree(d_base_));
+  cuda_free_noexit(d_base_);
 }
 
 ThermoView Thermo::view() const {

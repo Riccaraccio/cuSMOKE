@@ -4,6 +4,7 @@
 //   2. Each validation rule fires on a table that breaks it, with a message
 //      naming the problem, before anything is allocated.
 #include <cstdio>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include "MechanismView.cuh"
@@ -58,36 +59,7 @@ static void expect_valid() {
   Mechanism m(t);
   const MechanismView v = m.view();
   bool ok = true;
-  ok &= round_trip("lnA",          v.lnA,          t.lnA);
-  ok &= round_trip("beta",         v.beta,         t.beta);
-  ok &= round_trip("EoverR",       v.EoverR,       t.EoverR);
-  ok &= round_trip("reac_ptr",     v.reac_ptr,     t.reac_ptr);
-  ok &= round_trip("reac_idx",     v.reac_idx,     t.reac_idx);
-  ok &= round_trip("reac_nu",      v.reac_nu,      t.reac_nu);
-  ok &= round_trip("prod_ptr",     v.prod_ptr,     t.prod_ptr);
-  ok &= round_trip("prod_idx",     v.prod_idx,     t.prod_idx);
-  ok &= round_trip("prod_nu",      v.prod_nu,      t.prod_nu);
-  ok &= round_trip("reversible",   v.reversible,   t.reversible);
-  ok &= round_trip("tb_rxn",       v.tb_rxn,       t.tb_rxn);
-  ok &= round_trip("tb_ptr",       v.tb_ptr,       t.tb_ptr);
-  ok &= round_trip("tb_idx",       v.tb_idx,       t.tb_idx);
-  ok &= round_trip("tb_eff",       v.tb_eff,       t.tb_eff);
-  ok &= round_trip("fo_rxn",       v.fo_rxn,       t.fo_rxn);
-  ok &= round_trip("fo_type",      v.fo_type,      t.fo_type);
-  ok &= round_trip("fo_lnA",       v.fo_lnA,       t.fo_lnA);
-  ok &= round_trip("fo_beta",      v.fo_beta,      t.fo_beta);
-  ok &= round_trip("fo_EoverR",    v.fo_EoverR,    t.fo_EoverR);
-  ok &= round_trip("fo_par",       v.fo_par,       t.fo_par);
-  ok &= round_trip("fo_ptr",       v.fo_ptr,       t.fo_ptr);
-  ok &= round_trip("fo_idx",       v.fo_idx,       t.fo_idx);
-  ok &= round_trip("fo_eff",       v.fo_eff,       t.fo_eff);
-  ok &= round_trip("plog_rxn",     v.plog_rxn,     t.plog_rxn);
-  ok &= round_trip("plog_ptr",     v.plog_ptr,     t.plog_ptr);
-  ok &= round_trip("plog_lnP",     v.plog_lnP,     t.plog_lnP);
-  ok &= round_trip("plog_lev_ptr", v.plog_lev_ptr, t.plog_lev_ptr);
-  ok &= round_trip("plog_lnA",     v.plog_lnA,     t.plog_lnA);
-  ok &= round_trip("plog_beta",    v.plog_beta,    t.plog_beta);
-  ok &= round_trip("plog_EoverR",  v.plog_EoverR,  t.plog_EoverR);
+  ok &= round_trip_all(v, t);
   ok &= same_count("reac_nnz",  v.reac_nnz,  5);
   ok &= same_count("prod_nnz",  v.prod_nnz,  6);
   ok &= same_count("ntb",       v.ntb,       1);
@@ -105,25 +77,16 @@ static void expect_valid() {
 // whose message contains `expect`.
 template <typename Edit>
 static void expect_reject(const char* what, const std::string& expect, Edit edit) {
-  MechanismTables t = fake();
-  edit(t);
-  try {
-    Mechanism m(t);
-    std::fprintf(stderr, "FAIL %s: accepted\n", what);
+  if (!rejects<Mechanism>(what, expect, fake(), edit))
     ++failures;
-  } catch (const std::invalid_argument& e) {
-    if (std::string(e.what()).find(expect) == std::string::npos) {
-      std::fprintf(stderr, "FAIL %s: message \"%s\" does not mention \"%s\"\n", what, e.what(),
-                   expect.c_str());
-      ++failures;
-    }
-  }
 }
 
 int main() {
   expect_valid();
 
   using T = MechanismTables;
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
   expect_reject("ns = 0", "species", [](T& t) { t.ns = 0; });
   expect_reject("nr = 0", "reactions", [](T& t) { t.nr = 0; });
   expect_reject("short beta", "beta", [](T& t) { t.beta.pop_back(); });
@@ -158,6 +121,11 @@ int main() {
   });
   expect_reject("PLOG pressures not increasing", "plog_lnP", [](T& t) { t.plog_lnP = {11.5, 4.6}; });
   expect_reject("plog_lnA short", "plog_lnA", [](T& t) { t.plog_lnA.pop_back(); });
+  expect_reject("NaN lnA", "lnA[1] is not finite", [&](T& t) { t.lnA[1] = nan; });
+  expect_reject("infinite tb_eff", "tb_eff[0] is not finite", [&](T& t) { t.tb_eff[0] = inf; });
+  expect_reject("NaN Troe alpha", "fo_par[0] is not finite", [&](T& t) { t.fo_par[0] = nan; });
+  expect_reject("PLOG level at 0 atm", "plog_lnP[0] is not finite",
+                [&](T& t) { t.plog_lnP[0] = -inf; });
 
   if (failures != 0) {
     std::fprintf(stderr, "mechanism: %d check(s) FAILED\n", failures);

@@ -88,7 +88,7 @@ static bool cross_check(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
       double k = 0.;
       for (int s = t.plog_lev_ptr[l]; s < t.plog_lev_ptr[l + 1]; ++s)
         k += std::exp(t.plog_lnA[s] + t.plog_beta[s] * std::log(T) - t.plog_EoverR[s] / T);
-      ok &= agrees("PLOG k at level", l, k, kin.KArrhenius()[t.plog_rxn[i]], 1e-12 * k);
+      ok &= agrees("PLOG k at level", l, k, kin.KArrhenius()[t.plog_rxn[i]], 1e-12);
     }
 
   return ok;
@@ -119,36 +119,7 @@ int main(int argc, char** argv) {
   bool ok = true;
 
   // 1. Every table, through the pointers kernels will use.
-  ok &= round_trip("lnA",          mv.lnA,          mt.lnA);
-  ok &= round_trip("beta",         mv.beta,         mt.beta);
-  ok &= round_trip("EoverR",       mv.EoverR,       mt.EoverR);
-  ok &= round_trip("reac_ptr",     mv.reac_ptr,     mt.reac_ptr);
-  ok &= round_trip("reac_idx",     mv.reac_idx,     mt.reac_idx);
-  ok &= round_trip("reac_nu",      mv.reac_nu,      mt.reac_nu);
-  ok &= round_trip("prod_ptr",     mv.prod_ptr,     mt.prod_ptr);
-  ok &= round_trip("prod_idx",     mv.prod_idx,     mt.prod_idx);
-  ok &= round_trip("prod_nu",      mv.prod_nu,      mt.prod_nu);
-  ok &= round_trip("reversible",   mv.reversible,   mt.reversible);
-  ok &= round_trip("tb_rxn",       mv.tb_rxn,       mt.tb_rxn);
-  ok &= round_trip("tb_ptr",       mv.tb_ptr,       mt.tb_ptr);
-  ok &= round_trip("tb_idx",       mv.tb_idx,       mt.tb_idx);
-  ok &= round_trip("tb_eff",       mv.tb_eff,       mt.tb_eff);
-  ok &= round_trip("fo_rxn",       mv.fo_rxn,       mt.fo_rxn);
-  ok &= round_trip("fo_type",      mv.fo_type,      mt.fo_type);
-  ok &= round_trip("fo_lnA",       mv.fo_lnA,       mt.fo_lnA);
-  ok &= round_trip("fo_beta",      mv.fo_beta,      mt.fo_beta);
-  ok &= round_trip("fo_EoverR",    mv.fo_EoverR,    mt.fo_EoverR);
-  ok &= round_trip("fo_par",       mv.fo_par,       mt.fo_par);
-  ok &= round_trip("fo_ptr",       mv.fo_ptr,       mt.fo_ptr);
-  ok &= round_trip("fo_idx",       mv.fo_idx,       mt.fo_idx);
-  ok &= round_trip("fo_eff",       mv.fo_eff,       mt.fo_eff);
-  ok &= round_trip("plog_rxn",     mv.plog_rxn,     mt.plog_rxn);
-  ok &= round_trip("plog_ptr",     mv.plog_ptr,     mt.plog_ptr);
-  ok &= round_trip("plog_lnP",     mv.plog_lnP,     mt.plog_lnP);
-  ok &= round_trip("plog_lev_ptr", mv.plog_lev_ptr, mt.plog_lev_ptr);
-  ok &= round_trip("plog_lnA",     mv.plog_lnA,     mt.plog_lnA);
-  ok &= round_trip("plog_beta",    mv.plog_beta,    mt.plog_beta);
-  ok &= round_trip("plog_EoverR",  mv.plog_EoverR,  mt.plog_EoverR);
+  ok &= round_trip_all(mv, mt);
 
   // 2. Sizes the kernels will loop over.
   ok &= same_count("ns",        mv.ns,        static_cast<std::size_t>(mt.ns));

@@ -73,6 +73,7 @@ static void validate(const MechanismTables& t) {
     switch (t.fo_type[i]) {
       case kFalloffLindemann:
         break;
+      // OpenSMOKE++ rejects these zeros too (KineticsMap_CHEMKIN::KineticConstants).
       case kFalloffTroe:  // Fcent divides by T*** and T*
         if (p[1] == 0. || p[2] == 0.)
           fail(which + ": Troe T*** and T* must be non-zero");
@@ -100,6 +101,22 @@ static void validate(const MechanismTables& t) {
   check_size("plog_lnA", t.plog_lnA, nset);
   check_size("plog_beta", t.plog_beta, nset);
   check_size("plog_EoverR", t.plog_EoverR, nset);
+
+  check_finite("lnA",         t.lnA);
+  check_finite("beta",        t.beta);
+  check_finite("EoverR",      t.EoverR);
+  check_finite("reac_nu",     t.reac_nu);
+  check_finite("prod_nu",     t.prod_nu);
+  check_finite("tb_eff",      t.tb_eff);
+  check_finite("fo_lnA",      t.fo_lnA);
+  check_finite("fo_beta",     t.fo_beta);
+  check_finite("fo_EoverR",   t.fo_EoverR);
+  check_finite("fo_par",      t.fo_par);
+  check_finite("fo_eff",      t.fo_eff);
+  check_finite("plog_lnP",    t.plog_lnP);
+  check_finite("plog_lnA",    t.plog_lnA);
+  check_finite("plog_beta",   t.plog_beta);
+  check_finite("plog_EoverR", t.plog_EoverR);
 }
 
 Mechanism::Mechanism(const MechanismTables& t) {
@@ -194,7 +211,7 @@ Mechanism::Mechanism(const MechanismTables& t) {
 }
 
 Mechanism::~Mechanism() {
-  CUDA_CHECK(cudaFree(d_base_));
+  cuda_free_noexit(d_base_);
 }
 
 MechanismView Mechanism::view() const {

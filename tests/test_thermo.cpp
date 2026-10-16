@@ -33,12 +33,7 @@ static void expect_valid() {
   Thermo th(t);
   const ThermoView v = th.view();
   bool ok = true;
-  ok &= round_trip("nasa_low",  v.nasa_low,  t.nasa_low);
-  ok &= round_trip("nasa_high", v.nasa_high, t.nasa_high);
-  ok &= round_trip("T_low",     v.T_low,     t.T_low);
-  ok &= round_trip("T_mid",     v.T_mid,     t.T_mid);
-  ok &= round_trip("T_high",    v.T_high,    t.T_high);
-  ok &= round_trip("MW",        v.MW,        t.MW);
+  ok &= round_trip_all(v, t);
   ok &= same_count("ns", v.ns, 2);
   if (!ok)
     ++failures;
@@ -47,19 +42,8 @@ static void expect_valid() {
 // Breaks one rule and expects std::invalid_argument whose message contains `expect`.
 template <typename Edit>
 static void expect_reject(const char* what, const std::string& expect, Edit edit) {
-  ThermoTables t = fake();
-  edit(t);
-  try {
-    Thermo th(t);
-    std::fprintf(stderr, "FAIL %s: accepted\n", what);
+  if (!rejects<Thermo>(what, expect, fake(), edit))
     ++failures;
-  } catch (const std::invalid_argument& e) {
-    if (std::string(e.what()).find(expect) == std::string::npos) {
-      std::fprintf(stderr, "FAIL %s: message \"%s\" does not mention \"%s\"\n", what, e.what(),
-                   expect.c_str());
-      ++failures;
-    }
-  }
 }
 
 int main() {

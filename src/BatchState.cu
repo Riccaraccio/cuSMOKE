@@ -37,7 +37,7 @@ BatchState::BatchState(int n, int ns) {
 }
 
 BatchState::~BatchState() {
-  CUDA_CHECK(cudaFree(d_base_));
+  cuda_free_noexit(d_base_);
 }
 
 void BatchState::upload(const double* T, const double* P, const double* Y_aos) {
