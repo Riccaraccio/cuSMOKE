@@ -1,45 +1,17 @@
 #include "MechanismView.cuh"
+#include "DeviceTables.h"
 #include "cuCommon.cuh"
 
-#include <cstring>
 #include <stdexcept>
 #include <string>
 
 // --- Validation ---------------------------------------------------------------
-// Each check throws std::invalid_argument naming the table on the first violation.
+// Each check throws std::invalid_argument naming the table on the first
+// violation; the constructor prefixes "Mechanism: ". Generic checks
+// (check_size, check_ptr, check_index) are in DeviceTables.h.
 
 static void fail(const std::string& msg) {
-  throw std::invalid_argument("Mechanism: " + msg);
-}
-
-template <typename T>
-static void check_size(const char* name, const std::vector<T>& v, std::size_t n) {
-  if (v.size() != n)
-    fail(std::string(name) + " has " + std::to_string(v.size()) + " entries, expected "
-         + std::to_string(n));
-}
-
-// Checks a CSR pointer array over n rows (size n + 1, ptr[0] == 0,
-// non-decreasing) and returns ptr[n], the number of entries it addresses.
-// With nonempty = true, every row must have at least one entry.
-static std::size_t check_ptr(const char* name, const std::vector<int>& ptr, std::size_t n,
-                             bool nonempty = false) {
-  check_size(name, ptr, n + 1);
-  if (ptr[0] != 0)
-    fail(std::string(name) + "[0] must be 0");
-  for (std::size_t r = 0; r < n; ++r)
-    if (ptr[r + 1] < ptr[r] + (nonempty ? 1 : 0))
-      fail(std::string(name) + (nonempty ? " must be strictly increasing" : " must be non-decreasing")
-           + " (row " + std::to_string(r) + ")");
-  // ptr[0] == 0 and non-decreasing, so ptr[n] >= 0 and the cast is safe.
-  return static_cast<std::size_t>(ptr[n]);
-}
-
-static void check_index(const char* name, const std::vector<int>& idx, int n) {
-  for (std::size_t j = 0; j < idx.size(); ++j)
-    if (idx[j] < 0 || idx[j] >= n)
-      fail(std::string(name) + "[" + std::to_string(j) + "] = " + std::to_string(idx[j])
-           + " is outside [0, " + std::to_string(n) + ")");
+  throw std::invalid_argument(msg);
 }
 
 // One CSR table over n rows: name_ptr, species indices, one value per entry.
@@ -130,31 +102,13 @@ static void validate(const MechanismTables& t) {
   check_size("plog_EoverR", t.plog_EoverR, nset);
 }
 
-// --- Packing ------------------------------------------------------------------
-
-// Appends table v to the staging buffer at the next 256-byte boundary and
-// returns its byte offset. Offsets and contents are produced in one place, so
-// they cannot disagree.
-template <typename T>
-static std::size_t append(std::vector<char>& buf, const std::vector<T>& v) {
-  const std::size_t off = (buf.size() + 255) / 256 * 256;
-  buf.resize(off + v.size() * sizeof(T));
-  if (!v.empty())
-    std::memcpy(buf.data() + off, v.data(), v.size() * sizeof(T));
-  return off;
-}
-
-// Typed device pointer to the table at byte offset off. The cudaMalloc base is
-// 256-byte aligned and so is every offset, so the cast is correctly aligned.
-// Assigning the result to a view field of another type does not compile.
-template <typename T>
-static const T* at(const char* base, std::size_t off) {
-  return reinterpret_cast<const T*>(base + off);
-}
-
 Mechanism::Mechanism(const MechanismTables& t) {
   // 1. Validate before allocating.
-  validate(t);
+  try {
+    validate(t);
+  } catch (const std::invalid_argument& e) {
+    throw std::invalid_argument(std::string("Mechanism: ") + e.what());
+  }
 
   // 2. Pack every table into one host buffer, recording its offset.
   std::vector<char> h;

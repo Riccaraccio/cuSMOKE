@@ -139,3 +139,36 @@ The adapter refuses (throws) what the tables cannot represent yet: explicit
 reverse parameters (`REV`), `FORD`/`RORD`, negative `A`, CABR, Chebyshev,
 extended PLOG/falloff, and falloff with a single named third body `(+X)`. The
 CRECK 2003 soot mechanism and the H2/CO test mechanism use none of these.
+
+# Thermo tables (M1.3)
+
+Host input `src/ThermoTables.h`; device side `src/ThermoView.cuh` /
+`src/ThermoView.cu`; filled from `kinetics.xml` by
+`src/opensmoke/ThermoFromOpenSMOKE.h` (Boost.PropertyTree only, bit-identical to
+`ThermodynamicsMap_CHEMKIN`). Checked by `tests/test_thermo.cpp` (hand-written
+tables: round trip and every validation rule) and `tests/test_thermoload.cpp`
+(real mechanisms: round trip, and the adapter against OpenSMOKE++'s
+`NASA_LowT/NASA_HighT/NASA_TRange/MW`). Same pattern as the mechanism: `Thermo(tables)` validates,
+packs (`append`/`at` from `src/DeviceTables.h`, 256-byte-aligned offsets) and
+uploads once; kernels receive a `ThermoView` by value.
+
+| Table | Type | Length | Contents |
+|---|---|---|---|
+| `nasa_low` | double | `7*ns` | NASA-7 `a1..a7` of species `k` at `7k .. 7k+6`, used when `T <= T_mid` |
+| `nasa_high` | double | `7*ns` | same layout, used when `T > T_mid` |
+| `T_low`, `T_mid`, `T_high` | double | `ns` | K |
+| `MW` | double | `ns` | kg/kmol |
+
+- Coefficients are the **raw** NASA-7 values; the kernels apply the `1/2, 1/3, …`
+  factors for h and s (OpenSMOKE++ pre-scales them on load; the difference is
+  rounding only).
+- The high-temperature set applies when `T > T_mid` (strictly), as in
+  OpenSMOKE++. Outside `[T_low, T_high]` the polynomials are extrapolated, not
+  clamped, as in OpenSMOKE++; `T_low`/`T_high` are informative.
+- With thread-per-state all lanes evaluate the same species together, so the
+  per-species grouping is read warp-uniformly.
+- Validation: lengths, all values finite, `T_low < T_mid < T_high` and
+  `MW > 0` per species.
+
+Measured sizes: 3 496 bytes for the H2/CO test mechanism (21 species), 89 960
+bytes for CRECK 2003 TOT_HT_LT_SOOT_NOX (621 species).

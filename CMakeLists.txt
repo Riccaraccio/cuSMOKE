@@ -47,7 +47,7 @@ target_compile_options(cusmoke_flags INTERFACE
 target_include_directories(cusmoke_flags INTERFACE ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(cusmoke_flags INTERFACE CUDA::cudart_static)
 
-add_library(cusmoke STATIC src/BatchState.cu src/MechanismView.cu)
+add_library(cusmoke STATIC src/BatchState.cu src/MechanismView.cu src/ThermoView.cu)
 target_link_libraries(cusmoke PUBLIC cusmoke_flags)
 # Internal headers (BatchState.cuh, ...). PRIVATE: they include CUDA headers and
 # are not part of the CUDA-free public interface in include/cusmoke/.
@@ -116,6 +116,11 @@ add_executable(test_mechanism tests/test_mechanism.cpp)
 target_link_libraries(test_mechanism PRIVATE cusmoke cusmoke_testutil)
 add_test(NAME mechanism COMMAND test_mechanism)
 
+# M1.3: Thermo on hand-written tables: round trip and every validation rule.
+add_executable(test_thermo tests/test_thermo.cpp)
+target_link_libraries(test_thermo PRIVATE cusmoke cusmoke_testutil)
+add_test(NAME thermo COMMAND test_thermo)
+
 # M1.2: load a mechanism (tests/kinetics/<mech>/kinetics-compiled) through the
 # OpenSMOKE++ adapter. The folder is passed as argv[1]; add one add_test per mechanism.
 if(CUSMOKE_WITH_OPENSMOKE)
@@ -123,4 +128,10 @@ if(CUSMOKE_WITH_OPENSMOKE)
   target_link_libraries(test_mechload PRIVATE cusmoke_opensmoke cusmoke_testutil)
   add_test(NAME mechload
            COMMAND test_mechload ${PROJECT_SOURCE_DIR}/tests/kinetics/hydrogen/kinetics-compiled)
+
+  # M1.3: species thermo tables of a mechanism through the adapter, against OpenSMOKE++.
+  add_executable(test_thermoload tests/test_thermoload.cpp)
+  target_link_libraries(test_thermoload PRIVATE cusmoke_opensmoke cusmoke_testutil)
+  add_test(NAME thermoload
+           COMMAND test_thermoload ${PROJECT_SOURCE_DIR}/tests/kinetics/hydrogen/kinetics-compiled)
 endif()

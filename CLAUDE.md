@@ -39,6 +39,8 @@ The configure step prints `cuSMOKE: nvcc <version> at <path>`; check it to confi
 - `ld` is `n` rounded up to a multiple of 32. Padding states `n..ld-1` hold a benign valid state (T = 1000 K, P = 1 atm, Y = 1/ns), so kernels may compute them without producing inf/NaN.
   Compute device indices in `size_t` (`k*ld + s` overflows `int` at CRECK scale).
 - `Mechanism` (`src/MechanismView.cuh`) takes a `MechanismTables` (`src/MechanismTables.h`, CUDA-free host vectors) and owns one device allocation holding all mechanism tables (Arrhenius, stoichiometry CSR, third body, falloff, PLOG) at 256-byte-aligned byte offsets; kernels receive a `MechanismView`. Layout and conventions: `docs/layout.md`.
+- `Thermo` (`src/ThermoView.cuh`) does the same for the NASA-7 species tables (`src/ThermoTables.h`); kernels receive a `ThermoView`. `src/DeviceTables.h` holds the shared packing (`append`, `at`) and validation helpers.
+- `src/opensmoke/ThermoFromOpenSMOKE.h` (`thermo_tables_from_opensmoke`) reads the NASA block of `kinetics.xml` with Boost.PropertyTree only.
 - `src/opensmoke/MechanismFromOpenSMOKE.h` (`tables_from_opensmoke`, target `cusmoke_opensmoke`) is the only code that includes OpenSMOKE++, and must stay header-only: OpenSMOKE++ defines non-inline functions in its headers, so only one translation unit per executable may include it.
   Code that includes OpenSMOKE++ is host-only `.cpp`; device code it needs goes in a separate `.cu` (see `tests/test_mechload.cpp` + `tests/table_check.cu`).
 - `CUDA_CHECK` lives in `src/cuCommon.cuh`.
