@@ -21,6 +21,7 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ctest --test-dir build -R roundtrip --output-on-failure   # one test, by CTest name
 ctest --test-dir build -R _gri30 --output-on-failure     # every test of one mechanism
+bench/run_bench.sh build                                  # CPU vs GPU timing, see bench/README.md
 ```
 
 Run `ctest` after every change. Each test executable returns non-zero on failure.
@@ -47,6 +48,7 @@ The configure step prints `cuSMOKE: nvcc <version> at <path>`; check it to confi
   Code that includes OpenSMOKE++ is host-only `.cpp`; device code it needs goes in a separate `.cu` (see `tests/test_mechload.cpp` + `tests/table_check.cu`).
 - `CUDA_CHECK` lives in `src/cuCommon.cuh`.
 - `tests/kinetics/<mech>/` holds mechanism inputs (CHEMKIN `.CKI`/`.TMD`/`.TRA`, `input.dic`) and the OpenSMOKE++ preprocessor output in `kinetics-compiled/` (`kinetics.xml`, `reaction_names.xml`). Tests on real mechanisms are named `<program>_<mechanism>` and run for every mechanism in `CUSMOKE_TEST_MECHANISMS` (`CMakeLists.txt`) whose `kinetics-compiled/` exists; the two large CRECK outputs are git-ignored and must be regenerated with the preprocessor.
+- `bench/bench_kinetics` times `formation_rates` against OpenSMOKE++ (serial and OpenMP); `bench/run_bench.sh` runs it on every mechanism and writes `bench/results/` (git-ignored).
 
 ## Rules
 

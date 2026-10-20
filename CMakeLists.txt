@@ -153,4 +153,19 @@ if(CUSMOKE_WITH_OPENSMOKE)
       message(STATUS "cuSMOKE: ${mech} not preprocessed, its tests are skipped")
     endif()
   endforeach()
+
+  # --- Benchmark (not a test): GPU formation_rates vs OpenSMOKE++ on the CPU,
+  # serial and OpenMP. Usage and method: bench/bench_kinetics.cpp, bench/README.md.
+  find_package(OpenMP COMPONENTS CXX)
+  add_executable(bench_kinetics bench/bench_kinetics.cpp bench/bench_gpu.cu)
+  target_link_libraries(bench_kinetics PRIVATE cusmoke_opensmoke)
+  target_include_directories(bench_kinetics PRIVATE ${PROJECT_SOURCE_DIR}/src
+                                                    ${PROJECT_SOURCE_DIR}/bench)
+  target_compile_definitions(bench_kinetics PRIVATE
+                             CUSMOKE_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
+  if(OpenMP_CXX_FOUND)
+    target_link_libraries(bench_kinetics PRIVATE OpenMP::OpenMP_CXX)
+  else()
+    message(STATUS "cuSMOKE: OpenMP not found, bench_kinetics times the CPU serially only")
+  endif()
 endif()
