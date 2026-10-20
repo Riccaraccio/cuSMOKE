@@ -22,6 +22,10 @@ bench/run_bench.sh build            # all preprocessed mechanisms -> bench/resul
 ./build/bench_kinetics tests/kinetics/gri30/kinetics-compiled --n 64,4096   # one mechanism
 ```
 
+Plots (matplotlib, pandas): `python3 bench/plot_bench.py [results.csv]` writes
+kernel time, throughput (reactions/s), share of time outside the kernel and
+speedup to `bench/results/plots_<csv name>/`. Default: the newest CSV.
+
 The two large CRECK mechanisms need their preprocessed folder (not in git):
 ```bash
 cd tests/kinetics/creck2003_tot_ht_368 && \
@@ -52,8 +56,10 @@ cd tests/kinetics/creck2003_tot_ht_368 && \
 
 ## Caveats
 
-- OpenSMOKE++ is compiled here without MKL. OpenSMOKE++ builds that use MKL's
-  vectorized `exp` are faster on the CPU; say which one a speedup is against.
+- OpenSMOKE++ is compiled without MKL unless CMake gets
+  `-DCUSMOKE_OPENSMOKE_MKL=ON -DMKL_ROOT=...`; then its rate constants use MKL's
+  vectorized `exp`, as production builds do. The `build` column says which
+  (`Release` or `Release+MKL`); say which one a speedup is against.
 - For large N the CPU runs only its first `n_cpu` states (about
   `--cpu-budget` seconds per measurement): its cost per state does not depend
   on N. The CSV records `cpu1_n` and `cpuT_n`.

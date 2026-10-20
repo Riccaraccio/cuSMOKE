@@ -83,6 +83,25 @@ if(CUSMOKE_WITH_OPENSMOKE)
   target_compile_options(opensmoke INTERFACE
                          $<$<COMPILE_LANGUAGE:CXX>:-Wno-maybe-uninitialized>)
 
+  # Optional: OpenSMOKE++ with MKL, as production OpenSMOKE++ builds use it. Its
+  # rate constants then use MKL's vectorized exp (vdExp), so the CPU side of the
+  # tests and of bench_kinetics matches what a solver actually runs. Point
+  # MKL_ROOT (or the MKLROOT environment variable) at the folder with include/.
+  option(CUSMOKE_OPENSMOKE_MKL "Compile OpenSMOKE++ with OPENSMOKE_USE_MKL=1" OFF)
+  if(CUSMOKE_OPENSMOKE_MKL)
+    set(MKL_ROOT "$ENV{MKLROOT}" CACHE PATH "Intel MKL root (contains include/ and lib/)")
+    find_path(MKL_INCLUDE_DIR mkl.h HINTS ${MKL_ROOT} PATH_SUFFIXES include REQUIRED)
+    set(mkl_libs)
+    foreach(lib mkl_intel_lp64 mkl_sequential mkl_core)
+      find_library(MKL_LIB_${lib} ${lib} HINTS ${MKL_ROOT} PATH_SUFFIXES lib/intel64 lib REQUIRED)
+      list(APPEND mkl_libs ${MKL_LIB_${lib}})
+    endforeach()
+    target_compile_definitions(opensmoke INTERFACE OPENSMOKE_USE_MKL=1)
+    target_include_directories(opensmoke SYSTEM INTERFACE ${MKL_INCLUDE_DIR})
+    target_link_libraries(opensmoke INTERFACE ${mkl_libs} pthread m dl)
+    message(STATUS "cuSMOKE: OpenSMOKE++ with MKL from ${MKL_INCLUDE_DIR}")
+  endif()
+
   # Header-only on purpose: OpenSMOKE++ defines non-inline functions in its
   # headers, so it may be included in only one translation unit per executable
   # (a compiled adapter library would collide with the consumer's own include).

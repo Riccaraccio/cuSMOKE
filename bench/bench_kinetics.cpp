@@ -52,6 +52,13 @@
 #ifndef CUSMOKE_BUILD_TYPE
 #define CUSMOKE_BUILD_TYPE "unknown"
 #endif
+// OPENSMOKE_USE_MKL comes from OpenSMOKE_Definitions.h (0 unless the build sets
+// it: CMake option CUSMOKE_OPENSMOKE_MKL). Recorded in the "build" column.
+#if OPENSMOKE_USE_MKL == 1
+#define BUILD_INFO CUSMOKE_BUILD_TYPE "+MKL"
+#else
+#define BUILD_INFO CUSMOKE_BUILD_TYPE
+#endif
 
 namespace {
 
@@ -250,8 +257,9 @@ int main(int argc, char** argv) {
   const std::string gpu = gpu_description(), cpu = cpu_model(), host = host_name();
   std::printf("bench_kinetics: %s (ns = %d, nr = %d)\n", opt.label.c_str(), ns, nr);
   std::printf("  host %s\n  GPU  %s\n  CPU  %s, %d OpenMP threads\n  build %s, OpenSMOKE++ "
-              "without MKL, GPU reps %d, CPU reps %d, CPU budget %.1f s\n", host.c_str(),
-              gpu.c_str(), cpu.c_str(), opt.threads, CUSMOKE_BUILD_TYPE, opt.reps, opt.cpu_reps,
+              "%s MKL, GPU reps %d, CPU reps %d, CPU budget %.1f s\n", host.c_str(),
+              gpu.c_str(), cpu.c_str(), opt.threads, CUSMOKE_BUILD_TYPE,
+              (OPENSMOKE_USE_MKL == 1) ? "with" : "without", opt.reps, opt.cpu_reps,
               opt.cpu_budget);
 
   const int n_max = *std::max_element(opt.n.begin(), opt.n.end());
@@ -316,7 +324,7 @@ int main(int argc, char** argv) {
     if (csv)
       std::fprintf(csv, "\"%s\",\"%s\",\"%s\",%d,%s,%s,%d,%d,%d,%.6g,%.6g,%.6g,%.6g,%d,%.6g,%d,"
                    "%.6g,%.4g,%.4g,%.2e\n", host.c_str(), gpu.c_str(), cpu.c_str(), opt.threads,
-                   CUSMOKE_BUILD_TYPE, opt.label.c_str(), ns, nr, n, g.kernel_ms, g.e2e_ms, gk, ge,
+                   BUILD_INFO, opt.label.c_str(), ns, nr, n, g.kernel_ms, g.e2e_ms, gk, ge,
                    n1, c1, nT, cT, gk / cT, ge / cT, diff);
   }
   if (csv)
