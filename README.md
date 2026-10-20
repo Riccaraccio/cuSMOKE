@@ -40,5 +40,5 @@ GPUs, pass a list, for example
 include/cusmoke/   public headers
 src/               library sources (.cu / .cpp)
 tests/             CTest executables
-docs/              design notes (layout.md: M1.1 data contract)
+docs/              design notes (layout.md: data layout and kernel conventions)
 ```

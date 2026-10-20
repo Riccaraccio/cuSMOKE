@@ -213,3 +213,56 @@ also compiled by the host compiler, which does not know `__device__`.
   CRECK <= 3e-13, largest in h/RT and g/RT, where terms of opposite sign
   cancel. Taking the wrong range at `T_mid` (`>=` instead of `>`) gives ~5e-9
   on H2, so the test catches it.
+
+# Kinetics evaluation (M1.4–M1.5)
+
+Kernel `formation_rates` (`src/Kinetics.cu`, declared in `src/Kinetics.cuh`);
+device formulas in `src/KineticsDevice.cuh`. Reads `T`, `P`, `Y` of a
+`BatchView` and writes `wdot` and `Q` into it, using a `MechanismView` and a
+`ThermoView`. Checked by `tests/test_kineticsload.cpp` against OpenSMOKE++.
+
+**Mapping.** Thread-per-state: thread `s` evaluates every reaction for state
+`s`. All lanes of a warp are on the same reaction, so table reads are
+warp-uniform and branches on the reaction family or `fo_type` never diverge.
+Only `plog_k`'s end-of-table tests and `troe_F`'s `Pr <= 1e-32` guard depend on
+the state.
+
+**Per-thread memory.** `c`, `g/RT` and `wdot`, each `ns` doubles, in local
+memory: `3 × 8 × MaxNs` bytes per thread. `MaxNs` is a template parameter;
+instances 32, 64, 128, 256 and 640 are compiled, and the host picks the
+smallest `>= ns` (template arguments are fixed at compile time). Mechanisms
+with more than 640 species are refused (`std::invalid_argument`). No
+per-reaction array: each reaction is finished and scattered into `wdot` before
+the next one.
+
+**Reaction loop.** `*_rxn` lists are strictly increasing, so one counter per
+family (`itb`, `ifo`, `ipl`) points at the next entry; reaction `r` is in a
+family exactly when `*_rxn[counter] == r`. Per reaction:
+
+1. `k = exp(lnA + β lnT − (E/R)/T)` (for falloff: `k0`).
+2. Third body: `k *= M`. Falloff: `k = k∞ Pr/(1+Pr) F`, `Pr = k0 M/k∞`,
+   F = 1 / Troe / SRI. PLOG: `k` replaced by the interpolated value.
+3. `q = k (Π c^ν' − [reversible] Π c^ν'' / Kc)`,
+   `1/Kc = exp(Δ(g/RT) − Δn ln(P_atm/RT))`, Δ = products − reactants.
+4. `wdot[reactants] −= ν' q`, `wdot[products] += ν'' q`.
+
+Then `Q = −Σ_k wdot_k (h_k/RT) R T`.
+
+**Units and constants.** As OpenSMOKE++: `R = 8314.4621` J/(kmol K),
+`P_atm = 101325` Pa; `c` [kmol/m³] from `ρ Y_k / MW_k`; `q`, `wdot`
+[kmol/(m³ s)]; `Q` [W/m³], positive when exothermic.
+
+**Validation output.** Optional `q_out` (device, `[nr × ld]`): `q` of reaction
+`r` in state `s` at `r*ld + s`. `nullptr` in production.
+
+**Validation.** `test_kineticsload` compares `q` (per reaction family), `wdot`
+and `Q` on 1000 randomized states: T 300–3000 K, P 1e-3–1e3 atm, four kinds
+of composition (uniform, log-uniform down to 1e-30, half the species zero, one
+dominant species). Errors are relative to the gross rates
+(`|forward| + |backward|` for `q`, the summed gross contributions for `wdot`
+and `Q`), because the net values cancel near equilibrium. Measured on the
+H2/CO mechanism (21 species, 62 reactions: 1 Lindemann, 4 Troe, 2 PLOG), GTX
+1650 Ti, CUDA 12.6, Release: max error 6.4e-14 for `q` and `wdot`, 4.0e-14
+for `Q` (target 1e-10). Injected bugs (Lindemann skipped, Δg from `c`, PLOG
+not interpolated, Troe `T**` term dropped) each fail with errors of 0.2 or
+more in the affected family.

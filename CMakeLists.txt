@@ -47,7 +47,8 @@ target_compile_options(cusmoke_flags INTERFACE
 target_include_directories(cusmoke_flags INTERFACE ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(cusmoke_flags INTERFACE CUDA::cudart_static)
 
-add_library(cusmoke STATIC src/BatchState.cu src/MechanismView.cu src/ThermoView.cu)
+add_library(cusmoke STATIC src/BatchState.cu src/MechanismView.cu src/ThermoView.cu
+                           src/Kinetics.cu)
 target_link_libraries(cusmoke PUBLIC cusmoke_flags)
 # Internal headers (BatchState.cuh, ...). PRIVATE: they include CUDA headers and
 # are not part of the CUDA-free public interface in include/cusmoke/.
@@ -106,9 +107,11 @@ target_include_directories(test_roundtrip PRIVATE ${PROJECT_SOURCE_DIR}/src)
 add_test(NAME roundtrip COMMAND test_roundtrip)
 
 # Test helpers: read device tables back through a kernel (tests/table_check.h);
-# evaluate species thermo on the GPU (tests/thermo_eval.h).
-add_library(cusmoke_testutil STATIC tests/table_check.cu tests/thermo_eval.cu)
-target_link_libraries(cusmoke_testutil PUBLIC cusmoke_flags)
+# evaluate species thermo on the GPU (tests/thermo_eval.h); run the kinetics
+# kernel from host arrays (tests/kinetics_eval.h, needs the cusmoke library).
+add_library(cusmoke_testutil STATIC tests/table_check.cu tests/thermo_eval.cu
+                                    tests/kinetics_eval.cu)
+target_link_libraries(cusmoke_testutil PUBLIC cusmoke_flags PRIVATE cusmoke)
 target_include_directories(cusmoke_testutil PUBLIC ${PROJECT_SOURCE_DIR}/src
                                                    ${PROJECT_SOURCE_DIR}/tests)
 
@@ -135,4 +138,11 @@ if(CUSMOKE_WITH_OPENSMOKE)
   target_link_libraries(test_thermoload PRIVATE cusmoke_opensmoke cusmoke_testutil)
   add_test(NAME thermoload
            COMMAND test_thermoload ${PROJECT_SOURCE_DIR}/tests/kinetics/hydrogen/kinetics-compiled)
+
+  # M1.4-M1.5: GPU rates of progress, formation rates and heat release against
+  # OpenSMOKE++ on randomized states. Optional argv[2]: number of states (1000).
+  add_executable(test_kineticsload tests/test_kineticsload.cpp)
+  target_link_libraries(test_kineticsload PRIVATE cusmoke_opensmoke cusmoke_testutil)
+  add_test(NAME kineticsload
+           COMMAND test_kineticsload ${PROJECT_SOURCE_DIR}/tests/kinetics/hydrogen/kinetics-compiled)
 endif()
