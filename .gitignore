@@ -22,3 +22,8 @@ a.out
 
 # Personal Claude Code notes
 CLAUDE.local.md
+
+# Preprocessed outputs of the large test mechanisms (14 MB and 35 MB): rerun
+# the OpenSMOKE++ preprocessor in the mechanism folder (input.dic) to get them.
+tests/kinetics/creck2003_tot_ht_368/kinetics-compiled/
+tests/kinetics/creck2003_tot_ht_lt_soot_nox_621/kinetics-compiled/

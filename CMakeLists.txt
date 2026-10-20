@@ -125,24 +125,32 @@ add_executable(test_thermo tests/test_thermo.cpp)
 target_link_libraries(test_thermo PRIVATE cusmoke cusmoke_testutil)
 add_test(NAME thermo COMMAND test_thermo)
 
-# M1.2: load a mechanism (tests/kinetics/<mech>/kinetics-compiled) through the
-# OpenSMOKE++ adapter. The folder is passed as argv[1]; add one add_test per mechanism.
+# Tests on real mechanisms through the OpenSMOKE++ adapter. Each takes a
+# preprocessed mechanism folder (tests/kinetics/<mech>/kinetics-compiled) as argv[1]:
+#   M1.2 test_mechload      mechanism tables, against OpenSMOKE++'s interface
+#   M1.3 test_thermoload    species thermo, against the ThermodynamicsMap
+#   M1.4-M1.5 test_kineticsload  GPU q, wdot and Q against OpenSMOKE++ on
+#        randomized states (optional argv[2]: number of states, default 1000)
 if(CUSMOKE_WITH_OPENSMOKE)
-  add_executable(test_mechload tests/test_mechload.cpp)
-  target_link_libraries(test_mechload PRIVATE cusmoke_opensmoke cusmoke_testutil)
-  add_test(NAME mechload
-           COMMAND test_mechload ${PROJECT_SOURCE_DIR}/tests/kinetics/hydrogen/kinetics-compiled)
+  foreach(t mechload thermoload kineticsload)
+    add_executable(test_${t} tests/test_${t}.cpp)
+    target_link_libraries(test_${t} PRIVATE cusmoke_opensmoke cusmoke_testutil)
+  endforeach()
 
-  # M1.3: species thermo tables of a mechanism through the adapter, against OpenSMOKE++.
-  add_executable(test_thermoload tests/test_thermoload.cpp)
-  target_link_libraries(test_thermoload PRIVATE cusmoke_opensmoke cusmoke_testutil)
-  add_test(NAME thermoload
-           COMMAND test_thermoload ${PROJECT_SOURCE_DIR}/tests/kinetics/hydrogen/kinetics-compiled)
-
-  # M1.4-M1.5: GPU rates of progress, formation rates and heat release against
-  # OpenSMOKE++ on randomized states. Optional argv[2]: number of states (1000).
-  add_executable(test_kineticsload tests/test_kineticsload.cpp)
-  target_link_libraries(test_kineticsload PRIVATE cusmoke_opensmoke cusmoke_testutil)
-  add_test(NAME kineticsload
-           COMMAND test_kineticsload ${PROJECT_SOURCE_DIR}/tests/kinetics/hydrogen/kinetics-compiled)
+  # One test per program and mechanism, named <program>_<mechanism>. Mechanisms
+  # whose preprocessed folder is missing are skipped: the large CRECK outputs
+  # are not in git (.gitignore); rerun the OpenSMOKE++ preprocessor in their
+  # folder to get them (input.dic is there).
+  set(CUSMOKE_TEST_MECHANISMS hydrogen gri30 creck2003_c1c3_ht_114
+                              creck2003_tot_ht_368 creck2003_tot_ht_lt_soot_nox_621)
+  foreach(mech ${CUSMOKE_TEST_MECHANISMS})
+    set(dir ${PROJECT_SOURCE_DIR}/tests/kinetics/${mech}/kinetics-compiled)
+    if(EXISTS ${dir}/kinetics.xml)
+      foreach(t mechload thermoload kineticsload)
+        add_test(NAME ${t}_${mech} COMMAND test_${t} ${dir})
+      endforeach()
+    else()
+      message(STATUS "cuSMOKE: ${mech} not preprocessed, its tests are skipped")
+    endif()
+  endforeach()
 endif()

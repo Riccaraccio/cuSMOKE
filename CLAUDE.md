@@ -20,6 +20,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # add -DCMAKE_CUDA_COMPILER=...
 cmake --build build -j
 ctest --test-dir build --output-on-failure
 ctest --test-dir build -R roundtrip --output-on-failure   # one test, by CTest name
+ctest --test-dir build -R _gri30 --output-on-failure     # every test of one mechanism
 ```
 
 Run `ctest` after every change. Each test executable returns non-zero on failure.
@@ -45,7 +46,7 @@ The configure step prints `cuSMOKE: nvcc <version> at <path>`; check it to confi
 - `src/opensmoke/MechanismFromOpenSMOKE.h` (`tables_from_opensmoke`, target `cusmoke_opensmoke`) is the only code that includes OpenSMOKE++, and must stay header-only: OpenSMOKE++ defines non-inline functions in its headers, so only one translation unit per executable may include it.
   Code that includes OpenSMOKE++ is host-only `.cpp`; device code it needs goes in a separate `.cu` (see `tests/test_mechload.cpp` + `tests/table_check.cu`).
 - `CUDA_CHECK` lives in `src/cuCommon.cuh`.
-- `tests/kinetics/<mech>/` holds mechanism inputs (CHEMKIN `.CKI`/`.TMD`/`.TRA`, `input.dic`) and the OpenSMOKE++ preprocessor output in `kinetics-compiled/` (`kinetics.xml`, `reaction_names.xml`).
+- `tests/kinetics/<mech>/` holds mechanism inputs (CHEMKIN `.CKI`/`.TMD`/`.TRA`, `input.dic`) and the OpenSMOKE++ preprocessor output in `kinetics-compiled/` (`kinetics.xml`, `reaction_names.xml`). Tests on real mechanisms are named `<program>_<mechanism>` and run for every mechanism in `CUSMOKE_TEST_MECHANISMS` (`CMakeLists.txt`) whose `kinetics-compiled/` exists; the two large CRECK outputs are git-ignored and must be regenerated with the preprocessor.
 
 ## Rules
 

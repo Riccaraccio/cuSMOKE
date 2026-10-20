@@ -260,9 +260,27 @@ and `Q` on 1000 randomized states: T 300–3000 K, P 1e-3–1e3 atm, four kinds
 of composition (uniform, log-uniform down to 1e-30, half the species zero, one
 dominant species). Errors are relative to the gross rates
 (`|forward| + |backward|` for `q`, the summed gross contributions for `wdot`
-and `Q`), because the net values cancel near equilibrium. Measured on the
-H2/CO mechanism (21 species, 62 reactions: 1 Lindemann, 4 Troe, 2 PLOG), GTX
-1650 Ti, CUDA 12.6, Release: max error 6.4e-14 for `q` and `wdot`, 4.0e-14
-for `Q` (target 1e-10). Injected bugs (Lindemann skipped, Δg from `c`, PLOG
-not interpolated, Troe `T**` term dropped) each fail with errors of 0.2 or
-more in the affected family.
+and `Q`), because the net values cancel near equilibrium.
+
+For third-body and falloff reactions the `q` error is also divided by
+`cond(M) = (c_tot + Σ|eff−1| c) / |M|`. `M = c_tot + Σ(eff−1) c` cancels when a
+species with efficiency 0 dominates the mixture (GRI-Mech's `2H+M<=>H2+M` has
+`H2/0/ H2O/0/ CO2/0/`): in nearly pure H2, M is the trace species only, and
+one ulp of `c_tot` gives ~1e-5 relative difference in M between any two codes
+that use this form (both the kernel and OpenSMOKE++ do). Without the factor,
+GRI failed on that reaction in 38 of 1000 states, all of the dominant-species
+kind; with it, 8.5e-14.
+
+Measured max errors (GTX 1650 Ti, CUDA 12.6, Release, target 1e-10):
+
+| Mechanism | ns / nr | Lindemann / Troe / PLOG | `q` | `wdot` | `Q` |
+|---|---|---|---|---|---|
+| H2/CO (`hydrogen`) | 21 / 62 | 1 / 4 / 2 | 6.4e-14 | 6.4e-14 | 4.0e-14 |
+| GRI-Mech 3.0 (`gri30`) | 53 / 325 | 3 / 26 / 0 | 1.4e-13 | 1.4e-13 | 2.5e-14 |
+| CRECK 2003 C1–C3 HT | 114 / 1 999 | 2 / 38 / 188 | 1.3e-13 | 9.2e-14 | 2.7e-14 |
+| CRECK 2003 TOT HT | 368 / 14 462 | 2 / 49 / 306 | 2.6e-13 | 1.8e-13 | 4.2e-14 |
+| CRECK 2003 TOT HT LT SOOT NOX | 621 / 27 829 | 3 / 60 / 354 | 1.9e-13 | 1.8e-13 | 2.5e-14 |
+
+Injected bugs (Lindemann skipped, Δg from `c`, PLOG not interpolated, Troe
+`T**` term dropped) each fail on H2/CO with errors of 0.2 or more in the
+affected family.
