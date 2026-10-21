@@ -22,9 +22,10 @@ bench/run_bench.sh build            # all preprocessed mechanisms -> bench/resul
 ./build/bench_kinetics tests/kinetics/gri30/kinetics-compiled --n 64,4096   # one mechanism
 ```
 
-Plots (matplotlib, pandas): `python3 bench/plot_bench.py [results.csv]` writes
-kernel time, throughput (reactions/s), share of time outside the kernel and
-speedup to `bench/results/plots_<csv name>/`. Default: the newest CSV.
+Plots (matplotlib, pandas): `python3 bench/plot_bench.py [results.csv] [--vs other.csv]`
+writes kernel time, throughput (reactions/s), share of time outside the kernel,
+speedup and GPU-equivalent CPU cores to `bench/results/plots_<csv name>/`;
+`--vs` adds this GPU over another run's GPU. Default: the newest CSV.
 
 The two large CRECK mechanisms need their preprocessed folder (not in git):
 ```bash
@@ -39,6 +40,16 @@ cd tests/kinetics/creck2003_tot_ht_368 && \
    (header-only here; copy `~/OpenSMOKEpp/source`). The preprocessed mechanism
    folders are plain files, so copy them instead of preprocessing there (the
    preprocessor needs a license; reading `kinetics.xml` does not).
+   Problems met on the chimica2 cluster:
+   - System CMake too old (3.16): `conda install -c conda-forge "cmake>=3.24"`
+     or `pip install --user cmake`. Configuring with an old CMake leaves a broken
+     `build/`: delete it before reconfiguring.
+   - `cc1plus: ... libisl.so.23: cannot open shared object file`: gcc 13 needs
+     its own libraries on the path. Run `set-gcc-13.2` in every shell that
+     builds or runs (and in job scripts).
+   - `nvcc warning : incompatible redefinition for option 'compiler-bindir'`:
+     a conda CUDA env sets `NVCC_PREPEND_FLAGS=-ccbin=<conda c++>`; CMake's
+     `-ccbin` comes later and wins. `unset NVCC_PREPEND_FLAGS` before building.
 2. **Build for both GPUs:**
    ```bash
    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
@@ -52,6 +63,10 @@ cd tests/kinetics/creck2003_tot_ht_368 && \
    export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
    bench/run_bench.sh build
    ```
+   With SGE on part of a shared node: check queue, host and PE name in
+   `bench/sge_bench.sh`, then `mkdir -p bench/results && qsub bench/sge_bench.sh`.
+   Compare against CPU1 (serial, does not depend on the slots) or say how many
+   threads CPU-T had.
 4. Copy `bench/results/bench_<host>_<date>.csv` and `.log` back.
 
 ## Caveats

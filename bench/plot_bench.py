@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plots of a bench_kinetics CSV (bench/run_bench.sh output), one PNG per chart.
 
-    python3 bench/plot_bench.py [results.csv] [--out DIR]
+    python3 bench/plot_bench.py [results.csv] [--out DIR] [--vs other.csv]
 
 Default CSV: the newest bench/results/bench_*.csv. Default output:
 bench/results/plots_<csv name>/. Charts, one line per mechanism:
@@ -10,6 +10,10 @@ bench/results/plots_<csv name>/. Charts, one line per mechanism:
   transfer_share.png share of the end-to-end time spent outside the kernel
   speedup.png        GPU states/s over CPU (all threads) states/s: kernel
                      only and end to end, side by side
+  equivalent_cores.png  GPU kernel states/s over serial CPU states/s: how many
+                     CPU cores the GPU replaces, if the CPU scaled perfectly
+  gpu_vs.png         (--vs) kernel states/s of this GPU over the other CSV's GPU,
+                     on the batch sizes both have
 """
 import argparse
 import glob
@@ -46,6 +50,14 @@ SHORT = {  # folder name -> line-end label (the legend carries the full name)
     "creck2003_tot_ht_368": "CRECK 368",
     "creck2003_tot_ht_lt_soot_nox_621": "CRECK 621",
 }
+
+
+def short_gpu(name):
+    """'NVIDIA GeForce GTX 1650 Ti with Max-Q Design, sm_75, ...' -> 'GTX 1650 Ti'."""
+    name = name.split(",")[0]
+    for junk in ("NVIDIA ", "GeForce ", " with Max-Q Design"):
+        name = name.replace(junk, "")
+    return name
 
 
 def display(row):
@@ -133,6 +145,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("csv", nargs="?")
     ap.add_argument("--out")
+    ap.add_argument("--vs", help="second bench CSV (another GPU) for gpu_vs.png")
     a = ap.parse_args()
     here = os.path.dirname(os.path.abspath(__file__))
     csv = a.csv or max(glob.glob(os.path.join(here, "results", "bench_*.csv")),
@@ -208,7 +221,46 @@ def main():
     fig.savefig(os.path.join(out, "speedup.png"), dpi=150)
     plt.close(fig)
 
-    print(f"plots of {csv}\n  -> {out}/{{kernel_time,throughput,transfer_share,speedup}}.png")
+    # 5. GPU-equivalent CPU cores. The serial column does not depend on how
+    # many cores the job had, so this compares across machines and job sizes.
+    df["eq_cores"] = df.gpu_kernel_states_s / df.cpu1_states_s
+    fig, ax = new_fig()
+    style(ax, "states per launch (N)", "GPU states/s ÷ serial CPU states/s")
+    batch_axis(ax, ns)
+    lines(ax, df, "eq_cores")
+    ax.axhline(threads, color=TEXT2, linewidth=0.8, linestyle=(0, (4, 3)))
+    ax.annotate(f"{threads} cores (this job's CPU-T)", xy=(ns[0], threads), xytext=(2, 3),
+                textcoords="offset points", fontsize=7, color=TEXT2, va="bottom")
+    title(fig, "How many CPU cores the GPU kernel replaces",
+          f"{gpu} vs one core of {cpu} ({host}, OpenSMOKE++ "
+          f"{'with' if '+MKL' in str(df.build.iloc[0]) else 'without'} MKL)\n"
+          "assumes the CPU scales perfectly with cores, so it favors the CPU")
+    legend(fig, ax)
+    fig.savefig(os.path.join(out, "equivalent_cores.png"), dpi=150)
+    plt.close(fig)
+    made = ["kernel_time", "throughput", "transfer_share", "speedup", "equivalent_cores"]
+
+    # 6. This GPU over another one, kernel only, same mechanisms and batch sizes.
+    if a.vs:
+        other = pd.read_csv(a.vs)
+        m = df.merge(other[["label", "n", "gpu_kernel_states_s", "gpu"]], on=["label", "n"],
+                     suffixes=("", "_vs"))
+        m["gpu_ratio"] = m.gpu_kernel_states_s / m.gpu_kernel_states_s_vs
+        gpu_vs = short_gpu(other.gpu.iloc[0])
+        fig, ax = new_fig()
+        style(ax, "states per launch (N)", "kernel states/s ratio")
+        batch_axis(ax, sorted(m.n.unique()))
+        lines(ax, m, "gpu_ratio")
+        ax.axhline(1.0, color=TEXT2, linewidth=0.8, linestyle=(0, (4, 3)))
+        ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"{v:g}×"))
+        title(fig, f"{short_gpu(gpu)} over {gpu_vs}: kernel states/s",
+              f"{host} vs {other.host.iloc[0]} · kernel only, same mechanisms and batch sizes")
+        legend(fig, ax)
+        fig.savefig(os.path.join(out, "gpu_vs.png"), dpi=150)
+        plt.close(fig)
+        made.append("gpu_vs")
+
+    print(f"plots of {csv}\n  -> {out}/{{{','.join(made)}}}.png")
 
 
 if __name__ == "__main__":
