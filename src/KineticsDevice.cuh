@@ -5,6 +5,9 @@
 // __host__ __device__, so they can be checked on the CPU.
 // Layer 2: read one row of a mechanism table (CSR) and reduce it to a number.
 // __device__ only: the MechanismView pointers are device memory.
+// Layer 3: one whole state (state_formation_rates), independent of how the
+// caller stores its batch: formation_rates_kernel and the reactor RHS both
+// call it, each with its own layout.
 // Formulas follow OpenSMOKE++'s KineticsMap_CHEMKIN (line numbers below refer
 // to its .hpp).
 #include "ThermoDevice.cuh"
@@ -198,4 +201,121 @@ __device__ inline double plog_k (const MechanismView& m, const int i, const Temp
 
   return plog_interp(log(plog_level_k(m, l,   tt)), log(plog_level_k(m, l+1, tt)), lnP,
                      m.plog_lnP[l], m.plog_lnP[l+1]);
+}
+
+// OpenSMOKE++'s gas constant (PhysicalConstants::R_J_kmol): every c and Kc
+// depends on it, so it must match the reference exactly.
+constexpr double R_kmol_K = 8314.4621;   // J/(kmol K)
+
+// Layer 3: one whole state. Formation rates wdot_k [kmol/m^3/s] of every
+// species and, as the return value, the heat release Q [W/m^3] (positive when
+// exothermic), from T [K], P [Pa] and Y. The caller owns the layout: Y[k*y_stride],
+// wdot[k*w_stride] and, if q is not null, q[r*q_stride] (rate of progress of
+// reaction r, for validation). The caller also owns any clipping of Y and T
+// (M3.1), and must ensure m.ns <= MaxNs, which sizes the per-thread arrays.
+template <int MaxNs>
+__device__ double state_formation_rates(double T, double P, const double* Y, std::size_t y_stride,
+                                        const MechanismView& m, const ThermoView& th,
+                                        double* wdot, std::size_t w_stride,
+                                        double* q = nullptr, std::size_t q_stride = 0)
+{
+  // --- A. Per-state setup, once ---------------------------------------------
+  // Everything the reaction loop needs that does not depend on the reaction.
+  const TemperatureTerms tt  = temperature_terms(T);   // T, 1/T, ln T
+  const double lnP = log(P);                             // PLOG interpolation
+  const double ln_Patm_over_RT = log(101325/(R_kmol_K*T)); // Kc: (P_atm/RT)^dn
+  const int ns = m.ns;
+
+  // Per-thread state: concentrations [kmol/m^3], g/RT, and the w accumulator.
+  double c[MaxNs], g[MaxNs], w[MaxNs];
+
+  // c_k = rho Y_k / MW_k, with rho = P MW_mix / (R T) and 1/MW_mix = sum Y_k/MW_k.
+  double invMWmix = 0.;
+  for (int k=0; k<ns; k++) {
+    invMWmix += Y[(std::size_t)k*y_stride]/th.MW[k];
+  }
+
+  double rho = P/(R_kmol_K*T*invMWmix);
+
+  double c_tot = 0.;
+  for (int k=0; k<ns; k++) {
+    c[k] = rho*Y[(std::size_t)k*y_stride]/th.MW[k];
+    c_tot += c[k];
+
+    g[k] = g_over_RT(th, k, tt);   // once per species, reused by every reversible reaction
+    w[k] = 0.;
+  }
+
+  // --- B. Loop over reactions ------------------------------------------------
+  // Each reaction is finished (k, q, scatter) before the next one starts, so
+  // no per-reaction array is needed. The family tables list their reactions in
+  // increasing order, so one counter per family points at the next entry:
+  // the reaction r is in a family exactly when *_rxn[counter] == r.
+  int itb = 0, ifo = 0, ipl = 0;
+  for (int r=0; r<m.nr; r++) {
+
+    // B1. Effective rate constant. For falloff reactions this is k0 (LOW);
+    // for PLOG reactions it is replaced below.
+    double k = forward_rate_constant(m.lnA[r], m.beta[r], m.EoverR[r], tt);
+
+    if (itb < m.ntb && m.tb_rxn[itb] == r) { //third body reactions
+      k *= efficiency_sum(m.tb_ptr, m.tb_idx, m.tb_eff, itb, c, c_tot);
+      itb++;
+    } else if (ifo < m.nfo && m.fo_rxn[ifo] == r) { //falloff reactions
+      double kinf =  forward_rate_constant(m.fo_lnA[ifo], m.fo_beta[ifo], m.fo_EoverR[ifo], tt);
+      double M = efficiency_sum(m.fo_ptr, m.fo_idx, m.fo_eff, ifo, c, c_tot);
+      double Pr = reduced_pressure(k, M, kinf);
+      const double* par = m.fo_par + 5*ifo;
+
+      double F = 1.;   // Lindemann
+      if (m.fo_type[ifo] == kFalloffTroe)      F = troe_F(Pr, tt, par);
+      else if (m.fo_type[ifo] == kFalloffSRI)  F = sri_F(Pr, tt, par);
+
+      k = falloff_k(kinf, Pr, F);
+      ifo++;
+    } else if (ipl < m.nplog && m.plog_rxn[ipl] == r) { //PLOG reactions
+      k = plog_k(m, ipl, tt, lnP);
+      ipl++;
+    }
+
+    // B2. Rate of progress q = k (prod c^nu' - prod c^nu'' / Kc) [kmol/m^3/s].
+    // The reverse term uses the effective k, after the family corrections.
+    double fwd = conc_product(m.reac_ptr, m.reac_idx, m.reac_nu, r, c);
+
+    double rev = 0;
+    if (m.reversible[r]) {
+      double dg = stoich_dot(m.prod_ptr, m.prod_idx, m.prod_nu, r, g)
+        - stoich_dot(m.reac_ptr, m.reac_idx, m.reac_nu, r, g);
+      double dn = nu_sum(m.prod_ptr, m.prod_nu, r)
+        - nu_sum(m.reac_ptr, m.reac_nu, r);
+      rev = inv_equilibrium_constant(dg, dn, ln_Patm_over_RT)
+        * conc_product(m.prod_ptr, m.prod_idx, m.prod_nu, r, c);
+    }
+    double qr = k*(fwd - rev);
+
+    // Per-reaction output for validation only (nullptr in production; the
+    // test is the same for every lane).
+    if (q != nullptr)
+      q[(std::size_t)r*q_stride] = qr;
+
+    // B3. Scatter into this thread's wdot: reactants consumed, products formed.
+    // wdot belongs to this thread alone, so no atomics.
+    for (int j=m.reac_ptr[r]; j<m.reac_ptr[r+1]; j++) {
+      w[m.reac_idx[j]] -= m.reac_nu[j]*qr;
+    }
+    for (int j=m.prod_ptr[r]; j<m.prod_ptr[r+1]; j++) {
+      w[m.prod_idx[j]] += m.prod_nu[j]*qr;
+    }
+  }
+
+  // --- C. Outputs ------------------------------------------------------------
+  // wdot [kmol/m^3/s] and Q = -sum_k wdot_k h_k [W/m^3], positive when
+  // exothermic (OpenSMOKE++'s HeatRelease). h/RT is recomputed here rather
+  // than kept in a fourth per-thread array.
+  double Qs = 0;
+  for (int k=0; k<ns; k++) {
+    wdot[(std::size_t)k*w_stride] = w[k];
+    Qs -= w[k]*h_over_RT(th, k, tt);
+  }
+  return Qs*R_kmol_K*T;
 }
