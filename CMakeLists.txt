@@ -111,6 +111,30 @@ else()
   message(STATUS "cuSMOKE: OpenSMOKE++ adapter and reference tests disabled")
 endif()
 
+# --- SUNDIALS (optional, Phase 3) ---------------------------------------------
+# CVODE with NVECTOR_CUDA for the batched integrator. Needs SUNDIALS >= 7 built
+# with CUDA, 32-bit indices (SUNMatrix_cuSparse requires them) and static
+# libraries, so that every executable links one static CUDA runtime, the one
+# cusmoke_flags already brings. Recipe: docs/sundials.md. Point -DSUNDIALS_ROOT
+# (or the environment variable of that name) at the install prefix.
+option(CUSMOKE_USE_SUNDIALS "Build the SUNDIALS CVODE integration (Phase 3)" OFF)
+if(CUSMOKE_USE_SUNDIALS)
+  set(sundials_components cvode nveccuda sunlinsolspgmr sunmatrixcusparse sunlinsolcusolversp)
+  find_package(SUNDIALS 7 CONFIG REQUIRED COMPONENTS ${sundials_components})
+  add_library(cusmoke_sundials INTERFACE)
+  foreach(c ${sundials_components})
+    if(NOT TARGET SUNDIALS::${c}_static)
+      message(FATAL_ERROR "cuSMOKE: SUNDIALS at ${SUNDIALS_DIR} has no static ${c}. "
+                          "Rebuild it with BUILD_STATIC_LIBS=ON (docs/sundials.md).")
+    endif()
+    target_link_libraries(cusmoke_sundials INTERFACE SUNDIALS::${c}_static)
+  endforeach()
+  target_link_libraries(cusmoke_sundials INTERFACE cusmoke_flags)
+  message(STATUS "cuSMOKE: SUNDIALS ${SUNDIALS_VERSION} from ${SUNDIALS_DIR}")
+else()
+  message(STATUS "cuSMOKE: SUNDIALS integration disabled (CUSMOKE_USE_SUNDIALS=OFF)")
+endif()
+
 # --- Tests --------------------------------------------------------------------
 enable_testing()
 
@@ -124,6 +148,18 @@ add_executable(test_roundtrip tests/test_roundtrip.cu)
 target_link_libraries(test_roundtrip PRIVATE cusmoke)
 target_include_directories(test_roundtrip PRIVATE ${PROJECT_SOURCE_DIR}/src)
 add_test(NAME roundtrip COMMAND test_roundtrip)
+
+# M3.0: CVODE + NVECTOR_CUDA on a stiff linear batch with an exact solution,
+# matrix-free (SPGMR) and with cuSolverSp batched QR. Tests the toolchain only.
+if(CUSMOKE_USE_SUNDIALS)
+  add_executable(test_sundials tests/test_sundials.cu)
+  target_link_libraries(test_sundials PRIVATE cusmoke_sundials)
+  target_include_directories(test_sundials PRIVATE ${PROJECT_SOURCE_DIR}/src)
+  # 8 states: the matrix-free run costs ~1.4 ms per GMRES iteration on the
+  # laptop whatever the batch size, and its iterations grow with the batch
+  # (5.5 s at 8 states, 40 s at the default 1000). Run it by hand for more.
+  add_test(NAME sundials COMMAND test_sundials 8)
+endif()
 
 # Test helpers: read device tables back through a kernel (tests/table_check.h);
 # evaluate species thermo on the GPU (tests/thermo_eval.h); run the kinetics

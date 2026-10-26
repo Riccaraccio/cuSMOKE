@@ -25,6 +25,7 @@ bench/run_bench.sh build                                  # CPU vs GPU timing, s
 ```
 
 Run `ctest` after every change. Each test executable returns non-zero on failure.
+`-DCUSMOKE_USE_SUNDIALS=ON -DSUNDIALS_ROOT=<prefix>` (default OFF) adds the SUNDIALS CVODE integration (Phase 3) and `test_sundials`; SUNDIALS must be built with CUDA, 32-bit indices and static libraries (`docs/sundials.md`).
 With `CUSMOKE_WITH_OPENSMOKE=ON` (the default), configure needs OpenSMOKE++ (`-DOpenSMOKEpp_ROOT=...` or the env var of that name), Eigen3 and Boost (filesystem, regex); the `opensmoke` INTERFACE target carries them. `-DCUSMOKE_WITH_OPENSMOKE=OFF` builds the core library and the OpenSMOKE++-free tests only.
 The default architecture is `75`; pass `-DCMAKE_CUDA_ARCHITECTURES="..."` for other GPUs.
 The configure step prints `cuSMOKE: nvcc <version> at <path>`; check it to confirm which toolkit was picked up.
@@ -49,6 +50,7 @@ The configure step prints `cuSMOKE: nvcc <version> at <path>`; check it to confi
   Code that includes OpenSMOKE++ is host-only `.cpp`; device code it needs goes in a separate `.cu` (see `tests/test_mechload.cpp` + `tests/table_check.cu`).
 - `CUDA_CHECK` lives in `src/cuCommon.cuh`.
 - `tests/kinetics/<mech>/` holds mechanism inputs (CHEMKIN `.CKI`/`.TMD`/`.TRA`, `input.dic`) and the OpenSMOKE++ preprocessor output in `kinetics-compiled/` (`kinetics.xml`, `reaction_names.xml`). Tests on real mechanisms are named `<program>_<mechanism>` and run for every mechanism in `CUSMOKE_TEST_MECHANISMS` (`CMakeLists.txt`) whose `kinetics-compiled/` exists; the two large CRECK outputs are git-ignored and must be regenerated with the preprocessor.
+- `cusmoke_sundials` (INTERFACE target, only with `CUSMOKE_USE_SUNDIALS`) links CVODE, NVECTOR_CUDA, SPGMR, SUNMatrix_cuSparse and cuSolverSp batch QR, all static. `tests/test_sundials.cu` checks the toolchain on a linear batch with an exact solution.
 - `bench/bench_kinetics` times `formation_rates` against OpenSMOKE++ (serial and OpenMP); `bench/run_bench.sh` runs it on every mechanism and writes `bench/results/` (git-ignored).
 
 ## Rules
