@@ -78,7 +78,11 @@ cd tests/kinetics/creck2003_tot_ht_368 && \
 - For large N the CPU runs only its first `n_cpu` states (about
   `--cpu-budget` seconds per measurement): its cost per state does not depend
   on N. The CSV records `cpu1_n` and `cpuT_n`.
-- The kernel time includes `formation_rates`' host-side work (occupancy query,
-  launch). How much of the small-N time that is has not been measured yet.
+- The kernel time includes `formation_rates`' host-side work (occupancy queries
+  in `block_size_for`, launch). How much of the small-N time that is has not
+  been measured yet.
+- Results from before 2026-10-26 used the occupancy API's block size alone
+  (768 threads on sm_75), which left SMs idle; see `docs/profiling.md`.
+  Rerun before comparing against them.
 - Laptop CPUs boost and throttle with temperature: repeat a run, and compare
   medians, before reading much into a 10% difference.
