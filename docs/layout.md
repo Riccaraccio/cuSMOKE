@@ -284,3 +284,81 @@ Measured max errors (GTX 1650 Ti, CUDA 12.6, Release, target 1e-10):
 Injected bugs (Lindemann skipped, Δg from `c`, PLOG not interpolated, Troe
 `T**` term dropped) each fail on H2/CO with errors of 0.2 or more in the
 affected family.
+
+# Batch reactor state (M3.1)
+
+Function `batch_rhs` (`src/Reactor.cu`, declared in `src/Reactor.cuh`);
+device formulas in `src/ReactorDevice.cuh`. Computes `f(t, y)` of a batch of
+constant-pressure reactors, the right-hand side every Phase 3 integrator
+calls. Checked by `tests/test_reactor_rhs.cpp` against a CPU reference on
+OpenSMOKE++.
+
+**Layout: state-major.** `y` and `dy` are flat device arrays of `n × (ns+1)`
+doubles, one state after another:
+
+```
+y[s*(ns+1) + k]   = Y_k of state s   (k < ns)
+y[s*(ns+1) + ns]  = T of state s     [K]
+dy                  same layout: dY_k/dt [1/s], dT/dt [K/s]
+P[s], rho[s], cp[s] per state: Pa, kg/m^3, J/(kg K)
+```
+
+Exactly `n` states, no padding and no leading dimension: this is the layout
+of a CVODE vector, which has no room for padding states. `y` is only read.
+
+Why state-major, for now: it is the host layout the callers already use
+(`Y[s*ns + k]`, see "Host interface" above), and one state is contiguous,
+which is what a per-state integrator (option C, M3.6) works on. The cost is
+coalescing: at a given `k`, neighbouring threads read addresses `ns+1`
+doubles apart, where the species-major `BatchView` rows give consecutive
+addresses. `device_batch_reactor_rhs` takes the strides as arguments
+(`y_stride`, `dy_stride`), so switching to species-major (`y[k*n + s]`,
+stride `n`) changes only the kernel's offsets. Decide with a profile of the
+integrator, not of the RHS alone.
+
+**Mapping.** Thread-per-state, as `formation_rates`: thread `s` handles state
+`s` and returns if `s >= n`. Block size from `block_size_for`
+(`src/LaunchConfig.cuh`); launched on the caller's stream (CVODE's, in
+M3.3), without synchronizing.
+
+**Physics** (as Basilisk's `gas_batch_nonisothermal_constantpressure`, with
+the differences listed in `ReactorDevice.cuh`):
+
+```
+T   <- clamp(T,   200 K, 5000 K)
+Y_k <- clamp(Y_k, 0, 1)            local copy; y itself is not changed
+wdot_k, Q = state_formation_rates(T, P, Y)
+dY_k/dt = MW_k wdot_k / rho
+dT/dt   = Q / (rho cp)
+```
+
+`rho` and `cp` are inputs, frozen over the step. Concentrations inside
+`state_formation_rates` come from the clamped `Y` (`c_k = c_tot x_k`), which
+need not sum to 1. A state whose `Y_k` are all `<= 0` has no mixture
+(`1/MW_mix = 0`) and gives NaN; it is not guarded.
+
+**Per-thread memory.** The clamped copy `Yc` adds `8 × MaxNs` bytes of local
+memory to the `3 × 8 × MaxNs` of `state_formation_rates`. Same `MaxNs`
+instances and same 640-species limit.
+
+**Validation.** `test_reactor_rhs` on 1000 randomized states per mechanism:
+P 1e-3–1e3 atm; T below 200 K, above 5000 K, exactly on a bound, or
+300–3000 K; the four compositions of `test_kineticsload` plus integrator-like
+states (a third of the species negative, down to −1e-3, one above 1, not
+renormalized). About 29% of the states have T clamped and 20% have Y
+clamped. The reference uses OpenSMOKE++'s `wdot` and `Q` at the clamped
+state and the same `MW_k/rho` and `1/(rho cp)` factors; errors are relative
+to the gross rates carried through those factors. `dy` is filled with NaN
+before the launch, so a state the kernel skips fails.
+
+Measured max errors (GTX 1650 Ti, CUDA 12.6, Release, target 1e-10):
+
+| Mechanism | `dY/dt` | `dT/dt` |
+|---|---|---|
+| H2/CO (`hydrogen`) | 5.9e-14 | 2.9e-14 |
+| GRI-Mech 3.0 (`gri30`) | 1.1e-13 | 5.7e-14 |
+| CRECK 2003 C1–C3 HT | 2.4e-13 | 6.0e-14 |
+| CRECK 2003 TOT HT | 2.4e-13 | 4.4e-14 |
+| CRECK 2003 TOT HT LT SOOT NOX | 2.4e-13 | 1.7e-13 |
+
+Batches of 1, 33 and 4097 states also pass.

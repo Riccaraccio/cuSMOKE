@@ -6,14 +6,8 @@
 // Host-only translation unit: OpenSMOKE++ may be included in only one per
 // executable; the GPU side lives in kinetics_eval.cu.
 //
-// Errors are measured against the GROSS rates, not the net value. Near
-// equilibrium q = forward - backward cancels, and wdot_k and Q are sums of
-// terms of both signs, so a net value can be ~0 while each term is large;
-// rounding in the terms then shows up as a huge relative error of the net. So:
-//   q_r:    |q - q_ref| / (|forward_r| + |backward_r|)
-//   wdot_k: |wdot - wdot_ref| / sum_r |nu_kr| (|forward_r| + |backward_r|)
-//   Q:      |Q - Q_ref| / sum_k scale(wdot_k) |h_k|
-// with the forward/backward rates from OpenSMOKE++. Target 1e-10 (CLAUDE.md).
+// Errors are measured against the gross rates, not the net value
+// (opensmoke_reference.h). Target 1e-10 (CLAUDE.md).
 //
 // Third-body and falloff reactions get one more factor. Both codes compute
 // M = c_tot + sum (eff-1) c, which cancels when a species with efficiency 0
@@ -34,8 +28,7 @@
 #include "MechanismView.cuh"
 #include "ThermoView.cuh"
 #include "kinetics_eval.h"
-#include "opensmoke/ThermoFromOpenSMOKE.h"
-#include "opensmoke/MechanismFromOpenSMOKE.h"  // the only OpenSMOKE++ include in this executable
+#include "opensmoke_reference.h"  // the only OpenSMOKE++ include in this executable
 
 namespace {
 
@@ -86,44 +79,6 @@ States random_states(int n, int ns, std::uint64_t seed) {
   return st;
 }
 
-// OpenSMOKE++'s values for one state, plus the gross rates the errors are scaled by.
-struct Reference {
-  std::vector<double> q, fwd, bwd;  // [nr]
-  std::vector<double> wdot, h, c;   // [ns]; h = h_k/RT; c [kmol/m^3]
-  double Q = 0., cTot = 0.;
-};
-
-// The call sequence of OpenSMOKE++'s reactors: thermo and kinetics maps at T and
-// P, concentrations from mole fractions, then rates.
-void reference(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo, OpenSMOKE::KineticsMap_CHEMKIN& kin,
-               double T, double P, const double* y, Reference& ref) {
-  const std::size_t ns = thermo.NumberOfSpecies();
-  thermo.SetTemperature(T);
-  thermo.SetPressure(P);
-  kin.SetTemperature(T);
-  kin.SetPressure(P);
-
-  std::vector<double> x(ns), c(ns);
-  double MW = 0.;
-  thermo.MoleFractions_From_MassFractions(x.data(), MW, y);
-  const double cTot = P / (PhysicalConstants::R_J_kmol * T);
-  for (std::size_t k = 0; k < ns; ++k)
-    c[k] = cTot * x[k];
-
-  kin.ReactionRates(c.data(), cTot);
-  ref.q = kin.GiveMeReactionRates();
-  kin.GetForwardReactionRates(ref.fwd.data());
-  // GetBackwardReactionRates writes the reversible reactions only (and *r = 0):
-  // clear the buffer so irreversible reactions read 0.
-  std::fill(ref.bwd.begin(), ref.bwd.end(), 0.);
-  kin.GetBackwardReactionRates(ref.bwd.data());
-  kin.FormationRates(ref.wdot.data());
-  ref.Q = kin.HeatRelease(ref.wdot.data());
-  ref.h = thermo.Species_H_over_RT();
-  ref.c = c;
-  ref.cTot = cTot;
-}
-
 // cond(M) of family row i (see the header): (c_tot + sum |eff-1| c) / |M|.
 double m_condition(const std::vector<int>& ptr, const std::vector<int>& idx,
                    const std::vector<double>& eff, int i, const Reference& ref) {
@@ -133,14 +88,6 @@ double m_condition(const std::vector<int>& ptr, const std::vector<int>& idx,
     gross += std::abs(eff[j]) * ref.c[idx[j]];
   }
   return (M == 0.) ? std::numeric_limits<double>::infinity() : gross / std::abs(M);
-}
-
-// |got - want| / scale. A zero scale means every term is zero, so the value
-// must be exactly zero too.
-double scaled_error(double got, double want, double scale) {
-  if (scale == 0.)
-    return (got == want) ? 0. : std::numeric_limits<double>::infinity();
-  return std::abs(got - want) / scale;
 }
 
 // Reaction family as the kernel sees it, from the tables.
@@ -210,11 +157,8 @@ int main(int argc, char** argv) {
   const States st = random_states(n, ns, 20261020);
   const KineticsResults gpu = eval_kinetics(mech.view(), thermo.view(), st.T, st.P, st.Y);
 
-  Reference ref;
-  ref.fwd.resize(nr);
-  ref.bwd.resize(nr);
-  ref.wdot.resize(ns);
-  std::vector<double> wscale(ns);
+  Reference ref(ns, nr);
+  std::vector<double> wscale;
   double worst_q[kNumFamilies] = {}, worst_w = 0., worst_Q = 0.;
   FailureLog fq, fw, fQ;
 
@@ -238,15 +182,7 @@ int main(int argc, char** argv) {
     }
 
     // 2. Formation rates: scale of species k = its gross production + destruction.
-    std::fill(wscale.begin(), wscale.end(), 0.);
-    for (int r = 0; r < nr; ++r) {
-      const double gross = std::abs(ref.fwd[r]) + std::abs(ref.bwd[r]);
-      for (int j = mt.reac_ptr[r]; j < mt.reac_ptr[r + 1]; ++j)
-        wscale[mt.reac_idx[j]] += std::abs(mt.reac_nu[j]) * gross;
-      for (int j = mt.prod_ptr[r]; j < mt.prod_ptr[r + 1]; ++j)
-        wscale[mt.prod_idx[j]] += std::abs(mt.prod_nu[j]) * gross;
-    }
-    double Qscale = 0.;
+    wdot_scales(mt, ref, wscale);
     for (int k = 0; k < ns; ++k) {
       const double got = gpu.wdot[static_cast<std::size_t>(s) * ns + k];
       const double err = scaled_error(got, ref.wdot[k], wscale[k]);
@@ -254,12 +190,10 @@ int main(int argc, char** argv) {
       if (!(err <= tol))
         fw.report("wdot of species", s, st, k, thermodynamicsMap.NamesOfSpecies()[k].c_str(),
                   got, ref.wdot[k], err);
-      Qscale += wscale[k] * std::abs(ref.h[k]);
     }
 
     // 3. Heat release (Q = -sum wdot_k h_k/RT * R T).
-    Qscale *= PhysicalConstants::R_J_kmol * st.T[s];
-    const double err = scaled_error(gpu.Q[s], ref.Q, Qscale);
+    const double err = scaled_error(gpu.Q[s], ref.Q, heat_release_scale(wscale, ref, st.T[s]));
     worst_Q = std::max(worst_Q, err);
     if (!(err <= tol))
       fQ.report("Q", s, st, 0, "", gpu.Q[s], ref.Q, err);

@@ -48,7 +48,7 @@ target_include_directories(cusmoke_flags INTERFACE ${PROJECT_SOURCE_DIR}/include
 target_link_libraries(cusmoke_flags INTERFACE CUDA::cudart_static)
 
 add_library(cusmoke STATIC src/BatchState.cu src/MechanismView.cu src/ThermoView.cu
-                           src/Kinetics.cu)
+                           src/Kinetics.cu src/Reactor.cu)
 target_link_libraries(cusmoke PUBLIC cusmoke_flags)
 # Internal headers (BatchState.cuh, ...). PRIVATE: they include CUDA headers and
 # are not part of the CUDA-free public interface in include/cusmoke/.
@@ -186,11 +186,15 @@ add_test(NAME thermo COMMAND test_thermo)
 #   M1.3 test_thermoload    species thermo, against the ThermodynamicsMap
 #   M1.4-M1.5 test_kineticsload  GPU q, wdot and Q against OpenSMOKE++ on
 #        randomized states (optional argv[2]: number of states, default 1000)
+#   M3.1 test_reactor_rhs  GPU reactor RHS against a CPU reference on
+#        OpenSMOKE++, states with T and Y outside the clamp (optional argv[2])
 if(CUSMOKE_WITH_OPENSMOKE)
   foreach(t mechload thermoload kineticsload)
     add_executable(test_${t} tests/test_${t}.cpp)
     target_link_libraries(test_${t} PRIVATE cusmoke_opensmoke cusmoke_testutil)
   endforeach()
+  add_executable(test_reactor_rhs tests/test_reactor_rhs.cpp tests/rhs_eval.cu)
+  target_link_libraries(test_reactor_rhs PRIVATE cusmoke_opensmoke cusmoke_testutil)
 
   # One test per program and mechanism, named <program>_<mechanism>. Mechanisms
   # whose preprocessed folder is missing are skipped: the large CRECK outputs
@@ -204,6 +208,7 @@ if(CUSMOKE_WITH_OPENSMOKE)
       foreach(t mechload thermoload kineticsload)
         add_test(NAME ${t}_${mech} COMMAND test_${t} ${dir})
       endforeach()
+      add_test(NAME reactor_rhs_${mech} COMMAND test_reactor_rhs ${dir})
     else()
       message(STATUS "cuSMOKE: ${mech} not preprocessed, its tests are skipped")
     endif()
