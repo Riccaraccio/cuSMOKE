@@ -71,7 +71,7 @@ def style(ax, xlabel, ylabel):
     for side in ("left", "bottom"):
         ax.spines[side].set_color(TEXT2)
         ax.spines[side].set_linewidth(0.6)
-    ax.tick_params(colors=TEXT2, labelsize=8, width=0.6)
+    ax.tick_params(which="both", colors=TEXT2, labelsize=8, width=0.6)
     ax.grid(True, which="major", color=GRID, linewidth=0.6)
     ax.set_axisbelow(True)
     ax.set_xlabel(xlabel, color=TEXT2, fontsize=9)
@@ -83,6 +83,15 @@ def batch_axis(ax, ns):
     ax.set_xticks(ns)
     ax.xaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"{int(v):,}"))
     ax.xaxis.set_minor_locator(mticker.NullLocator())
+
+
+def ratio_axis(ax):
+    """Log y axis of ratios labelled '2×'. Under one decade, label the minor
+    ticks too (matplotlib's default prints them as '1.6×10^0')."""
+    fmt = mticker.FuncFormatter(lambda v, _: f"{v:g}×")
+    ax.yaxis.set_major_formatter(fmt)
+    lo, hi = ax.get_ylim()
+    ax.yaxis.set_minor_formatter(fmt if hi / lo < 10 else mticker.NullFormatter())
 
 
 def direct_labels(ax, ends, log_y, min_gap_frac=0.055):
@@ -146,6 +155,9 @@ def main():
     ap.add_argument("csv", nargs="?")
     ap.add_argument("--out")
     ap.add_argument("--vs", help="second bench CSV (another GPU) for gpu_vs.png")
+    ap.add_argument("--label", help="name of this run in gpu_vs.png (default: its GPU)")
+    ap.add_argument("--vs-label", help="name of the --vs run in gpu_vs.png (default: its GPU),\n"
+                    "e.g. --label 'after M1.7' --vs-label 'before M1.7' for two runs on one GPU")
     a = ap.parse_args()
     here = os.path.dirname(os.path.abspath(__file__))
     csv = a.csv or max(glob.glob(os.path.join(here, "results", "bench_*.csv")),
@@ -246,15 +258,17 @@ def main():
         m = df.merge(other[["label", "n", "gpu_kernel_states_s", "gpu"]], on=["label", "n"],
                      suffixes=("", "_vs"))
         m["gpu_ratio"] = m.gpu_kernel_states_s / m.gpu_kernel_states_s_vs
-        gpu_vs = short_gpu(other.gpu.iloc[0])
+        label = a.label or short_gpu(gpu)
+        vs_label = a.vs_label or short_gpu(other.gpu.iloc[0])
         fig, ax = new_fig()
         style(ax, "states per launch (N)", "kernel states/s ratio")
         batch_axis(ax, sorted(m.n.unique()))
         lines(ax, m, "gpu_ratio")
         ax.axhline(1.0, color=TEXT2, linewidth=0.8, linestyle=(0, (4, 3)))
-        ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"{v:g}×"))
-        title(fig, f"{short_gpu(gpu)} over {gpu_vs}: kernel states/s",
-              f"{host} vs {other.host.iloc[0]} · kernel only, same mechanisms and batch sizes")
+        ratio_axis(ax)
+        title(fig, f"{label} over {vs_label}: kernel states/s",
+              "kernel only, same mechanisms and batch sizes\n"
+              f"{os.path.basename(csv)} vs {os.path.basename(a.vs)}")
         legend(fig, ax)
         fig.savefig(os.path.join(out, "gpu_vs.png"), dpi=150)
         plt.close(fig)

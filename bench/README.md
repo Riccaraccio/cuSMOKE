@@ -50,12 +50,30 @@ cd tests/kinetics/creck2003_tot_ht_368 && \
    - `nvcc warning : incompatible redefinition for option 'compiler-bindir'`:
      a conda CUDA env sets `NVCC_PREPEND_FLAGS=-ccbin=<conda c++>`; CMake's
      `-ccbin` comes later and wins. `unset NVCC_PREPEND_FLAGS` before building.
+   - `git pull` fails (`could not read Username for 'https://github.com'`):
+     the cluster has no GitHub credentials. Bring the commits from the laptop
+     as a bundle (`<cluster-head>` = `git log -1` on the cluster):
+     ```bash
+     git bundle create cusmoke.bundle <cluster-head>..main      # laptop
+     scp cusmoke.bundle <cluster>:<checkout>/..
+     git pull --ff-only ../cusmoke.bundle main                  # cluster
+     ```
+   - `ctest: ... libssl.so.10: cannot open shared object file` on a compute
+     node: there `PATH` finds the system CMake 3.16, not the conda one that
+     configured the build. Call the build's own `ctest` (`CMAKE_CTEST_COMMAND`
+     in `build/CMakeCache.txt`) by its full path.
 2. **Build for both GPUs:**
    ```bash
    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
          -DCMAKE_CUDA_ARCHITECTURES="75;80" -DOpenSMOKEpp_ROOT=/path/to/OpenSMOKEpp
    cmake --build build -j
    ctest --test-dir build      # validate on that GPU before timing it
+   ```
+   The tests need a GPU, so on a login node without one run them as a job:
+   ```bash
+   qsub -N cusmoke_ctest -b y -S /bin/bash -cwd -j y -o bench/results/ctest_\$JOB_ID.out \
+        -l h_rt=00:15:00 -q acch2.q -l "h=node-c-1|node-c-2" -pe smp 1 \
+        "bash -ic \"set-gcc-13.2; <conda env>/bin/ctest --test-dir build --output-on-failure\""
    ```
 3. **Run on a whole node** (the CPU columns use every core the job has; a
    shared node makes them meaningless):
@@ -65,6 +83,8 @@ cd tests/kinetics/creck2003_tot_ht_368 && \
    ```
    With SGE on part of a shared node: check queue, host and PE name in
    `bench/sge_bench.sh`, then `mkdir -p bench/results && qsub bench/sge_bench.sh`.
+   The job does not build: it times whatever `build/bench_kinetics` is there,
+   so rebuild (step 2) after every update of the checkout.
    Compare against CPU1 (serial, does not depend on the slots) or say how many
    threads CPU-T had.
 4. Copy `bench/results/bench_<host>_<date>.csv` and `.log` back.
