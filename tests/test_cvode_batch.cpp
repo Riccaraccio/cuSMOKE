@@ -70,11 +70,14 @@ int main(int argc, char** argv) {
     const CvodeStats st = cvode_batch(mech.view(), thermo.view(), ref.n, ref.dt, y.data(),
                                       ref.P.data(), ref.rho.data(), ref.cp.data(), tol);
     const auto t1 = std::chrono::steady_clock::now();
-    std::printf("cvode_batch: %.3f s wall (setup, transfers and integration), steps %ld, "
-                "RHS evals %ld, Newton iters %ld, linear iters %ld, error test fails %ld, "
-                "Newton fails %ld\n", std::chrono::duration<double>(t1 - t0).count(), st.steps,
-                st.rhs_evals, st.newton_iters, st.linear_iters, st.error_test_fails,
-                st.newton_fails);
+    std::printf("cvode_batch: %.3f s wall (setup, transfers and integration)\n"
+                "  steps %ld, RHS evals %ld (+ %ld for Jacobian-vector products = %ld "
+                "batch_rhs launches)\n"
+                "  Newton iters %ld, linear iters %ld, error test fails %ld, Newton fails %ld, "
+                "linear fails %ld\n", std::chrono::duration<double>(t1 - t0).count(), st.steps,
+                st.rhs_evals, st.lin_rhs_evals, st.rhs_evals + st.lin_rhs_evals,
+                st.newton_iters, st.linear_iters, st.error_test_fails, st.newton_fails,
+                st.linear_fails);
 
     const Tolerances t{tol.rtol, tol.atol_Y, tol.atol_T};
     const double emax = print_comparison(ref, y, t);

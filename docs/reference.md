@@ -166,8 +166,13 @@ solver's own tolerance units (`atol` the same for Y and T):
 The error in relative terms falls 47–74× for 100× tighter tolerances on the
 ignition and burning batches. So OpenSMOKE++ converges to this reference,
 and in tolerance units the error stays roughly constant. The M3.3 tests take
-10× the worst column-1 value over the two mechanisms as their limit (`cold`
-10, `ignition` 6e5, `burning` 3e3, `mixed` 6e4; `CMakeLists.txt`). These
+10× the worst column-1 value over the two mechanisms as their limit
+(`ignition` 6e5, `burning` 3e3, `mixed` 6e4; `CMakeLists.txt`). `cold` is
+100 instead. Option A judges the whole batch with one weighted RMS norm
+over `n(ns+1)` components, so a single state can reach about
+`sqrt(n(ns+1))` tolerance units (66 for 200 H2/CO states) while the norm
+passes. Measured on H2/CO cold: 53 at rtol 1e-7, 47 at 1e-8, 30 at 1e-9
+(HO2 on the hottest cold states), so it converges. These
 limits catch failures (no ignition, NaN, a wrong RHS), not small
 inaccuracies. For accuracy, read the distributions, and compare against
 these numbers.

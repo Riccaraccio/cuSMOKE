@@ -5,12 +5,33 @@
 #include "CvodeBatch.h"
 #include "Reactor.cuh"
 #include "cuCommon.cuh"
+#include <cuda_runtime.h>
 #include <cvode/cvode.h>
 #include <nvector/nvector_cuda.h>
+#include <sundials/sundials_context.h>
+#include <sundials/sundials_linearsolver.h>
 #include <sunlinsol/sunlinsol_spgmr.h>
 #include <stdexcept>
+#include <string>
+
+// SUNDIALS functions return 0 on success. Throws, as CvodeBatch.h promises.
+#define SUN_CHECK(call)                                                                  \
+  do {                                                                                   \
+    const int r_ = (call);                                                               \
+    if (r_ != 0)                                                                         \
+      throw std::runtime_error(std::string(#call) + " failed with " + std::to_string(r_) + \
+                               " at " + __FILE__ + ":" + std::to_string(__LINE__));      \
+  } while (0)
 
 namespace {
+
+// SUNDIALS constructors return nullptr on failure.
+template <class T>
+T not_null(T p, const char* what) {
+  if (!p)
+    throw std::runtime_error(std::string(what) + " returned nullptr");
+  return p;
+}
 
 // What the RHS callback needs, handed to CVODE with CVodeSetUserData.
 struct UserData {
@@ -24,17 +45,19 @@ struct UserData {
 
 // f(t, y) for CVODE.
 // TODO(M3.3):
-//  - device pointers of y and ydot (N_VGetDeviceArrayPointer_Cuda)
-//  - batch_rhs (Reactor.cuh) on the stream the vectors use, or the default
-//    stream if you leave NVECTOR_CUDA's default (then no sync is needed: same
-//    stream, in order)
-//  - return 0 on success, -1 if the launch failed (CVODE stops on < 0)
 int rhs(sunrealtype t, N_Vector y, N_Vector ydot, void* user) {
-  (void)t;
-  (void)y;
-  (void)ydot;
-  (void)user;
-  return -1;
+
+  //  - device pointers of y and ydot (N_VGetDeviceArrayPointer_Cuda)
+  double* ydot_d = N_VGetDeviceArrayPointer_Cuda(ydot);
+  double * y_d = N_VGetDeviceArrayPointer_Cuda(y);
+  UserData* ud = (UserData*)user;
+
+  //  - batch_rhs (Reactor.cuh) on the stream the vectors use, or the default
+  //    stream if you leave NVECTOR_CUDA's default (then no sync is needed: same
+  //    stream, in order)
+  batch_rhs(t, ud->n, y_d, ydot_d, ud->P, ud->rho, ud->cp, ud->m, ud->th);
+
+  return 0;
 }
 
 }  // namespace
@@ -42,21 +65,96 @@ int rhs(sunrealtype t, N_Vector y, N_Vector ydot, void* user) {
 CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, double dt, double* y,
                        const double* P, const double* rho, const double* cp,
                        const CvodeTolerances& tol) {
+  const int len = n*(m.ns + 1);
+
   // TODO(M3.3), in order:
   //  1. SUNContext.
+  SUNContext ctx;
+  SUN_CHECK(SUNContext_Create(SUN_COMM_NULL, &ctx));
+
   //  2. P, rho, cp to the device; fill a UserData.
+  double *P_d, *rho_d, *cp_d;
+  CUDA_CHECK(cudaMalloc(&P_d, sizeof(double)*n));
+  CUDA_CHECK(cudaMalloc(&rho_d, sizeof(double)*n));
+  CUDA_CHECK(cudaMalloc(&cp_d, sizeof(double)*n));
+
+  CUDA_CHECK(cudaMemcpy(P_d,     P, sizeof(double)*n, cudaMemcpyHostToDevice));
+  CUDA_CHECK(cudaMemcpy(rho_d, rho, sizeof(double)*n, cudaMemcpyHostToDevice));
+  CUDA_CHECK(cudaMemcpy(cp_d,   cp, sizeof(double)*n, cudaMemcpyHostToDevice));
+
+  UserData ud;
+  ud.n   = n;
+  ud.P   = P_d;
+  ud.rho = rho_d;
+  ud.cp  = cp_d;
+  ud.m   = m;
+  ud.th  = th;
+
   //  3. N_Vector y of n*(ns+1) with N_VNew_Cuda; initial states in (host
   //     array, then N_VCopyToDevice_Cuda).
+  N_Vector y_d = not_null(N_VNew_Cuda(len, ctx), "N_VNew_Cuda");
+  double* yh = N_VGetHostArrayPointer_Cuda(y_d);
+  std::copy(y, y + len, yh);
+  N_VCopyToDevice_Cuda(y_d);
+
   //  4. abstol N_Vector of the same length: tol.atol_Y on species, tol.atol_T
   //     on T (per-component atol: CVodeSVtolerances).
+  N_Vector atol = not_null(N_VNew_Cuda(len, ctx), "N_VNew_Cuda");
+  double* atolh = N_VGetHostArrayPointer_Cuda(atol);
+  for (int i=0; i<len; i++) {
+    if (i % (m.ns+1) == m.ns) {
+      atolh[i] = tol.atol_T;
+    } else {
+      atolh[i] = tol.atol_Y;
+    }
+  }
+  N_VCopyToDevice_Cuda(atol);
+
   //  5. CVodeCreate(CV_BDF), CVodeInit, tolerances, CVodeSetUserData,
   //     CVodeSetMaxNumSteps (500 is too few: see test_sundials.cu).
+  void* cv = not_null(CVodeCreate(CV_BDF, ctx), "CVodeCreate");
+  SUN_CHECK(CVodeInit(cv, rhs, 0, y_d));
+  SUN_CHECK(CVodeSetUserData(cv, &ud));
+  SUN_CHECK(CVodeSetMaxNumSteps(cv, 100000));
+  SUN_CHECK(CVodeSVtolerances(cv, tol.rtol, atol));
+
   //  6. SUNLinSol_SPGMR, no preconditioner; CVodeSetLinearSolver(cv, ls, nullptr).
+  SUNLinearSolver ls = not_null(SUNLinSol_SPGMR(y_d, SUN_PREC_NONE, 0, ctx), "SUNLinSol_SPGMR");
+  SUN_CHECK(CVodeSetLinearSolver(cv, ls, nullptr));
+
   //  7. CVode to dt. Decide: CV_NORMAL with CVodeSetStopTime(dt), or let CVODE
   //     step past dt and interpolate? (the CPU reference stops exactly at dt)
+  SUN_CHECK(CVodeSetStopTime(cv, dt));
+  sunrealtype t;
+  int status = CVode(cv, dt, y_d, &t,CV_NORMAL);
+  if (status < 0)
+    throw std::runtime_error("CVode failed with flag " + std::to_string(status) + " at t = " +
+                             std::to_string(t) + " s");
+
   //  8. States back to y (N_VCopyFromDevice_Cuda), counters into CvodeStats.
+  N_VCopyFromDevice_Cuda(y_d);
+  std::copy(yh, yh + len, y);
+
+  CvodeStats stats;
+  SUN_CHECK(CVodeGetNumLinRhsEvals(cv, &stats.lin_rhs_evals));
+  SUN_CHECK(CVodeGetNumRhsEvals(cv, &stats.rhs_evals));
+  SUN_CHECK(CVodeGetNumSteps(cv, &stats.steps));
+  SUN_CHECK(CVodeGetNumErrTestFails(cv,&stats.error_test_fails));
+  SUN_CHECK(CVodeGetNumNonlinSolvIters(cv, &stats.newton_iters));
+  SUN_CHECK(CVodeGetNumNonlinSolvConvFails(cv, &stats.newton_fails));
+  SUN_CHECK(CVodeGetNumLinIters(cv, &stats.linear_iters));
+  SUN_CHECK(CVodeGetNumLinConvFails(cv, &stats.linear_fails));
+
   //  9. Free everything, device buffers included. Check every call.
-  (void)m, (void)th, (void)n, (void)dt, (void)y, (void)P, (void)rho, (void)cp, (void)tol;
-  (void)rhs;
-  throw std::logic_error("cvode_batch: M3.3 not implemented yet (src/CvodeBatch.cu)");
+  CVodeFree(&cv);
+  SUN_CHECK(SUNLinSolFree(ls));
+  N_VDestroy(y_d);
+  N_VDestroy(atol);
+  SUN_CHECK(SUNContext_Free(&ctx));
+
+  CUDA_CHECK(cudaFree(P_d));
+  CUDA_CHECK(cudaFree(rho_d));
+  CUDA_CHECK(cudaFree(cp_d));
+
+  return stats;
 }

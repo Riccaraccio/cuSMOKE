@@ -21,10 +21,13 @@ struct CvodeTolerances {
 struct CvodeStats {
   long steps = 0;              // CVodeGetNumSteps
   long rhs_evals = 0;          // CVodeGetNumRhsEvals (batch_rhs launches by CVODE)
+  long lin_rhs_evals = 0;      // CVodeGetNumLinRhsEvals (batch_rhs launches for the
+                               // difference-quotient Jacobian-vector products of SPGMR)
   long newton_iters = 0;       // CVodeGetNumNonlinSolvIters
   long linear_iters = 0;       // CVodeGetNumLinIters (GMRES iterations)
   long error_test_fails = 0;   // CVodeGetNumErrTestFails
   long newton_fails = 0;       // CVodeGetNumNonlinSolvConvFails
+  long linear_fails = 0;       // CVodeGetNumLinConvFails (GMRES did not converge)
 };
 
 // Advances n reactors over dt with one CVODE (BDF) on the GPU.
