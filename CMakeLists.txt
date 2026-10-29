@@ -156,6 +156,14 @@ target_link_libraries(test_roundtrip PRIVATE cusmoke)
 target_include_directories(test_roundtrip PRIVATE ${PROJECT_SOURCE_DIR}/src)
 add_test(NAME roundtrip COMMAND test_roundtrip)
 
+# block_size_for (src/LaunchConfig.cuh): the cached block equals an uncached
+# computation, per kernel instance, with the cache filled from several threads.
+find_package(Threads REQUIRED)
+add_executable(test_launch_config tests/test_launch_config.cu)
+target_link_libraries(test_launch_config PRIVATE cusmoke_flags Threads::Threads)
+target_include_directories(test_launch_config PRIVATE ${PROJECT_SOURCE_DIR}/src)
+add_test(NAME launch_config COMMAND test_launch_config)
+
 # M3.0: CVODE + NVECTOR_CUDA on a stiff linear batch with an exact solution,
 # matrix-free (SPGMR) and with cuSolverSp batched QR. Tests the toolchain only.
 if(CUSMOKE_USE_SUNDIALS)

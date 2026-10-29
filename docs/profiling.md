@@ -119,10 +119,65 @@ repeats 10.4–10.6).
   FP32 (1/32 here), so the FP64 limit that binds on the laptop should not bind
   there. Local memory latency and bandwidth are the likely limit instead.
   Profile there before choosing the thread mapping of the integrator kernels.
-- **Host cost of `block_size_for`.** About 25 occupancy queries per launch.
-  This doesn't matter for one call, but the integrator calls the RHS thousands
-  of times per step: cache the block per instance and N.
 - **FP64 instruction count.** On the laptop, the remaining headroom is in
   issuing fewer FP64 instructions (`exp`/`log`/`pow` per reaction, recomputed
   terms), not in memory. Use the Source page (needs `-lineinfo`) to find
   where they come from.
+
+## Host cost of `block_size_for` (after M3.3), GTX 1650 Ti, 2026-10-29
+
+`batch_rhs` calls `block_size_for` on every launch, and CVODE launches it
+thousands of times per solve. Each call made about 25 attribute and occupancy
+queries, none of which depend on N.
+
+### Change: cache the queries per (kernel, device) (`src/LaunchConfig.cuh`)
+
+The first call for a kernel on a device stores the SM count, b0 and the
+candidate blocks that keep b0's resident threads per SM. Later calls do
+`cudaGetDevice`, a lookup under a shared lock, and the per-N loop over the
+cached candidates, which is plain host arithmetic and picks the same block as
+before. The key is the kernel's address, not its type: the `MaxNs` instances
+of a kernel template share one function type but not their occupancy.
+`tests/test_launch_config.cu` checks cached against uncached for five
+kernel instances and five N, with the cache first filled from 8 threads.
+With the cache keyed on the device alone, it reports 4806 mismatches.
+
+### Measured (laptop: GTX 1650 Ti Max-Q, driver 576.88, CUDA 12.6, Release)
+
+Host time per `block_size_for` call, from `test_launch_config` (2000 calls,
+n = 16384): **5.2–5.7 µs uncached, 0.06 µs cached.**
+
+`test_cvode_batch`, 200 states, rtol 1e-7, its own wall time (setup,
+transfers and integration), two runs each. Step counts differ between
+identical runs, so the time per `batch_rhs` launch is shown too:
+
+| Batch | Before: wall, ms/launch | After: wall, ms/launch |
+|---|---|---|
+| H2/CO ignition | 10.92 s, 1.93; 10.16 s, 1.80 | 11.00 s, 1.92; 10.57 s, 1.88 |
+| H2/CO burning | 11.13 s, 1.86; 11.50 s, 1.68 | 11.36 s, 1.80; 12.16 s, 1.82 |
+| H2/CO mixed | 2.99 s, 1.83; 2.70 s, 1.66 | 3.23 s, 1.99; 2.94 s, 1.80 |
+| GRI ignition | 29.37 s, 2.75; 27.85 s, 2.67 | 28.47 s, 2.67; 28.10 s, 2.69 |
+| GRI burning | 43.01 s, 2.65; 43.01 s, 2.67 | 45.13 s, 2.68; 44.99 s, 2.70 |
+| GRI mixed | 7.38 s, 2.66; 6.76 s, 2.63 | 7.26 s, 2.68; 6.93 s, 2.67 |
+
+(Cold batches: 3–5 steps, under 0.08 s either way.)
+
+`bench_kinetics` kernel time, median of 9, before → after: gri30 1.358 → 1.368
+ms (N = 1024), 10.05 → 9.66 ms (16384); creck 621 64.30 → 64.25 ms (1024),
+459.0 → 461.6 ms (16384).
+
+Nsight Systems 2024.5.1, CUDA API trace of H2/CO ignition (200 states, rtol
+1e-7), per CVODE step, before (993 steps) → after (969 steps):
+`cudaStreamSynchronize` 35.7 → 35.4, `cudaLaunchKernel` 108.9 → 108.3,
+`cudaMemcpyAsync` 60.3 → 59.8, `cudaMalloc` 4.36 → 4.30. The trace does not
+record `cudaOccupancy*`, `cudaDeviceGetAttribute` or `cudaGetDevice`, so the
+removed calls cannot be seen there. Under WSL2 it records no GPU kernel
+activity either.
+
+**No measurable difference end to end.** The saving is about 5.6 µs per
+launch, about 0.3% of the 1.8–1.9 ms an H2/CO `batch_rhs` launch costs in
+wall time, and below the run-to-run spread. In the trace before the change,
+the CUDA API calls take 10.85 s of the 11.12 s run: `cudaStreamSynchronize`
+73% of that (it includes the host waiting for the GPU), `cudaLaunchKernel`
+14%, `cudaMemcpyAsync` 9.5% (after: 10.76 s of 10.89 s; 68%, 17%, 12%). Per
+step: 36 syncs and 109 launches, 6 of them `batch_rhs`.
