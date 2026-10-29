@@ -11,13 +11,14 @@
 #include "ThermoView.cuh"
 
 // One thread per state: reads T, P, Y of states 0 .. b.n-1 and writes their
-// wdot and Q into b (padding states are not touched). Asynchronous like any
-// launch: the results are ready after the next synchronizing call (e.g.
-// BatchState::download). Throws std::invalid_argument if b.ns > 640, the
-// largest compiled size of the per-thread arrays.
+// wdot and Q into b (padding states are not touched). Launches on `stream`
+// and returns without synchronizing: the results are ready once `stream` is
+// synchronized (on the default stream, e.g. by BatchState::download). Throws
+// std::invalid_argument if b.ns > 640, the largest compiled size of the
+// per-thread arrays.
 //
 // q_out, optional (device memory, [nr * b.ld] doubles): rate of progress of
 // reaction r in state s [kmol/m^3/s] at r*ld + s. For validation; nullptr in
 // production.
 void formation_rates(const BatchView& b, const MechanismView& m, const ThermoView& th,
-                     double* q_out = nullptr);
+                     double* q_out = nullptr, cudaStream_t stream = 0);
