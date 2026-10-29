@@ -4,7 +4,9 @@
 // Host-only translation unit: OpenSMOKE++ may be included in only one per
 // executable; the GPU side lives in rhs_eval.cu.
 //
-// The reference is the reactor of ReactorDevice.cuh, written out on the CPU:
+// The reference is reactor_rhs (opensmoke_reference.h), the reactor of
+// ReactorDevice.cuh written out on the CPU, which make_reference (M3.2) also
+// integrates:
 //   T <- clamp(T, 200 K, 5000 K), Y_k <- clamp(Y_k, 0, 1)
 //   wdot_k, Q from OpenSMOKE++ at the clamped (T, P, Y)
 //   dY_k/dt = MW_k wdot_k / rho,  dT/dt = Q / (rho cp)
@@ -30,7 +32,6 @@ namespace {
 
 const double tol = 1e-10;
 const double P_atm = 101325.;            // Pa
-const double T_min = 200., T_max = 5000.;  // clamp of ReactorDevice.cuh
 
 // Randomized integrator states, y[s*(ns+1) + k] with T last. Fixed seed: a
 // failure reproduces on the next run.
@@ -140,6 +141,7 @@ int main(int argc, char** argv) {
   std::vector<double> rho(n), cp(n), dy_ref(st.y.size()), dy_scale(st.y.size());
   std::vector<double> yc(ns), wscale;
   Reference ref(ns, nr);
+  RhsScratch scratch(ns);
   int clamped_T = 0, clamped_Y = 0;
   for (int s = 0; s < n; ++s) {
     const double* y = st.at(s);
@@ -157,14 +159,13 @@ int main(int argc, char** argv) {
     cp[s] = thermodynamicsMap.cpMolar_Mixture_From_MoleFractions(ref.x.data()) / ref.MW;
 
     wdot_scales(mt, ref, wscale);
-    double* d = &dy_ref[s * nv];
     double* e = &dy_scale[s * nv];
-    for (int k = 0; k < ns; ++k) {
-      d[k] = tt.MW[k] * ref.wdot[k] / rho[s];
+    for (int k = 0; k < ns; ++k)
       e[k] = tt.MW[k] * wscale[k] / rho[s];
-    }
-    d[ns] = ref.Q / (rho[s] * cp[s]);
     e[ns] = heat_release_scale(wscale, ref, T) / (rho[s] * cp[s]);
+    // From the unclamped state: reactor_rhs clamps on its own.
+    reactor_rhs(thermodynamicsMap, kineticsMap, st.P[s], rho[s], cp[s], y, &dy_ref[s * nv],
+                scratch);
   }
   std::printf("reactor_rhs: ns = %d, nr = %d, %d states (%d with T clamped, %d with Y clamped)\n",
               ns, nr, n, clamped_T, clamped_Y);

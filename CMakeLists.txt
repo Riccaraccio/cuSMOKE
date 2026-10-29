@@ -119,7 +119,9 @@ endif()
 # (or the environment variable of that name) at the install prefix.
 option(CUSMOKE_USE_SUNDIALS "Build the SUNDIALS CVODE integration (Phase 3)" OFF)
 if(CUSMOKE_USE_SUNDIALS)
-  set(sundials_components cvode nveccuda sunlinsolspgmr sunmatrixcusparse sunlinsolcusolversp)
+  # nvecserial, sunmatrixdense, sunlinsoldense: the CPU reference (M3.2).
+  set(sundials_components cvode nveccuda sunlinsolspgmr sunmatrixcusparse sunlinsolcusolversp
+                          nvecserial sunmatrixdense sunlinsoldense)
   find_package(SUNDIALS 7 CONFIG REQUIRED COMPONENTS ${sundials_components})
   add_library(cusmoke_sundials INTERFACE)
   foreach(c ${sundials_components})
@@ -131,6 +133,11 @@ if(CUSMOKE_USE_SUNDIALS)
   endforeach()
   target_link_libraries(cusmoke_sundials INTERFACE cusmoke_flags)
   message(STATUS "cuSMOKE: SUNDIALS ${SUNDIALS_VERSION} from ${SUNDIALS_DIR}")
+
+  # M3.3 option A: one CVODE over the whole batch on the GPU (src/CvodeBatch.h).
+  add_library(cusmoke_cvode STATIC src/CvodeBatch.cu)
+  target_link_libraries(cusmoke_cvode PUBLIC cusmoke cusmoke_sundials)
+  target_include_directories(cusmoke_cvode PRIVATE ${PROJECT_SOURCE_DIR}/src)
 else()
   message(STATUS "cuSMOKE: SUNDIALS integration disabled (CUSMOKE_USE_SUNDIALS=OFF)")
 endif()
@@ -170,6 +177,11 @@ target_link_libraries(cusmoke_testutil PUBLIC cusmoke_flags PRIVATE cusmoke)
 target_include_directories(cusmoke_testutil PUBLIC ${PROJECT_SOURCE_DIR}/src
                                                    ${PROJECT_SOURCE_DIR}/tests)
 
+# M3.2: compare the end states of two batch datasets (tests/batch_dataset.h,
+# docs/reference.md). Needs neither OpenSMOKE++ nor SUNDIALS.
+add_executable(compare_batch tests/compare_batch.cpp)
+target_link_libraries(compare_batch PRIVATE cusmoke_flags)
+
 # M1.2: Mechanism on a hand-written mechanism: round trip and every validation rule.
 add_executable(test_mechanism tests/test_mechanism.cpp)
 target_link_libraries(test_mechanism PRIVATE cusmoke cusmoke_testutil)
@@ -188,13 +200,32 @@ add_test(NAME thermo COMMAND test_thermo)
 #        randomized states (optional argv[2]: number of states, default 1000)
 #   M3.1 test_reactor_rhs  GPU reactor RHS against a CPU reference on
 #        OpenSMOKE++, states with T and Y outside the clamp (optional argv[2])
+# With SUNDIALS also (docs/reference.md):
+#   M3.2 make_reference    CPU reference datasets (serial CVODE per state); as
+#        tests, small batches of CUSMOKE_REFERENCE_MECHANISMS into
+#        build/reference/, with an element-conservation check
+#   M3.3 test_cvode_batch  option A (one CVODE over the batch, GPU) against them
 if(CUSMOKE_WITH_OPENSMOKE)
+  find_package(OpenMP COMPONENTS CXX)
   foreach(t mechload thermoload kineticsload)
     add_executable(test_${t} tests/test_${t}.cpp)
     target_link_libraries(test_${t} PRIVATE cusmoke_opensmoke cusmoke_testutil)
   endforeach()
   add_executable(test_reactor_rhs tests/test_reactor_rhs.cpp tests/rhs_eval.cu)
   target_link_libraries(test_reactor_rhs PRIVATE cusmoke_opensmoke cusmoke_testutil)
+  if(CUSMOKE_USE_SUNDIALS)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/reference)
+    add_executable(make_reference tests/make_reference.cpp)
+    target_link_libraries(make_reference PRIVATE opensmoke cusmoke_sundials)
+    target_include_directories(make_reference PRIVATE ${PROJECT_SOURCE_DIR}/src
+                                                      ${PROJECT_SOURCE_DIR}/tests)
+    if(OpenMP_CXX_FOUND)
+      target_link_libraries(make_reference PRIVATE OpenMP::OpenMP_CXX)
+    endif()
+    add_executable(test_cvode_batch tests/test_cvode_batch.cpp)
+    target_link_libraries(test_cvode_batch PRIVATE cusmoke_opensmoke cusmoke_cvode
+                                                   cusmoke_testutil)
+  endif()
 
   # One test per program and mechanism, named <program>_<mechanism>. Mechanisms
   # whose preprocessed folder is missing are skipped: the large CRECK outputs
@@ -202,6 +233,18 @@ if(CUSMOKE_WITH_OPENSMOKE)
   # folder to get them (input.dic is there).
   set(CUSMOKE_TEST_MECHANISMS hydrogen gri30 creck2003_c1c3_ht_114
                               creck2003_tot_ht_368 creck2003_tot_ht_lt_soot_nox_621)
+  # Reference datasets in ctest: seconds each for these two, 200 states per
+  # batch. CRECK 114 takes minutes (docs/reference.md): run it by hand.
+  set(CUSMOKE_REFERENCE_MECHANISMS hydrogen gri30)
+  # Largest error test_cvode_batch accepts, in units of its tolerance, per
+  # batch: 10x the worst of OpenSMOKE++'s own BDF solver at rtol 1e-8 on
+  # these batches (docs/reference.md, "How accurate an integrator can be").
+  # Near ignition the global error is far above the local tolerance for any
+  # integrator; these limits catch failures, not small inaccuracies.
+  set(cvode_max_cold 10)
+  set(cvode_max_ignition 6e5)
+  set(cvode_max_burning 3e3)
+  set(cvode_max_mixed 6e4)
   foreach(mech ${CUSMOKE_TEST_MECHANISMS})
     set(dir ${PROJECT_SOURCE_DIR}/tests/kinetics/${mech}/kinetics-compiled)
     if(EXISTS ${dir}/kinetics.xml)
@@ -209,6 +252,22 @@ if(CUSMOKE_WITH_OPENSMOKE)
         add_test(NAME ${t}_${mech} COMMAND test_${t} ${dir})
       endforeach()
       add_test(NAME reactor_rhs_${mech} COMMAND test_reactor_rhs ${dir})
+      if(CUSMOKE_USE_SUNDIALS AND mech IN_LIST CUSMOKE_REFERENCE_MECHANISMS)
+        foreach(batch cold ignition burning mixed)
+          set(ref ${CMAKE_BINARY_DIR}/reference/${mech}_${batch}.bin)
+          add_test(NAME reference_${batch}_${mech}
+                   COMMAND make_reference ${dir} ${batch} ${ref} --n 200)
+          set_tests_properties(reference_${batch}_${mech} PROPERTIES
+                               FIXTURES_SETUP reference_${batch}_${mech})
+          add_test(NAME cvode_batch_${batch}_${mech}
+                   COMMAND test_cvode_batch ${dir} ${ref} --max ${cvode_max_${batch}})
+          # DISABLED until M3.3 is implemented (src/CvodeBatch.cu): remove
+          # the DISABLED line then.
+          set_tests_properties(cvode_batch_${batch}_${mech} PROPERTIES
+                               FIXTURES_REQUIRED reference_${batch}_${mech}
+                               DISABLED TRUE)
+        endforeach()
+      endif()
     else()
       message(STATUS "cuSMOKE: ${mech} not preprocessed, its tests are skipped")
     endif()
@@ -216,7 +275,6 @@ if(CUSMOKE_WITH_OPENSMOKE)
 
   # --- Benchmark (not a test): GPU formation_rates vs OpenSMOKE++ on the CPU,
   # serial and OpenMP. Usage and method: bench/bench_kinetics.cpp, bench/README.md.
-  find_package(OpenMP COMPONENTS CXX)
   add_executable(bench_kinetics bench/bench_kinetics.cpp bench/bench_gpu.cu)
   target_link_libraries(bench_kinetics PRIVATE cusmoke_opensmoke)
   target_include_directories(bench_kinetics PRIVATE ${PROJECT_SOURCE_DIR}/src

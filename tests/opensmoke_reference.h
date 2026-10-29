@@ -84,6 +84,63 @@ inline double heat_release_scale(const std::vector<double>& wscale, const Refere
   return s * PhysicalConstants::R_J_kmol * T;
 }
 
+// --- Batch reactor on the CPU (M3.1 reference, M3.2 integration) -------------
+// The reactor of ReactorDevice.cuh written out with OpenSMOKE++'s rates:
+//   T <- clamp(T, T_min, T_max), Y_k <- clamp(Y_k, 0, 1)
+//   wdot_k, Q from OpenSMOKE++ at the clamped (T, P, Y)
+//   dY_k/dt = MW_k wdot_k / rho,  dT/dt = Q / (rho cp)
+// with rho and cp frozen inputs. test_reactor_rhs checks the GPU against this
+// function, and make_reference integrates it.
+const double T_min = 200., T_max = 5000.;   // clamp of ReactorDevice.cuh
+
+struct RhsScratch {
+  std::vector<double> yc, x, c, wdot;
+  explicit RhsScratch(int ns) : yc(ns), x(ns), c(ns), wdot(ns) {}
+};
+
+// y and dy: (Y_1 .. Y_ns, T), contiguous. y is only read.
+inline void reactor_rhs(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
+                        OpenSMOKE::KineticsMap_CHEMKIN& kin, double P, double rho, double cp,
+                        const double* y, double* dy, RhsScratch& w) {
+  const std::size_t ns = thermo.NumberOfSpecies();
+  const double T = std::clamp(y[ns], T_min, T_max);
+  for (std::size_t k = 0; k < ns; ++k)
+    w.yc[k] = std::clamp(y[k], 0., 1.);
+
+  // The call sequence of reference() above.
+  thermo.SetTemperature(T);
+  thermo.SetPressure(P);
+  kin.SetTemperature(T);
+  kin.SetPressure(P);
+  double MW = 0.;
+  thermo.MoleFractions_From_MassFractions(w.x.data(), MW, w.yc.data());
+  const double cTot = P / (PhysicalConstants::R_J_kmol * T);
+  for (std::size_t k = 0; k < ns; ++k)
+    w.c[k] = cTot * w.x[k];
+  kin.ReactionRates(w.c.data(), cTot);
+  kin.FormationRates(w.wdot.data());
+  const double Q = kin.HeatRelease(w.wdot.data());
+
+  for (std::size_t k = 0; k < ns; ++k)
+    dy[k] = thermo.MW(k) * w.wdot[k] / rho;
+  dy[ns] = Q / (rho * cp);
+}
+
+// Mixture density [kg/m^3] and mass-based cp [J/(kg K)] at (T, P, Y). Y must
+// be non-negative with a positive sum; it need not sum to 1 (the mole
+// fractions are normalized). Leaves the thermo map at T and P.
+inline void mixture_rho_cp(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo, double T, double P,
+                           const double* Y, double& rho, double& cp) {
+  const std::size_t ns = thermo.NumberOfSpecies();
+  std::vector<double> x(ns);
+  double MW = 0.;
+  thermo.SetTemperature(T);
+  thermo.SetPressure(P);
+  thermo.MoleFractions_From_MassFractions(x.data(), MW, Y);
+  rho = P * MW / (PhysicalConstants::R_J_kmol * T);
+  cp = thermo.cpMolar_Mixture_From_MoleFractions(x.data()) / MW;
+}
+
 // |got - want| / scale. A zero scale means every term is zero, so the value
 // must be exactly zero too.
 inline double scaled_error(double got, double want, double scale) {
