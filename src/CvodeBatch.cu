@@ -96,6 +96,7 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
   double* yh = N_VGetHostArrayPointer_Cuda(y_d);
   std::copy(y, y + len, yh);
   N_VCopyToDevice_Cuda(y_d);
+  SUN_CHECK(N_VEnableFusedOps_Cuda(y_d, SUNTRUE));
 
   //  4. abstol N_Vector of the same length: tol.atol_Y on species, tol.atol_T
   //     on T (per-component atol: CVodeSVtolerances).
@@ -121,6 +122,7 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
   //  6. SUNLinSol_SPGMR, no preconditioner; CVodeSetLinearSolver(cv, ls, nullptr).
   SUNLinearSolver ls = not_null(SUNLinSol_SPGMR(y_d, SUN_PREC_NONE, 0, ctx), "SUNLinSol_SPGMR");
   SUN_CHECK(CVodeSetLinearSolver(cv, ls, nullptr));
+  SUN_CHECK(SUNLinSol_SPGMRSetGSType(ls, SUN_CLASSICAL_GS));
 
   //  7. CVode to dt. Decide: CV_NORMAL with CVodeSetStopTime(dt), or let CVODE
   //     step past dt and interpolate? (the CPU reference stops exactly at dt)
