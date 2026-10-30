@@ -48,7 +48,7 @@ target_include_directories(cusmoke_flags INTERFACE ${PROJECT_SOURCE_DIR}/include
 target_link_libraries(cusmoke_flags INTERFACE CUDA::cudart_static)
 
 add_library(cusmoke STATIC src/BatchState.cu src/MechanismView.cu src/ThermoView.cu
-                           src/Kinetics.cu src/Reactor.cu)
+                           src/Kinetics.cu src/Reactor.cu src/JacobianPattern.cpp)
 target_link_libraries(cusmoke PUBLIC cusmoke_flags)
 # Internal headers (BatchState.cuh, ...). PRIVATE: they include CUDA headers and
 # are not part of the CUDA-free public interface in include/cusmoke/.
@@ -190,6 +190,15 @@ target_include_directories(cusmoke_testutil PUBLIC ${PROJECT_SOURCE_DIR}/src
 add_executable(compare_batch tests/compare_batch.cpp)
 target_link_libraries(compare_batch PRIVATE cusmoke_flags)
 
+# M3.4 plumbing: Jacobian pattern, minimum-degree ordering, symbolic LU and
+# elimination schedule (src/JacobianPattern.h), on a hand-written mechanism
+# and on random matrices against dense LU. Needs neither OpenSMOKE++ nor a GPU.
+add_executable(test_jacobian_pattern tests/test_jacobian_pattern.cpp)
+target_link_libraries(test_jacobian_pattern PRIVATE cusmoke)
+target_include_directories(test_jacobian_pattern PRIVATE ${PROJECT_SOURCE_DIR}/src
+                                                         ${PROJECT_SOURCE_DIR}/tests)
+add_test(NAME jacobian_pattern COMMAND test_jacobian_pattern)
+
 # M1.2: Mechanism on a hand-written mechanism: round trip and every validation rule.
 add_executable(test_mechanism tests/test_mechanism.cpp)
 target_link_libraries(test_mechanism PRIVATE cusmoke cusmoke_testutil)
@@ -219,6 +228,18 @@ if(CUSMOKE_WITH_OPENSMOKE)
     add_executable(test_${t} tests/test_${t}.cpp)
     target_link_libraries(test_${t} PRIVATE cusmoke_opensmoke cusmoke_testutil)
   endforeach()
+  # M3.4 test_jacobian_fd   Jacobian pattern against a finite-difference
+  #      Jacobian, LU fill and FLOPs, the fixed-pattern LU without pivoting
+  #      against Eigen (optional --states N, --mtx DIR for check_lu_fill.py)
+  add_executable(test_jacobian_fd tests/test_jacobian_fd.cpp)
+  target_link_libraries(test_jacobian_fd PRIVATE cusmoke_opensmoke)
+  target_include_directories(test_jacobian_fd PRIVATE ${PROJECT_SOURCE_DIR}/src
+                                                      ${PROJECT_SOURCE_DIR}/tests)
+  # M3.4 test_jacobian      device Jacobian against the finite-difference one,
+  #      DISABLED until tests/jacobian_eval.cu launches it (optional
+  #      --states N, --dataset FILE, --tol X)
+  add_executable(test_jacobian tests/test_jacobian.cpp tests/jacobian_eval.cu)
+  target_link_libraries(test_jacobian PRIVATE cusmoke_opensmoke cusmoke_testutil)
   add_executable(test_reactor_rhs tests/test_reactor_rhs.cpp tests/rhs_eval.cu)
   target_link_libraries(test_reactor_rhs PRIVATE cusmoke_opensmoke cusmoke_testutil)
   if(CUSMOKE_USE_SUNDIALS)
@@ -264,6 +285,9 @@ if(CUSMOKE_WITH_OPENSMOKE)
         add_test(NAME ${t}_${mech} COMMAND test_${t} ${dir})
       endforeach()
       add_test(NAME reactor_rhs_${mech} COMMAND test_reactor_rhs ${dir})
+      add_test(NAME jacobian_fd_${mech} COMMAND test_jacobian_fd ${dir})
+      add_test(NAME jacobian_${mech} COMMAND test_jacobian ${dir})
+      set_tests_properties(jacobian_${mech} PROPERTIES DISABLED TRUE)   # until M3.4 is in
       if(CUSMOKE_USE_SUNDIALS AND mech IN_LIST CUSMOKE_REFERENCE_MECHANISMS)
         foreach(batch cold ignition burning mixed)
           set(ref ${CMAKE_BINARY_DIR}/reference/${mech}_${batch}.bin)
