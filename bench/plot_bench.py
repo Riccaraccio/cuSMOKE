@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plots of a bench_kinetics CSV (bench/run_bench.sh output), one PNG per chart.
 
-    python3 bench/plot_bench.py [results.csv] [--out DIR] [--vs other.csv]
+    python3 bench/plot_bench.py [results.csv] [--out DIR] [--vs other.csv] [--transparent]
 
 Default CSV: the newest bench/results/bench_*.csv. Default output:
 bench/results/plots_<csv name>/. Charts, one line per mechanism:
@@ -158,7 +158,10 @@ def main():
     ap.add_argument("--label", help="name of this run in gpu_vs.png (default: its GPU)")
     ap.add_argument("--vs-label", help="name of the --vs run in gpu_vs.png (default: its GPU),\n"
                     "e.g. --label 'after M1.7' --vs-label 'before M1.7' for two runs on one GPU")
+    ap.add_argument("--transparent", action="store_true",
+                    help="transparent figure and plot background (for slides)")
     a = ap.parse_args()
+    plt.rcParams["savefig.transparent"] = a.transparent
     here = os.path.dirname(os.path.abspath(__file__))
     csv = a.csv or max(glob.glob(os.path.join(here, "results", "bench_*.csv")),
                        key=os.path.getmtime, default=None)

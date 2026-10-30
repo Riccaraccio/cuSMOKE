@@ -451,7 +451,7 @@ int main(int argc, char** argv) {
       worst_z = std::max(worst_z, drift / atoms);
     }
 
-    std::printf("make_reference: batch %.1f s, integration %.1f s (%d threads)\n",
+    std::printf("make_reference: batch %.3f s, integration %.3f s (%d threads)\n",
                 std::chrono::duration<double>(t1 - t0).count(),
                 std::chrono::duration<double>(t2 - t1).count(), o.threads);
     std::printf("  %-9s %6s %10s %10s %10s %12s %12s\n", "kind", "states", "T0 med", "dT med",
