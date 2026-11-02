@@ -17,6 +17,8 @@ Jacobian (M3.4) in that pattern. The device LU (M3.5) is not here.
 | `tests/test_jacobian_fd.cpp` | ctest `jacobian_fd_<mech>`: pattern against the RHS, fill and FLOPs, LU without pivoting against Eigen |
 | `tests/check_lu_fill.py` | The same fill and FLOPs from SciPy's SuperLU (by hand, after `test_jacobian_fd --mtx DIR`) |
 | `src/JacobianDevice.cuh`, `src/Jacobian.{cuh,cu}` | `batch_jacobian`: the analytic FixedMW Jacobian of every state on the device, in the pattern, thread-per-state |
+| `src/LuScheduleView.{cuh,cu}` | `LuSchedule`: `LuSymbolic` validated and uploaded once, `LuScheduleView` for kernels (M3.5 plumbing) |
+| `tests/test_lu.cpp`, `lu_eval.{h,cu}` | ctest `lu_<mech>`, `DISABLED`: the device LU against `lu_reference.h` and a dense solve. `lu_eval.cu` is the skeleton to finish. `lu_check_<mech>`: the check of the check |
 | `tests/test_jacobian.cpp`, `jacobian_eval.{h,cu}` | ctest `jacobian_<mech>`: the device Jacobian against finite differences, in both layouts |
 
 ## Formulation
@@ -267,3 +269,38 @@ Cost per state: four `[ns]` arrays in local memory (`c`, `g/RT`, `h/RT`,
 `wdot`, 20 KB at 640 species), and global read-modify-writes into `J` with
 a binary search per scattered entry. A precomputed (reaction, column) to
 position map would remove the searches. Not profiled yet.
+
+## Checking the device LU (`test_lu`, M3.5)
+
+`LuSchedule` (`src/LuScheduleView.cuh`) uploads a `LuSymbolic` into one
+device allocation (13.7 MB for CRECK 621, mostly `upd_dst`), after checking
+it: `perm` and `iperm` inverse, `diag` on the diagonal, columns increasing,
+and every lower entry `(i, k)` with exactly `ptr[k+1] - diag[k] - 1` updates,
+which is what `diag[k] + 1 + (u - upd_ptr[p])` relies on. `B = P A P^T`
+maps the diagonal of `A` to the diagonal of `B`, so assembling `I - gamma J`
+needs only `from_a` and `diag`.
+
+`test_lu <kinetics-folder> [--states N] [--dataset FILE] [--tol X]
+[--check-the-check]` computes `J` with `batch_jacobian`, then the device LU
+in `lu_eval.cu` (the TODO: assemble, factor, solve) for `gamma` = 1e-8, 1e-6,
+1e-4 s and a random `b` per state. The device layouts of `J` and of the LU
+values are two pairs of strides at the top of `eval_lu`; the downloads
+reorder to the host layout. The test fails on a NaN or a relative residual
+`|M x - b| / (|M| |x|)` (infinity norms, dense `M`) above `tol` = 1e-12. It
+reports, without failing on them, the factors and `x` against
+`lu_reference.h` and the smallest pivot relative to its row.
+
+Check of the check (2026-10-30, `--check-the-check`, CPU variants in place
+of the device): the schedule with fused multiply-adds, which is what nvcc
+emits for `a -= l*u`, gives residuals of at most 1e-18 on all five
+mechanisms (8 random states). It also gives factors that differ from the
+unfused CPU LU by up to 1.9e-9 of their row (CRECK 621, `gamma` 1e-4),
+which is why the factors are not a pass criterion. Skipping the last
+update of each row gives residuals of 8e-11 (CRECK 621) to 3e-6 (H2/CO), and
+fails. ctest runs this as `lu_check_<mech>`.
+
+Pivots on the test batches (the check asked for in "Pivots"): on the 8 H2/CO
+and GRI datasets, 200 states each, the smallest pivot relative to its row is
+2.2e-11 (GRI cold, `gamma` 1e-4) and the largest FMA-variant residual is
+1.9e-17 (GRI burning, `gamma` 1e-8). No pivoting is safe on these states.
+The `gamma` CVODE uses is not measured yet.

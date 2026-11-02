@@ -49,7 +49,7 @@ target_link_libraries(cusmoke_flags INTERFACE CUDA::cudart_static)
 
 add_library(cusmoke STATIC src/BatchState.cu src/MechanismView.cu src/ThermoView.cu
                            src/Kinetics.cu src/Reactor.cu src/Jacobian.cu
-                           src/JacobianPattern.cpp)
+                           src/JacobianPattern.cpp src/LuScheduleView.cu)
 target_link_libraries(cusmoke PUBLIC cusmoke_flags)
 # Internal headers (BatchState.cuh, ...). PRIVATE: they include CUDA headers and
 # are not part of the CUDA-free public interface in include/cusmoke/.
@@ -240,6 +240,12 @@ if(CUSMOKE_WITH_OPENSMOKE)
   #      (optional --states N, --dataset FILE, --tol X)
   add_executable(test_jacobian tests/test_jacobian.cpp tests/jacobian_eval.cu)
   target_link_libraries(test_jacobian PRIVATE cusmoke_opensmoke cusmoke_testutil)
+  # M3.5 test_lu            device LU of I - gamma J against the CPU LU by the
+  #      same schedule and a dense solve, DISABLED until tests/lu_eval.cu
+  #      launches it (optional --states N, --dataset FILE, --tol X,
+  #      --check-the-check: CPU variants in place of the device, no GPU LU needed)
+  add_executable(test_lu tests/test_lu.cpp tests/lu_eval.cu)
+  target_link_libraries(test_lu PRIVATE cusmoke_opensmoke cusmoke_testutil)
   add_executable(test_reactor_rhs tests/test_reactor_rhs.cpp tests/rhs_eval.cu)
   target_link_libraries(test_reactor_rhs PRIVATE cusmoke_opensmoke cusmoke_testutil)
   if(CUSMOKE_USE_SUNDIALS)
@@ -287,6 +293,9 @@ if(CUSMOKE_WITH_OPENSMOKE)
       add_test(NAME reactor_rhs_${mech} COMMAND test_reactor_rhs ${dir})
       add_test(NAME jacobian_fd_${mech} COMMAND test_jacobian_fd ${dir})
       add_test(NAME jacobian_${mech} COMMAND test_jacobian ${dir})
+      add_test(NAME lu_check_${mech} COMMAND test_lu ${dir} --check-the-check)
+      add_test(NAME lu_${mech} COMMAND test_lu ${dir})
+      set_tests_properties(lu_${mech} PROPERTIES DISABLED TRUE)   # until M3.5 is in
       if(CUSMOKE_USE_SUNDIALS AND mech IN_LIST CUSMOKE_REFERENCE_MECHANISMS)
         foreach(batch cold ignition burning mixed)
           set(ref ${CMAKE_BINARY_DIR}/reference/${mech}_${batch}.bin)
