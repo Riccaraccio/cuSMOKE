@@ -5,8 +5,8 @@ with `J = df/dy` of the batch-reactor RHS (`batch_rhs`, `docs/layout.md`,
 "Batch reactor state"), `y = (Y_1 .. Y_ns, T)`, `n = ns + 1`. This page is the
 host side, computed once per mechanism: which entries of `J` can be nonzero,
 an ordering that keeps the LU factors sparse, the symbolic factorization and
-the elimination schedule a fixed-pattern LU follows (M3.5). The device
-Jacobian (M3.4) and the device LU (M3.5) are not here.
+the elimination schedule a fixed-pattern LU follows (M3.5), then the device
+Jacobian (M3.4) in that pattern. The device LU (M3.5) is not here.
 
 | File | Role |
 |---|---|
@@ -16,7 +16,8 @@ Jacobian (M3.4) and the device LU (M3.5) are not here.
 | `tests/fd_jacobian.h` | Finite-difference Jacobian of the CPU RHS (`Full`, `FixedMW`), the dependence probe, the noise estimate |
 | `tests/test_jacobian_fd.cpp` | ctest `jacobian_fd_<mech>`: pattern against the RHS, fill and FLOPs, LU without pivoting against Eigen |
 | `tests/check_lu_fill.py` | The same fill and FLOPs from SciPy's SuperLU (by hand, after `test_jacobian_fd --mtx DIR`) |
-| `tests/test_jacobian.cpp`, `jacobian_eval.{h,cu}` | ctest `jacobian_<mech>`, `DISABLED`: the device Jacobian against finite differences. `jacobian_eval.cu` is the skeleton to finish |
+| `src/JacobianDevice.cuh`, `src/Jacobian.{cuh,cu}` | `batch_jacobian`: the analytic FixedMW Jacobian of every state on the device, in the pattern, thread-per-state |
+| `tests/test_jacobian.cpp`, `jacobian_eval.{h,cu}` | ctest `jacobian_<mech>`: the device Jacobian against finite differences, in both layouts |
 
 ## Formulation
 
@@ -201,11 +202,68 @@ Write the forward formula as differences, `(4 (f1 - f0) - (f2 - f0)) / 2h`:
 `-3 f0 + 4 f1 - f2` is not zero when `f` does not change, because `3 f0`
 rounds, and gave entries of 1e5 where the true value is 0.
 
-`jacobian_eval.cu` uploads the states and the pattern and downloads
-`J[s*nnz + e]`; the launch of your kernel is its TODO. The host layout is
-state-major. On the device, entry-major `J[e*n + s]` coalesces for
-thread-per-state the way the species-major `BatchView` rows do
-(`docs/layout.md`), and state-major keeps one state contiguous for
-warp-per-state. Decide with the M3.5 LU, which reads the same array.
-When the kernel is in, remove `DISABLED` from the `jacobian_<mech>` tests in
-`CMakeLists.txt`.
+`jacobian_eval.cu` runs `batch_jacobian` twice, state-major `J[s*nnz + e]`
+(what the test compares) and entry-major `J[e*n + s]`, and requires the two
+to agree bit for bit.
+
+Measured (2026-10-30, GTX 1650 Ti Max-Q, Release), worst `|J - J_fd|` in
+units of the bound:
+
+| States | tol 1e-6 | tol 1e-8 |
+|---|---|---|
+| 16 random, H2/CO | 0.043 | 0.49 |
+| 16 random, GRI 3.0 | 0.058 | 0.10 |
+| 16 random, CRECK 114 | 0.12 | 0.13 |
+| 16 random, CRECK 368 | 0.10 | 0.22 |
+| 16 random, CRECK 621 | 0.13 | 2.0 (2 entries over) |
+| 200 per batch, H2/CO and GRI datasets (8) | 0.0013–0.059 | |
+
+No NaN, no entry missed. At `tol` 1e-8 the bound is close to what the
+differences resolve, and CRECK 621 reaches it on two diagonal entries.
+
+## Device Jacobian (`batch_jacobian`)
+
+`batch_jacobian` (`src/Jacobian.cuh`) computes `J` for every state of a
+`batch_rhs` vector, one thread per state, into any pattern from
+`jacobian_pattern`. Entry `e` of state `s` goes to
+`J[s*state_stride + e*entry_stride]`, so the layout is the caller's: `(nnz,
+1)` state-major, `(1, n)` entry-major. The layout the LU reads is decided in
+M3.5. Formulas, per reaction, in `src/JacobianDevice.cuh`:
+
+- **Formulation:** FixedMW, the rank-one term through `MW_mix` dropped
+  ("Formulation" above). `dM/dc_m = eff_m - 1`.
+- **Species columns:** `dq/dc_m` from mass action (forward, and reverse
+  through `1/Kc`), plus `dk/dM (eff_m - 1) (fwd - rev)` for third body and
+  falloff. Each is scattered as `nu_kr dq/dc_m` into rows with a nonzero net
+  coefficient (a species on both sides with the same coefficient is skipped,
+  as in the pattern), found by binary search in the row. Entries absent from
+  the pattern are skipped, so `jacobian_pattern(Dropped)` gives the Jacobian
+  without the third-body columns (not covered by a test).
+- **T column at fixed Y:** `dk/dT (fwd - rev) - k rev dln(1/Kc)/dT - (k (n' fwd
+  - n'' rev) + dk/dM M (fwd - rev)) / T`. The last term is every
+  concentration scaling as `1/T` (Euler's theorem on the mass-action
+  products: `sum_m c_m dfwd/dc_m = n' fwd`), and `dln(1/Kc)/dT = (dn -
+  dh/RT) / T`.
+- **Rate constants:** Arrhenius `dln k/dT = (beta + (E/R)/T) / T`. Falloff:
+  `dln k/dln Pr = 1/(1 + Pr) + dln F/dln Pr`, and `dk/dM = k0 F / (1 + Pr)
+  dln k/dln Pr` (no division by `M`). Troe and SRI derivatives follow the
+  branches of `troe_F` and `sri_F`. PLOG: the `ln P` interpolation of the
+  levels' `dln k/dT`.
+- **Last pass:** the species rows go from concentrations to `y` (`C / MW_m`
+  per column, `MW_k / rho` per row). The T row is `-sum_k H_k J(k, m) /
+  (MW_k / rho) / (rho cp)`, built with one forward walk of the T row per
+  species row, plus `-sum_k R cp_k wdot_k / (rho cp)` on the diagonal.
+- **Clamping:** `J` is evaluated at the clamped state, like the RHS, and not
+  zeroed outside the clamp.
+
+Exercised by the test mechanisms: third body, Lindemann and Troe falloff,
+and PLOG with one Arrhenius set per level. SRI and PLOG levels with
+several sets are written but not tested. A reaction order below 1 makes
+`d(c^nu)/dc` infinite at `c = 0`. The adapter rejects FORD/RORD, and the
+CRECK mechanisms have fractional coefficients only in the products of
+irreversible reactions.
+
+Cost per state: four `[ns]` arrays in local memory (`c`, `g/RT`, `h/RT`,
+`wdot`, 20 KB at 640 species), and global read-modify-writes into `J` with
+a binary search per scattered entry. A precomputed (reaction, column) to
+position map would remove the searches. Not profiled yet.

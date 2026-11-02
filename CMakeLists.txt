@@ -48,7 +48,8 @@ target_include_directories(cusmoke_flags INTERFACE ${PROJECT_SOURCE_DIR}/include
 target_link_libraries(cusmoke_flags INTERFACE CUDA::cudart_static)
 
 add_library(cusmoke STATIC src/BatchState.cu src/MechanismView.cu src/ThermoView.cu
-                           src/Kinetics.cu src/Reactor.cu src/JacobianPattern.cpp)
+                           src/Kinetics.cu src/Reactor.cu src/Jacobian.cu
+                           src/JacobianPattern.cpp)
 target_link_libraries(cusmoke PUBLIC cusmoke_flags)
 # Internal headers (BatchState.cuh, ...). PRIVATE: they include CUDA headers and
 # are not part of the CUDA-free public interface in include/cusmoke/.
@@ -235,9 +236,8 @@ if(CUSMOKE_WITH_OPENSMOKE)
   target_link_libraries(test_jacobian_fd PRIVATE cusmoke_opensmoke)
   target_include_directories(test_jacobian_fd PRIVATE ${PROJECT_SOURCE_DIR}/src
                                                       ${PROJECT_SOURCE_DIR}/tests)
-  # M3.4 test_jacobian      device Jacobian against the finite-difference one,
-  #      DISABLED until tests/jacobian_eval.cu launches it (optional
-  #      --states N, --dataset FILE, --tol X)
+  # M3.4 test_jacobian      device Jacobian against the finite-difference one
+  #      (optional --states N, --dataset FILE, --tol X)
   add_executable(test_jacobian tests/test_jacobian.cpp tests/jacobian_eval.cu)
   target_link_libraries(test_jacobian PRIVATE cusmoke_opensmoke cusmoke_testutil)
   add_executable(test_reactor_rhs tests/test_reactor_rhs.cpp tests/rhs_eval.cu)
@@ -287,7 +287,6 @@ if(CUSMOKE_WITH_OPENSMOKE)
       add_test(NAME reactor_rhs_${mech} COMMAND test_reactor_rhs ${dir})
       add_test(NAME jacobian_fd_${mech} COMMAND test_jacobian_fd ${dir})
       add_test(NAME jacobian_${mech} COMMAND test_jacobian ${dir})
-      set_tests_properties(jacobian_${mech} PROPERTIES DISABLED TRUE)   # until M3.4 is in
       if(CUSMOKE_USE_SUNDIALS AND mech IN_LIST CUSMOKE_REFERENCE_MECHANISMS)
         foreach(batch cold ignition burning mixed)
           set(ref ${CMAKE_BINARY_DIR}/reference/${mech}_${batch}.bin)
