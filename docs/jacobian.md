@@ -19,7 +19,7 @@ Jacobian (M3.4) in that pattern. The device LU (M3.5) is not here.
 | `src/JacobianDevice.cuh`, `src/Jacobian.{cuh,cu}` | `batch_jacobian`: the analytic FixedMW Jacobian of every state on the device, in the pattern, thread-per-state |
 | `src/LuScheduleView.{cuh,cu}` | `LuSchedule`: `LuSymbolic` validated and uploaded once, `LuScheduleView` for kernels (M3.5 plumbing) |
 | `src/LUFactorDevice.cuh` | `assemble_lu`, `factor_lu`, `solve_lu`: the LU of one state on the device, through strides (M3.5, written as plumbing at the user's request) |
-| `src/LUFactor.{cuh,cu}` | `batch_lu_setup` (assemble + factor, pivot flag per state) and `batch_lu_solve`, thread-per-state |
+| `src/LUFactor.{cuh,cu}` | `batch_lu_setup` (assemble + factor, pivot flag per state), `batch_lu_factor` (from an assembled `M`, CVODE's path) and `batch_lu_solve`, thread-per-state |
 | `tests/test_lu.cpp`, `lu_eval.{h,cu}` | ctest `lu_<mech>`: the device LU against `lu_reference.h` and a dense solve. `lu_check_<mech>`: the check of the check |
 | `tests/test_jacobian.cpp`, `jacobian_eval.{h,cu}` | ctest `jacobian_<mech>`: the device Jacobian against finite differences, in both layouts |
 
@@ -257,8 +257,15 @@ M3.5. Formulas, per reaction, in `src/JacobianDevice.cuh`:
   per column, `MW_k / rho` per row). The T row is `-sum_k H_k J(k, m) /
   (MW_k / rho) / (rho cp)`, built with one forward walk of the T row per
   species row, plus `-sum_k R cp_k wdot_k / (rho cp)` on the diagonal.
-- **Clamping:** `J` is evaluated at the clamped state, like the RHS, and not
-  zeroed outside the clamp.
+- **Clamping:** `J` is the derivative of the RHS as evaluated: the rates at
+  the clamped state, and a zero column for every `y_m` outside its clamp
+  (`Y_m` outside [0, 1], `T` outside [200, 5000] K), where the RHS uses the
+  bound and does not depend on `y_m`. The first version kept the unclamped
+  derivative there; CVODE's Newton iteration then stalled on the H2/CO
+  ignition and burning batches as soon as a radical went slightly negative
+  (`M_kk = 1 + gamma |J_kk|` instead of 1; `docs/cvode_batch.md`, "Direct
+  sparse LU"). `test_jacobian`'s states are inside the clamp, so it does not
+  see the difference.
 
 Exercised by the test mechanisms: third body, Lindemann and Troe falloff,
 and PLOG with one Arrhenius set per level. SRI and PLOG levels with

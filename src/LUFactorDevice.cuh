@@ -36,6 +36,19 @@ __device__ inline void assemble_lu(const LuScheduleView& lu, double gamma,
     a[(std::size_t)lu.diag[i]*a_stride] += 1.;
 }
 
+// a = P M P^T in lu order from a matrix M already assembled in the Jacobian
+// pattern (entry e at M[e*m_stride]; e.g. I - gamma J formed by CVODE in a
+// SUNMatrix_cuSparse). Every position is written (the fill becomes 0).
+__device__ inline void scatter_lu(const LuScheduleView& lu, const double* __restrict__ M,
+                                  std::size_t m_stride, double* __restrict__ a,
+                                  std::size_t a_stride)
+{
+  for (int p = 0; p < lu.nnz_lu; ++p)
+    a[(std::size_t)p*a_stride] = 0.;
+  for (int e = 0; e < lu.nnz_a; ++e)
+    a[(std::size_t)lu.from_a[e]*a_stride] = M[(std::size_t)e*m_stride];
+}
+
 // In-place LU of a, row by row (Doolittle, IKJ):
 //   for each row i, for each (i, k) left of the diagonal, k increasing:
 //     l_ik = a_ik / u_kk                      (stored in place of a_ik)

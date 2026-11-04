@@ -1,5 +1,9 @@
 // GPU side of lu_eval.h: upload, J on the device (batch_jacobian), the device
-// LU (batch_lu_setup, batch_lu_solve; LUFactor.cuh), download.
+// LU (batch_lu_setup, batch_lu_solve; LUFactor.cuh), download. Also checks
+// batch_lu_factor, the setup from an assembled M = I - gamma J (CVODE's path):
+// M is built on the host from the same J as SUNMatScaleAddI does (-gamma J,
+// then + 1 on the diagonal), and its factors must equal batch_lu_setup's bit
+// for bit.
 //
 // The device layouts of J and of the LU values are the strides below
 // (state-major; entry-major is (1, n), docs/jacobian.md). The downloads reorder to the host
@@ -14,6 +18,8 @@
 #include "ThermoView.cuh"
 #include "cuCommon.cuh"
 #include <cstddef>
+#include <cstring>
+#include <stdexcept>
 
 // Host copy of a device array of n states with `nnz` entries each, entry e of
 // state s at d[s*state_stride + e*entry_stride], into h[s*nnz + e].
@@ -79,6 +85,25 @@ LuEval eval_lu(const MechanismView& m, const ThermoView& th, const SparsePattern
   CUDA_CHECK(cudaMemcpy(r.x.data(), d_x, ny * sizeof(double), cudaMemcpyDeviceToHost));
   r.pivot_ok.resize(n);
   CUDA_CHECK(cudaMemcpy(r.pivot_ok.data(), d_ok, n * sizeof(int), cudaMemcpyDeviceToHost));
+  {
+    std::vector<double> M(r.J.size());
+    for (std::size_t s = 0; s < static_cast<std::size_t>(n); ++s)
+      for (int row = 0; row < jp.n; ++row)
+        for (int e = jp.ptr[row]; e < jp.ptr[row + 1]; ++e) {
+          const double v = -gamma * r.J[s * nnz_j + e];
+          M[s * nnz_j + e] = (jp.idx[e] == row) ? v + 1. : v;
+        }
+    double* d_M;
+    CUDA_CHECK(cudaMalloc(&d_M, M.size() * sizeof(double)));
+    CUDA_CHECK(cudaMemcpy(d_M, M.data(), M.size() * sizeof(double), cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemset(d_a, 0xFF, n * nnz_lu * sizeof(double)));
+    batch_lu_factor(n, lu, d_M, nnz_j, 1, d_a, a_state, a_entry);
+    CUDA_CHECK(cudaDeviceSynchronize());
+    const std::vector<double> a2 = download(d_a, n, nnz_lu, a_state, a_entry);
+    CUDA_CHECK(cudaFree(d_M));
+    if (std::memcmp(a2.data(), r.lu.data(), a2.size() * sizeof(double)) != 0)
+      throw std::runtime_error("batch_lu_factor and batch_lu_setup give different factors");
+  }
   for (double* p : {d_y, d_b, d_x, d_J, d_a, d_P, d_rho, d_cp})
     CUDA_CHECK(cudaFree(p));
   for (int* p : {d_ptr, d_idx, d_ok})

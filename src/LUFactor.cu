@@ -23,6 +23,21 @@ __global__ void lu_setup_kernel(int n, LuScheduleView lu, double gamma, const do
     pivot_ok[s] = ok ? 1 : 0;
 }
 
+__global__ void lu_factor_kernel(int n, LuScheduleView lu, const double* M, std::size_t m_state,
+                                 std::size_t m_entry, double* a, std::size_t a_state,
+                                 std::size_t a_entry, int* pivot_ok)
+{
+  const std::size_t s = blockIdx.x*blockDim.x + threadIdx.x;
+
+  if (s >= n) return;
+
+  double* as = a + s*a_state;
+  scatter_lu(lu, M + s*m_state, m_entry, as, a_entry);
+  const bool ok = factor_lu(lu, as, a_entry);
+  if (pivot_ok != nullptr)
+    pivot_ok[s] = ok ? 1 : 0;
+}
+
 // The permuted vector of solve_lu in a per-thread array (local memory, 8 * MaxN
 // bytes per thread), sized at compile time like the RHS's arrays (Reactor.cu).
 template <int MaxN>
@@ -51,6 +66,20 @@ void batch_lu_setup(int n, const LuScheduleView& lu, double gamma, const double*
   const int grid = (n + block - 1)/block;
   lu_setup_kernel<<<grid, block, 0, stream>>>(n, lu, gamma, J, j_state, j_entry, a, a_state,
                                               a_entry, pivot_ok);
+  CUDA_CHECK(cudaGetLastError());
+}
+
+void batch_lu_factor(int n, const LuScheduleView& lu, const double* M, std::size_t m_state,
+                     std::size_t m_entry, double* a, std::size_t a_state, std::size_t a_entry,
+                     int* pivot_ok, cudaStream_t stream)
+{
+  if (n == 0)
+    return;
+
+  const int block = block_size_for(lu_factor_kernel, n);
+  const int grid = (n + block - 1)/block;
+  lu_factor_kernel<<<grid, block, 0, stream>>>(n, lu, M, m_state, m_entry, a, a_state, a_entry,
+                                               pivot_ok);
   CUDA_CHECK(cudaGetLastError());
 }
 

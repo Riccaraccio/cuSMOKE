@@ -2,17 +2,27 @@
 //
 // SKELETON: the TODOs are yours. The pattern of every SUNDIALS call is in
 // tests/test_sundials.cu (the SPGMR branch); guide ch. 16 for the CVODE glue.
+// M3.5 adds the direct sparse LU (CvodeDirectLu): a block-CSR SUNMatrix
+// (as test_sundials.cu's direct branch), batch_jacobian as CVODE's Jacobian
+// function, and the solver of SunLinSolLu.h.
 #include "CvodeBatch.h"
+#include "Jacobian.cuh"
+#include "JacobianPattern.h"
+#include "LuScheduleView.cuh"
 #include "Reactor.cuh"
+#include "SunLinSolLu.h"
 #include "cuCommon.cuh"
 #include <cuda_runtime.h>
+#include <cusparse.h>
 #include <cvode/cvode.h>
 #include <nvector/nvector_cuda.h>
 #include <sundials/sundials_context.h>
 #include <sundials/sundials_linearsolver.h>
 #include <sunlinsol/sunlinsol_spgmr.h>
+#include <sunmatrix/sunmatrix_cusparse.h>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 // SUNDIALS functions return 0 on success. Throws, as CvodeBatch.h promises.
 #define SUN_CHECK(call)                                                                  \
@@ -60,11 +70,25 @@ int rhs(sunrealtype t, N_Vector y, N_Vector ydot, void* user) {
   return 0;
 }
 
+// J(t, y) for CVODE (direct LU only), into the block-CSR SUNMatrix Jac: block s
+// holds state s's Jacobian in the pattern's order (strides (nnz, 1)); the
+// pattern of one block, shared by all, is on the device in the matrix. CVODE
+// keeps a copy and forms M = I - gamma J from it.
+int jac(sunrealtype, N_Vector y, N_Vector, SUNMatrix Jac, void* user, N_Vector, N_Vector,
+        N_Vector) {
+  const UserData* ud = static_cast<const UserData*>(user);
+  const std::size_t nnz = SUNMatrix_cuSparse_BlockNNZ(Jac);
+  batch_jacobian(ud->n, N_VGetDeviceArrayPointer_Cuda(y), ud->P, ud->rho, ud->cp, ud->m, ud->th,
+                 SUNMatrix_cuSparse_IndexPointers(Jac), SUNMatrix_cuSparse_IndexValues(Jac),
+                 SUNMatrix_cuSparse_Data(Jac), nnz, 1);
+  return 0;
+}
+
 }  // namespace
 
 CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, double dt, double* y,
                        const double* P, const double* rho, const double* cp,
-                       const CvodeTolerances& tol) {
+                       const CvodeTolerances& tol, const CvodeDirectLu* direct) {
   const int len = n*(m.ns + 1);
 
   // TODO(M3.3), in order:
@@ -111,6 +135,17 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
   }
   N_VCopyToDevice_Cuda(atol);
 
+  // Constraint vector, as the CPU reference (tests/cpu_integrator.h): 1 (>= 0)
+  // on every Y_k, 0 (free) on T.
+  N_Vector constraints = nullptr;
+  if (tol.nonnegative) {
+    constraints = not_null(N_VNew_Cuda(len, ctx), "N_VNew_Cuda");
+    double* ch = N_VGetHostArrayPointer_Cuda(constraints);
+    for (int i = 0; i < len; i++)
+      ch[i] = (i % (m.ns + 1) == m.ns) ? 0. : 1.;
+    N_VCopyToDevice_Cuda(constraints);
+  }
+
   //  5. CVodeCreate(CV_BDF), CVodeInit, tolerances, CVodeSetUserData,
   //     CVodeSetMaxNumSteps (500 is too few: see test_sundials.cu).
   void* cv = not_null(CVodeCreate(CV_BDF, ctx), "CVodeCreate");
@@ -118,11 +153,34 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
   SUN_CHECK(CVodeSetUserData(cv, &ud));
   SUN_CHECK(CVodeSetMaxNumSteps(cv, 100000));
   SUN_CHECK(CVodeSVtolerances(cv, tol.rtol, atol));
+  if (constraints != nullptr)
+    SUN_CHECK(CVodeSetConstraints(cv, constraints));
 
-  //  6. SUNLinSol_SPGMR, no preconditioner; CVodeSetLinearSolver(cv, ls, nullptr).
-  SUNLinearSolver ls = not_null(SUNLinSol_SPGMR(y_d, SUN_PREC_NONE, 0, ctx), "SUNLinSol_SPGMR");
-  SUN_CHECK(CVodeSetLinearSolver(cv, ls, nullptr));
-  SUN_CHECK(SUNLinSol_SPGMRSetGSType(ls, SUN_CLASSICAL_GS));
+  //  6. Linear solver.
+  SUNLinearSolver ls = nullptr;
+  SUNMatrix A = nullptr;             // direct LU only
+  cusparseHandle_t cusp = nullptr;   // direct LU only
+  if (direct == nullptr) {
+    // SUNLinSol_SPGMR, no preconditioner; CVodeSetLinearSolver(cv, ls, nullptr).
+    ls = not_null(SUNLinSol_SPGMR(y_d, SUN_PREC_NONE, 0, ctx), "SUNLinSol_SPGMR");
+    SUN_CHECK(CVodeSetLinearSolver(cv, ls, nullptr));
+    SUN_CHECK(SUNLinSol_SPGMRSetGSType(ls, SUN_CLASSICAL_GS));
+  } else {
+    // The direct sparse LU: J in a block-diagonal SUNMatrix_cuSparse (one block
+    // per state, the Jacobian pattern shared by all), M = I - gamma J formed by
+    // CVODE, factored and solved by SUNLinSol_cuSmokeLU (SunLinSolLu.h).
+    if (cusparseCreate(&cusp) != CUSPARSE_STATUS_SUCCESS)
+      throw std::runtime_error("cusparseCreate failed");
+    const SparsePattern& pat = *direct->pattern;
+    A = not_null(SUNMatrix_cuSparse_NewBlockCSR(n, m.ns + 1, m.ns + 1, pat.nnz(), cusp, ctx),
+                 "SUNMatrix_cuSparse_NewBlockCSR");
+    SUN_CHECK(SUNMatrix_cuSparse_SetFixedPattern(A, SUNTRUE));
+    std::vector<int> ptr = pat.ptr, idx = pat.idx;   // CopyToDevice takes non-const int*
+    SUN_CHECK(SUNMatrix_cuSparse_CopyToDevice(A, nullptr, ptr.data(), idx.data()));
+    ls = not_null(SUNLinSol_cuSmokeLU(n, *direct->lu, ctx), "SUNLinSol_cuSmokeLU");
+    SUN_CHECK(CVodeSetLinearSolver(cv, ls, A));
+    SUN_CHECK(CVodeSetJacFn(cv, jac));
+  }
 
   //  7. CVode to dt. Decide: CV_NORMAL with CVodeSetStopTime(dt), or let CVODE
   //     step past dt and interpolate? (the CPU reference stops exactly at dt)
@@ -146,12 +204,22 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
   SUN_CHECK(CVodeGetNumNonlinSolvConvFails(cv, &stats.newton_fails));
   SUN_CHECK(CVodeGetNumLinIters(cv, &stats.linear_iters));
   SUN_CHECK(CVodeGetNumLinConvFails(cv, &stats.linear_fails));
+  SUN_CHECK(CVodeGetNumJacEvals(cv, &stats.jac_evals));
+  SUN_CHECK(CVodeGetNumLinSolvSetups(cv, &stats.lin_setups));
+  SUN_CHECK(CVodeGetNumConstraintFails(cv, &stats.constraint_fails));
+  SUN_CHECK(CVodeGetNumConstraintCorrections(cv, &stats.constraint_corrections));
 
   //  9. Free everything, device buffers included. Check every call.
   CVodeFree(&cv);
   SUN_CHECK(SUNLinSolFree(ls));
+  if (A != nullptr)
+    SUNMatDestroy(A);
+  if (cusp != nullptr)
+    cusparseDestroy(cusp);
   N_VDestroy(y_d);
   N_VDestroy(atol);
+  if (constraints != nullptr)
+    N_VDestroy(constraints);
   SUN_CHECK(SUNContext_Free(&ctx));
 
   CUDA_CHECK(cudaFree(P_d));

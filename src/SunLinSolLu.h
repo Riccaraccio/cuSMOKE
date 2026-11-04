@@ -1,0 +1,26 @@
+#pragma once
+// A SUNLinearSolver for CVODE (option A, M3.5): the Newton systems
+// (I - gamma J) x = b of the whole batch solved directly with the
+// fixed-pattern sparse LU (LUFactor.cuh), one state per thread.
+//
+// Type SUNLINEARSOLVER_DIRECT, so CVODE manages the matrix: it calls the
+// Jacobian function into a block-diagonal SUNMatrix_cuSparse (one block per
+// state, the pattern of jacobian_pattern), keeps a copy of J and reuses it
+// over steps, forms M = I - gamma J in that matrix, and corrects the solution
+// by 2 / (1 + gamrat) when gamma has changed since the last setup. This
+// solver only factors M (setup) and solves (solve).
+//
+// (A SUNLINEARSOLVER_MATRIX_EMBEDDED solver would get neither: CVODE never
+// calls its setup, src/cvode/cvode_ls.c in SUNDIALS 7.9, so it would have to
+// re-evaluate J and refactor at every Newton iteration.)
+//
+// Implemented in SunLinSolLu.cu; used by cvode_batch (CvodeBatch.h).
+#include <sundials/sundials_linearsolver.h>
+
+struct LuScheduleView;
+
+// n states; lu: the schedule of symbolic_lu(pattern, perm) on the device
+// (LuSchedule), for the same pattern as the SUNMatrix. Allocates the factors
+// (n * lu.nnz_lu doubles) and the pivot flags on the device; SUNLinSolFree
+// releases them. Returns nullptr on failure.
+SUNLinearSolver SUNLinSol_cuSmokeLU(int n, const LuScheduleView& lu, SUNContext ctx);

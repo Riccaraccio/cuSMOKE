@@ -21,9 +21,13 @@
 // units of wdot (per concentration for species columns); a last pass converts
 // to y and builds the T row from the species rows.
 //
-// J is the derivative of the rates at the clamped state (Y_k in [0, 1], T in
-// [200, 5000] K, as the RHS). Outside the clamp it is not zeroed: the
-// integrators get the Jacobian of the unclamped chemistry there.
+// J is the derivative of the RHS as it is evaluated, clamps included (Y_k in
+// [0, 1], T in [200, 5000] K): the rates are differentiated at the clamped
+// state, and the column of every y_m outside its range is 0, since the RHS
+// then uses the bound and does not depend on y_m. Keeping those columns sends
+// CVODE's Newton iteration into a stall when a radical's Y goes slightly
+// negative (1 + gamma |J_kk| in M where the true value is 1): measured on the
+// H2/CO ignition and burning batches, docs/jacobian.md.
 //
 // Header-only by project rule: include it from the .cu that defines the kernel.
 
@@ -226,6 +230,14 @@ __device__ inline void scatter_column(const MechanismView& m, const int r, const
 
 // --- Layer 3: one state ------------------------------------------------------
 
+// True when the RHS uses y_m as it is: Y_k in [0, 1], T in [200, 5000] K (the
+// clamps of device_batch_reactor_rhs). Outside, the RHS uses the bound, so it
+// does not depend on y_m and column m of J is 0.
+__device__ inline bool inside_clamp(const double v, const bool species)
+{
+  return species ? (v >= 0.0 && v <= 1.0) : (v >= 200.0 && v <= 5000.0);
+}
+
 // J of one state. y holds (Y_1 .. Y_ns, T) at y[k*y_stride]; P [Pa], rho
 // [kg/m^3], cp [J/(kg K)] as in device_batch_reactor_rhs. ptr/idx: the
 // pattern of J (jacobian_pattern, CSR over rows f_0 .. f_ns, sorted columns,
@@ -376,6 +388,7 @@ __device__ void device_batch_reactor_jacobian(const double* y, const std::size_t
       const int col = idx[e];
       double dw = J[(std::size_t)e*j_stride];
       if (col < ns) dw *= C/th.MW[col];
+      if (!inside_clamp(y[(std::size_t)col*y_stride], col < ns)) dw = 0.;
       J[(std::size_t)e*j_stride] = sk*dw;
       while (t < t1 && idx[t] < col) t++;
       if (t < t1 && idx[t] == col)
@@ -384,5 +397,6 @@ __device__ void device_batch_reactor_jacobian(const double* y, const std::size_t
     cp_w += cp_over_R(th, k, tt)*w[k];
   }
   const int eTT = pattern_find(ptr, idx, ns, ns);
-  J[(std::size_t)eTT*j_stride] -= R_kmol_K*cp_w*inv_rho_cp;
+  if (inside_clamp(y[(std::size_t)ns*y_stride], false))
+    J[(std::size_t)eTT*j_stride] -= R_kmol_K*cp_w*inv_rho_cp;
 }

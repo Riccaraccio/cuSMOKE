@@ -137,7 +137,7 @@ if(CUSMOKE_USE_SUNDIALS)
   message(STATUS "cuSMOKE: SUNDIALS ${SUNDIALS_VERSION} from ${SUNDIALS_DIR}")
 
   # M3.3 option A: one CVODE over the whole batch on the GPU (src/CvodeBatch.h).
-  add_library(cusmoke_cvode STATIC src/CvodeBatch.cu)
+  add_library(cusmoke_cvode STATIC src/CvodeBatch.cu src/SunLinSolLu.cu)
   target_link_libraries(cusmoke_cvode PUBLIC cusmoke cusmoke_sundials)
   target_include_directories(cusmoke_cvode PRIVATE ${PROJECT_SOURCE_DIR}/src)
 else()
@@ -302,9 +302,19 @@ if(CUSMOKE_WITH_OPENSMOKE)
                    COMMAND make_reference ${dir} ${batch} ${ref} --n 200)
           set_tests_properties(reference_${batch}_${mech} PROPERTIES
                                FIXTURES_SETUP reference_${batch}_${mech})
+          # SPGMR runs without the Y >= 0 constraint, as measured in M3.3: with
+          # it, H2/CO ignition takes 14x the steps (docs/cvode_batch.md).
           add_test(NAME cvode_batch_${batch}_${mech}
-                   COMMAND test_cvode_batch ${dir} ${ref} --max ${cvode_max_${batch}})
+                   COMMAND test_cvode_batch ${dir} ${ref} --max ${cvode_max_${batch}}
+                           --unconstrained 1)
           set_tests_properties(cvode_batch_${batch}_${mech} PROPERTIES
+                               FIXTURES_REQUIRED reference_${batch}_${mech})
+          # M3.5: the same with the direct sparse LU, with the Y >= 0
+          # constraint (without it, H2/CO ignition and burning fail).
+          add_test(NAME cvode_lu_${batch}_${mech}
+                   COMMAND test_cvode_batch ${dir} ${ref} --max ${cvode_max_${batch}}
+                           --solver lu)
+          set_tests_properties(cvode_lu_${batch}_${mech} PROPERTIES
                                FIXTURES_REQUIRED reference_${batch}_${mech})
         endforeach()
       endif()

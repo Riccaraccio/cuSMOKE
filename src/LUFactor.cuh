@@ -24,7 +24,15 @@ void batch_lu_setup(int n, const LuScheduleView& lu, double gamma, const double*
                     std::size_t j_state, std::size_t j_entry, double* a, std::size_t a_state,
                     std::size_t a_entry, int* pivot_ok = nullptr, cudaStream_t stream = 0);
 
-// x = M^{-1} b for n states with the factors of batch_lu_setup. b and x in the
+// The same from M = I - gamma J already assembled in the Jacobian pattern
+// (entry e of state s at M[s*m_state + e*m_entry]): scatter into lu order
+// and factor. For a caller that forms M itself, as CVODE does in a
+// SUNMatrix_cuSparse ((nnz, 1), state-major).
+void batch_lu_factor(int n, const LuScheduleView& lu, const double* M, std::size_t m_state,
+                     std::size_t m_entry, double* a, std::size_t a_state, std::size_t a_entry,
+                     int* pivot_ok = nullptr, cudaStream_t stream = 0);
+
+// x = M^{-1} b for n states with the factors of batch_lu_setup or batch_lu_factor. b and x in the
 // batch_rhs layout: component i of state s at [s*lu.n + i]. x may be b.
 // Throws std::invalid_argument if lu.n > 641 (ns > 640), the largest compiled
 // size of the per-thread work array.
