@@ -106,3 +106,79 @@ cd tests/kinetics/creck2003_tot_ht_368 && \
   Rerun before comparing against them.
 - Laptop CPUs boost and throttle with temperature: repeat a run, and compare
   medians, before reading much into a 10% difference.
+
+# Batch-reactor integration benchmark (GPU vs CPU)
+
+`bench/run_ode_bench.sh [build-dir] [--mech ...] [--batches ...] [--n "200 1000"] [--cpu1 1] [--spgmr 1] [--nonnegative 1]`
+integrates the M3.2 test batches over `dt` = 1e-5 s on the same RHS at the
+same tolerances on both sides (rtol 1e-7, atol 1e-12 on Y, 1e-6 K on T), by
+default both without the `Y >= 0` constraint (`--nonnegative 1`: both with):
+
+| Column | Meaning |
+|---|---|
+| `cpu_cvode` | `make_reference`: serial CVODE per state (dense, difference-quotient Jacobian), OpenMP over states; the integration loop only |
+| `cpu_cvode_nonneg` | the same with `Y >= 0`, which makes CPU CVODE faster: the CPU's best setup (default runs only) |
+| `gpu_lu` | option A, `cvode_batch` with the direct sparse LU; wall time including CVODE setup and transfers |
+| `gpu_spgmr` | option A with SPGMR (`--spgmr 1`; slow, see `docs/cvode_batch.md`) |
+| `max_err_vs_cpu` | GPU end states against the CPU's, in tolerance units: an agreement check between two runs at the same loose tolerance, not an accuracy measure |
+
+The datasets it builds stay in `bench/results/ode_data_<stamp>/`. At these
+tolerances `make_reference`'s element-drift check (1e-10, meant for the
+tight reference) can fail (up to 6.7e-10 measured): the script accepts that.
+
+## Results (2026-11-04)
+
+GTX 1650 Ti Max-Q (CUDA 12.6, driver 576.88, Release) against an i7-1065G7
+(4 cores, 8 threads), WSL2. RHS without a lower bound on `Y`. CSV:
+`bench/results/ode_LAPTOP-Rcaraccio_20261104-2000.csv` (unconstrained). The
+CPU column with `Y >= 0` was timed afterwards on the same states
+(`make_reference --from`, 8 threads), because the constraint makes CPU
+CVODE faster while the GPU LU does not need it: the last column compares
+each side in its best setup.
+
+| Mechanism | Batch | n | CPU 8 thr, `Y >= 0` | CPU 8 thr | CPU 1 thr | GPU LU (steps) | GPU LU / best CPU |
+|---|---|---|---|---|---|---|---|
+| H2/CO | cold | 200 | 0.009 s | 0.016 s | 0.014 s | 0.033 s (4) | 3.7 |
+| H2/CO | cold | 1000 | 0.020 s | 0.034 s | 0.068 s | 0.042 s (4) | 2.1 |
+| H2/CO | ignition | 200 | 0.273 s | 0.512 s | 1.21 s | 4.97 s (1,643) | 18 |
+| H2/CO | ignition | 1000 | 1.23 s | 1.85 s | 4.59 s | 6.75 s (2,219) | 5.5 |
+| H2/CO | burning | 200 | 0.094 s | 0.115 s | 0.312 s | 1.41 s (432) | 15 |
+| H2/CO | burning | 1000 | 0.519 s | 0.695 s | 1.73 s | 1.67 s (535) | 3.2 |
+| H2/CO | mixed | 200 | 0.014 s | 0.017 s | 0.023 s | 2.11 s (661) | 150 |
+| H2/CO | mixed | 1000 | 0.034 s | 0.046 s | 0.098 s | 2.54 s (882) | 75 |
+| GRI 3.0 | cold | 200 | 0.035 s | 0.035 s | 0.116 s | 0.070 s (3) | 2.0 |
+| GRI 3.0 | cold | 1000 | 0.157 s | 0.181 s | 0.517 s | 0.118 s (3) | 0.75 |
+| GRI 3.0 | ignition | 200 | 0.334 s | 0.486 s | 1.08 s | 9.95 s (1,539) | 30 |
+| GRI 3.0 | ignition | 1000 | 1.51 s | 1.85 s | 4.50 s | 12.4 s (1,620) | 8.2 |
+| GRI 3.0 | burning | 200 | 0.561 s | 0.596 s | 1.98 s | 9.57 s (1,492) | 17 |
+| GRI 3.0 | burning | 1000 | 2.87 s | 3.51 s | 7.59 s | 16.0 s (2,070) | 5.6 |
+| GRI 3.0 | mixed | 200 | 0.033 s | 0.040 s | 0.110 s | 0.287 s (49) | 8.7 |
+| GRI 3.0 | mixed | 1000 | 0.191 s | 0.197 s | 0.481 s | 0.988 s (128) | 5.2 |
+
+What it shows:
+
+- **No GPU run stalled** (16 of 16); the earlier run on the clipped RHS
+  with the constraint stalled on 2 of 16
+  (`ode_LAPTOP-Rcaraccio_20261104-1813.csv`, `docs/cvode_batch.md`).
+- **The CPU (8 threads, constrained) wins every batch with chemistry**, by
+  3.2x (H2/CO burning 1000) to 150x (H2/CO mixed 200). The GPU wins only
+  GRI cold 1000, where nothing happens in 3 steps (0.118 s against 0.157 s).
+- **Option A takes far more steps than any single state needs.** One CVODE
+  advances the batch with one step size and one error norm, so every state
+  takes the steps of the stiffest one: 1,620 batch steps on GRI ignition
+  1000, where the CPU needs a median of 56 per state (max 561, constrained),
+  and 2,219 on H2/CO ignition 1000 against a median of 424 (max 689). Each
+  batch step also costs several milliseconds of launches and
+  synchronizations, nearly independent of n (GRI ignition: 6.5 ms per step
+  at n = 200, 7.6 ms at n = 1000).
+- **The GPU time grows slowly with n, the CPU time linearly**, from 200 to
+  1000 states: GPU LU on GRI ignition 9.95 to 12.4 s, CPU 0.33 to 1.51 s. The
+  ratio falls from 30 to 8.2 and from 18 to 5.5 on H2/CO ignition. Larger
+  batches were not run; the batch's step count also grows with n (H2/CO
+  ignition: 1,643 to 2,219).
+- **Mixed batches are the worst case for option A**: 99% of the states
+  are cold and need 3 steps, but all of them take the 661-882 steps of the
+  1% that ignite.
+
+This is the measurement behind the plan's option C (M3.6): a per-state
+integrator, with each state's own step size, inside one kernel.

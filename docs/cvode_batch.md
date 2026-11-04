@@ -150,3 +150,5 @@ dozen vectors of `ns + 1` values, where the LU needs `A`, CVODE's saved `J`
 and the factors, about 1.5 MB at CRECK 621 (58,350 + 58,350 + 70,887
 doubles; arithmetic, not measured). A block-Jacobi preconditioner built
 from the LU would be the way to make it competitive.
+
+GPU against CPU: `bench/run_ode_bench.sh`, `bench/README.md`.
