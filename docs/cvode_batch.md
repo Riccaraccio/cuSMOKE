@@ -54,9 +54,10 @@ What the counters say:
 
 ## Direct sparse LU (M3.5)
 
-`cvode_batch(..., &direct)` (`CvodeDirectLu`; `test_cvode_batch --solver lu`,
-ctest `cvode_lu_<batch>_<mech>`) replaces SPGMR with the fixed-pattern
-sparse LU. The design, from CVODE's `cvode_ls.c` (SUNDIALS 7.9):
+Since 2026-11-04 the direct sparse LU is `cvode_batch`'s solver (ctest
+`cvode_batch_<batch>_<mech>`), without the `Y_k >= 0` constraint. SPGMR stays
+as an option (`direct = nullptr`, `test_cvode_batch --solver spgmr`), with no
+ctest. The design, from CVODE's `cvode_ls.c` (SUNDIALS 7.9):
 
 - **The solver is of type `SUNLINEARSOLVER_DIRECT`, with a matrix.** CVODE
   calls the Jacobian function (`batch_jacobian`) into a block-diagonal
@@ -74,61 +75,78 @@ sparse LU. The design, from CVODE's `cvode_ls.c` (SUNDIALS 7.9):
   `cvLsInitialize` disables it) and does not scale its solution, so such a
   solver would rebuild `J` and refactor at every Newton iteration.
 
-Two things were needed to make it work, both found on the H2/CO ignition
-and burning batches, where the first version hit CVODE's 100,000-step limit
-(no pivot was ever flagged, but every Newton iteration failed):
+### How the RHS bounds were settled
 
-1. **The Jacobian of the clamped RHS.** The RHS clamps `Y_k` to [0, 1], so
-   for a radical slightly below 0 it does not depend on `Y_k`. The Jacobian
-   kept the unclamped derivative there, so `M_kk = 1 + gamma |J_kk|` where
-   the true value is 1, and the Newton iteration stalled. `batch_jacobian`
-   now zeroes the column of every `y_m` outside its clamp
-   (`docs/jacobian.md`). The FixedMW approximation was not the cause: at
-   the initial states the contraction factor of the Newton iteration with
-   the FixedMW against the full Jacobian, `rho(I - M_fixed^-1 M_full)`, is at
-   most 0.16 (H2/CO burning, `gamma` 1e-6 s).
-2. **The `Y_k >= 0` constraint** (`CvodeTolerances::nonnegative`, default on,
-   as the CPU reference). Without it, a Newton overshoot of a fast species
-   below 0 persists: OCHO at -9.8e-9 on an H2/CO burning state, paid by
-   +7.5e-9 of CO and CO2, against 1e-23 in the reference: 1.5e6 tolerance
-   units. The LU, with a Jacobian lagged over steps, overshoots more than
-   SPGMR's exact `J v`.
+The RHS of M3.1 clipped `Y_k` to [0, 1]. With the LU, that went wrong in
+three steps, all on the H2/CO ignition and burning batches:
 
-The constraint does not suit SPGMR: with it, H2/CO ignition takes 13,367
-steps and 227 s instead of 937 steps and 11 s, and burning and cold exceed
-their limits. The `cvode_batch_*` tests therefore keep SPGMR's M3.3 setup
-(`--unconstrained 1`), and the `cvode_lu_*` tests run constrained.
+1. **Jacobian of the unclipped rates.** The first version hit CVODE's
+   100,000-step limit, with no pivot ever flagged but every Newton iteration
+   failing. A radical slightly below 0 no longer entered the clipped RHS,
+   but the Jacobian kept its derivative, so `M_kk = 1 + gamma |J_kk|` where
+   the true value is 1, and Newton stalled. Zeroing those columns fixed it.
+   The FixedMW approximation was not the cause: at the initial states the
+   contraction factor of the Newton iteration with the FixedMW against the
+   full Jacobian, `rho(I - M_fixed^-1 M_full)`, is at most 0.16 (H2/CO
+   burning, `gamma` 1e-6 s).
+2. **Negative values made permanent.** With the clip and those zero columns,
+   neither the RHS nor `J` pulls a negative species back. An H2/CO burning
+   state ended with OCHO at -9.8e-9, paid by +7.5e-9 of CO and CO2 against
+   1e-23 in the reference: 1.5e6 tolerance units. The `Y_k >= 0` constraint
+   prevented that and passed all 8 batches, but stalled on larger ones: H2/CO
+   mixed with 1000 states stalled in 5 of 6 runs, one measured at 13,944
+   steps, 13,485 constraint failures and 13,494 Jacobian evaluations (143.6
+   s), where a run that did not stall took 920 steps.
+3. **No lower bound.** With signed concentrations a negative species keeps
+   its consumption and decays back. Without the constraint the LU passes all
+   8 batches with smaller errors, and the two stalling cases ran 24 times
+   (6 runs each with and without the constraint) without a stall:
+   H2/CO mixed 1000 in 767-824 steps and 2.0-2.5 s, with 0 constraint
+   failures even when constrained.
+
+NVECTOR_CUDA's reductions use atomics, so repeated runs differ slightly;
+that is why the same states stalled in some runs and not in others.
 
 ### Counters (2026-11-04)
 
-GTX 1650 Ti Max-Q, CUDA 12.6, Release, 200 states, dt 1e-5 s, rtol 1e-7,
-`Y >= 0`. Max error against the M3.2 reference in tolerance units; ctest
-limits: cold 100, ignition 6e5, burning 3e3, mixed 6e4. NVECTOR_CUDA's
-reductions use atomics, so repeated runs differ slightly.
+GTX 1650 Ti Max-Q, CUDA 12.6, Release, 200 states, dt 1e-5 s, rtol 1e-7.
+Max error against the M3.2 reference in tolerance units; ctest limits: cold
+100, ignition 6e5, burning 3e3, mixed 6e4. Final setup (no lower bound, no
+constraint) against the clipped RHS with the constraint:
 
-| Batch | LU: steps | Newton iters | J evals | LU setups | Max error | Wall | SPGMR constrained: steps | Wall |
-|---|---|---|---|---|---|---|---|---|
-| H2/CO cold | 4 | 4 | 1 | 3 | 0.014 | 0.025 s | 10 | 0.14 s |
-| H2/CO ignition | 1,293 | 1,871 | 71 | 217 | 1,090 | 4.0 s | 13,367 | 227 s |
-| H2/CO burning | 326 | 574 | 43 | 102 | 189 | 1.3 s | 11,489 | 249 s |
-| H2/CO mixed | 501 | 715 | 14 | 71 | 8,090 | 1.4 s | 2,059 | 18.7 s |
-| GRI 3.0 cold | 3 | 3 | 1 | 3 | 0.0017 | 0.074 s | 3 | 0.037 s |
-| GRI 3.0 ignition | 1,795 | 2,943 | 48 | 262 | 174 | 10.8 s | 1,546 | 33.9 s |
-| GRI 3.0 burning | 1,576 | 2,584 | 42 | 209 | 110 | 9.4 s | 2,444 | 48.9 s |
-| GRI 3.0 mixed | 49 | 67 | 1 | 7 | 942 | 0.27 s | 490 | 10.7 s |
+| Batch | Steps | Max error | Wall | Clipped + constrained: steps | Max error | Wall |
+|---|---|---|---|---|---|---|
+| H2/CO cold | 4 | 0.014 | 0.033 s | 4 | 0.014 | 0.025 s |
+| H2/CO ignition | 1,639 | 145 | 4.1 s | 1,293 | 1,090 | 4.0 s |
+| H2/CO burning | 441 | 11.8 | 1.1 s | 326 | 189 | 1.3 s |
+| H2/CO mixed | 608 | 600 | 1.4 s | 501 | 8,090 | 1.4 s |
+| GRI 3.0 cold | 3 | 0.0017 | 0.059 s | 3 | 0.0017 | 0.074 s |
+| GRI 3.0 ignition | 1,522 | 175 | 8.1 s | 1,795 | 174 | 10.8 s |
+| GRI 3.0 burning | 1,492 | 19.6 | 8.4 s | 1,576 | 110 | 9.4 s |
+| GRI 3.0 mixed | 49 | 942 | 0.27 s | 49 | 942 | 0.27 s |
 
-Against SPGMR in its M3.3 setup (unconstrained), timed in the same session
-as whole ctest processes (`cvode_batch_*` against `cvode_lu_*`, 2026-11-04):
-H2/CO ignition 13.5 s against 4.7 s, burning 12.8 s against 1.6 s, mixed 3.2 s
-against 1.7 s; GRI ignition 30.9 s against 10.5 s, burning 49.6 s against
-9.2 s, mixed 8.7 s against 0.56 s. That is 1.9x (H2/CO mixed) to 16x (GRI
-mixed) in favour of the LU. On H2/CO ignition and mixed the LU takes more
-steps than unconstrained SPGMR (1,293 against 946, 501 against 319, M3.3
-table): the constraint rejects steps.
+### SPGMR
 
-**Open problem: constraint stalls.** On larger batches some LU runs stall
-on the constraint: H2/CO mixed with 1000 states stalled in 5 of 6 runs,
-one of them measured at 13,944 steps, 13,485 constraint failures and 13,494
-Jacobian evaluations (143.6 s); the run that did not stall took 920 steps
-with 15 constraint failures. NVECTOR_CUDA's atomic reductions make runs
-differ, so a batch can stall or not from run to run.
+SPGMR (no preconditioner) is slower than the LU on every batch with
+chemistry, and without the RHS's lower bound much slower on H2/CO (whole
+ctest processes, 2026-11-04, unconstrained):
+
+| Batch | SPGMR, clipped RHS | SPGMR, no lower bound | LU, clipped + constrained |
+|---|---|---|---|
+| H2/CO ignition | 13.5 s | 380 s | 4.7 s |
+| H2/CO burning | 12.8 s | 306 s, over its limit | 1.6 s |
+| H2/CO mixed | 3.2 s | 12.9 s | 1.7 s |
+| GRI 3.0 ignition | 30.9 s | 28.9 s | 10.5 s |
+| GRI 3.0 burning | 49.6 s | 58.6 s | 9.2 s |
+| GRI 3.0 mixed | 8.7 s | 29.0 s | 0.56 s |
+
+Its counters with the new RHS were not taken, so why it slows down is not
+known. A guess to check: without the bound, a reaction with two negative
+reactants has a positive rate that drives them further negative, and
+SPGMR's inexact Newton steps leave more such excursions than the LU. With
+the `Y_k >= 0` constraint and the clipped RHS, SPGMR took 13,367 steps (227 s)
+on H2/CO ignition. It is kept for its memory: per state it needs a few
+dozen vectors of `ns + 1` values, where the LU needs `A`, CVODE's saved `J`
+and the factors, about 1.5 MB at CRECK 621 (58,350 + 58,350 + 70,887
+doubles; arithmetic, not measured). A block-Jacobi preconditioner built
+from the LU would be the way to make it competitive.

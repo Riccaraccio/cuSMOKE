@@ -7,8 +7,8 @@
 // The reference is reactor_rhs (opensmoke_reference.h), the reactor of
 // ReactorDevice.cuh written out on the CPU, which make_reference (M3.2) also
 // integrates:
-//   T <- clamp(T, 200 K, 5000 K), Y_k <- clamp(Y_k, 0, 1)
-//   wdot_k, Q from OpenSMOKE++ at the clamped (T, P, Y)
+//   T <- clamp(T, 200 K, 5000 K), Y_k <- min(Y_k, 1) (no lower bound)
+//   wdot_k, Q from OpenSMOKE++ at the bounded (T, P, Y)
 //   dY_k/dt = MW_k wdot_k / rho,  dT/dt = Q / (rho cp)
 // with rho and cp per state, frozen inputs. The test gives the mixture values
 // of the clamped state (any positive values would do: f is linear in 1/rho).
@@ -148,7 +148,7 @@ int main(int argc, char** argv) {
     const double T = std::clamp(y[ns], T_min, T_max);
     bool any_Y = false;
     for (int k = 0; k < ns; ++k) {
-      yc[k] = std::clamp(y[k], 0., 1.);
+      yc[k] = std::min(y[k], 1.);
       any_Y |= (yc[k] != y[k]);
     }
     clamped_T += (T != y[ns]);

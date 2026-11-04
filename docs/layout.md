@@ -326,15 +326,21 @@ the differences listed in `ReactorDevice.cuh`):
 
 ```
 T   <- clamp(T,   200 K, 5000 K)
-Y_k <- clamp(Y_k, 0, 1)            local copy; y itself is not changed
+Y_k <- min(Y_k, 1)                 local copy; y itself is not changed
 wdot_k, Q = state_formation_rates(T, P, Y)
 dY_k/dt = MW_k wdot_k / rho
 dT/dt   = Q / (rho cp)
 ```
 
 `rho` and `cp` are inputs, frozen over the step. Concentrations inside
-`state_formation_rates` come from the clamped `Y` (`c_k = c_tot x_k`), which
-need not sum to 1. A state whose `Y_k` are all `<= 0` has no mixture
+`state_formation_rates` come from the bounded `Y` (`c_k = c_tot x_k`), which
+need not sum to 1. There is no lower bound on `Y_k` (since 2026-11-04): with
+signed concentrations a species an integrator leaves slightly below 0 keeps
+its consumption terms and decays back towards 0. Clipping at 0, as Basilisk
+does, made such a value permanent and stalled CVODE with the direct LU
+(`docs/cvode_batch.md`, "Direct sparse LU"). A non-integer reaction order of
+a negative concentration gives NaN; no test mechanism has one on the
+rate-determining side. A state whose `Y_k` are all `<= 0` has no mixture
 (`1/MW_mix = 0`) and gives NaN; it is not guarded.
 
 **Per-thread memory.** The clamped copy `Yc` adds `8 × MaxNs` bytes of local
@@ -345,9 +351,9 @@ instances and same 640-species limit.
 P 1e-3–1e3 atm; T below 200 K, above 5000 K, exactly on a bound, or
 300–3000 K; the four compositions of `test_kineticsload` plus integrator-like
 states (a third of the species negative, down to −1e-3, one above 1, not
-renormalized). About 29% of the states have T clamped and 20% have Y
-clamped. The reference uses OpenSMOKE++'s `wdot` and `Q` at the clamped
-state and the same `MW_k/rho` and `1/(rho cp)` factors; errors are relative
+renormalized). About 29% of the states have T clamped and 20% have a Y
+above 1. The reference uses OpenSMOKE++'s `wdot` and `Q` at the bounded
+state (negative `Y` passed through, as the GPU) and the same `MW_k/rho` and `1/(rho cp)` factors; errors are relative
 to the gross rates carried through those factors. `dy` is filled with NaN
 before the launch, so a state the kernel skips fails.
 

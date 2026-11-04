@@ -257,15 +257,18 @@ M3.5. Formulas, per reaction, in `src/JacobianDevice.cuh`:
   per column, `MW_k / rho` per row). The T row is `-sum_k H_k J(k, m) /
   (MW_k / rho) / (rho cp)`, built with one forward walk of the T row per
   species row, plus `-sum_k R cp_k wdot_k / (rho cp)` on the diagonal.
-- **Clamping:** `J` is the derivative of the RHS as evaluated: the rates at
-  the clamped state, and a zero column for every `y_m` outside its clamp
-  (`Y_m` outside [0, 1], `T` outside [200, 5000] K), where the RHS uses the
-  bound and does not depend on `y_m`. The first version kept the unclamped
-  derivative there; CVODE's Newton iteration then stalled on the H2/CO
-  ignition and burning batches as soon as a radical went slightly negative
-  (`M_kk = 1 + gamma |J_kk|` instead of 1; `docs/cvode_batch.md`, "Direct
-  sparse LU"). `test_jacobian`'s states are inside the clamp, so it does not
-  see the difference.
+- **Bounds:** `J` is the derivative of the RHS as evaluated: the rates at
+  the bounded state, and a zero column for every `y_m` outside its bound
+  (`Y_m > 1`, `T` outside [200, 5000] K), where the RHS uses the bound and
+  does not depend on `y_m`. `Y_m` has no lower bound (signed
+  concentrations), so a negative species keeps its column. History: the RHS
+  first clipped `Y` at 0 and the Jacobian kept the unclipped derivative
+  there, which stalled CVODE's Newton iteration on H2/CO ignition and
+  burning (`M_kk = 1 + gamma |J_kk|` instead of 1); zeroing those columns
+  fixed the stall but made negative values permanent, which is why the
+  lower bound was removed (`docs/cvode_batch.md`, "Direct sparse LU").
+  `test_jacobian`'s states are inside the bounds, so it does not see the
+  difference.
 
 Exercised by the test mechanisms: third body, Lindemann and Troe falloff,
 and PLOG with one Arrhenius set per level. SRI and PLOG levels with

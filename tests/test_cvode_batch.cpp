@@ -4,13 +4,13 @@
 // in units of the GPU tolerance (batch_dataset.h), plus CVODE's counters.
 //
 //   test_cvode_batch <kinetics-folder> <reference> [--rtol R] [--atol-Y A]
-//                    [--atol-T A] [--max E] [--out FILE] [--solver spgmr|lu]
-//                    [--unconstrained 1]
+//                    [--atol-T A] [--max E] [--out FILE] [--solver lu|spgmr]
+//                    [--nonnegative 1]
 //
-// --solver lu: the direct sparse LU of M3.5 (CvodeDirectLu) instead of SPGMR,
-// on the Jacobian pattern with third bodies exact and its minimum-degree LU.
-// --unconstrained 1: without CVODE's Y_k >= 0 constraint (on by default, as in
-// the reference).
+// --solver: lu (default) the direct sparse LU of M3.5 (CvodeDirectLu), on
+// the Jacobian pattern with third bodies exact and its minimum-degree LU;
+// spgmr the matrix-free SPGMR of M3.3. --nonnegative 1: with CVODE's
+// Y_k >= 0 constraint (off by default, CvodeTolerances).
 //
 // Default tolerances: CvodeTolerances. Fails if some state's error exceeds
 // --max tolerance units (default 10; CMake passes a limit per batch, since
@@ -38,12 +38,12 @@
 int main(int argc, char** argv) {
   if (argc < 3 || argc % 2 == 0) {
     std::fprintf(stderr, "usage: %s <kinetics-folder> <reference> [--rtol R] [--atol-Y A] "
-                 "[--atol-T A] [--max E] [--out FILE] [--solver spgmr|lu] [--unconstrained 1]\n", argv[0]);
+                 "[--atol-T A] [--max E] [--out FILE] [--solver lu|spgmr] [--nonnegative 1]\n", argv[0]);
     return 2;
   }
   CvodeTolerances tol;
   double max_units = 10.;
-  std::string out, solver = "spgmr";
+  std::string out, solver = "lu";
   for (int i = 3; i + 1 < argc; i += 2) {
     const std::string a = argv[i], v = argv[i + 1];
     if (a == "--rtol") tol.rtol = std::atof(v.c_str());
@@ -52,7 +52,7 @@ int main(int argc, char** argv) {
     else if (a == "--max") max_units = std::atof(v.c_str());
     else if (a == "--out") out = v;
     else if (a == "--solver" && (v == "spgmr" || v == "lu")) solver = v;
-    else if (a == "--unconstrained") tol.nonnegative = (v != "1");
+    else if (a == "--nonnegative") tol.nonnegative = (v == "1");
     else {
       std::fprintf(stderr, "unknown option %s\n", a.c_str());
       return 2;

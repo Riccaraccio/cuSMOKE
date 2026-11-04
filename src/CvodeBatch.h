@@ -2,8 +2,8 @@
 // Option A (M3.3): one CVODE instance over a whole batch of constant-pressure
 // reactors on the GPU. NVECTOR_CUDA holds the state in the layout of
 // batch_rhs (docs/layout.md, "Batch reactor state"), batch_rhs is f, and the
-// Newton systems are solved matrix-free with SPGMR (M3.3) or directly with the
-// fixed-pattern sparse LU (M3.5, CvodeDirectLu). The harness, baseline and
+// Newton systems are solved directly with the fixed-pattern sparse LU (M3.5,
+// CvodeDirectLu), or matrix-free with SPGMR (M3.3, the low-memory option). The harness, baseline and
 // fallback of Phase 3 (CUDA_SUMMER_PROJECT_PLAN.md). Implemented in
 // CvodeBatch.cu; checked against the M3.2 CPU reference by
 // tests/test_cvode_batch.cpp.
@@ -15,13 +15,13 @@ struct LuScheduleView;
 
 // CVODE tolerances: rtol |y_i| + atol_i per component, atol_Y for every Y_k,
 // atol_T [K] for T. nonnegative: CVODE keeps every Y_k >= 0
-// (CVodeSetConstraints), as the M3.2 reference does by default. Without it, a
-// Newton overshoot of a fast species below 0 persists (the RHS clamp removes
-// its consumption) and is paid by other species of its element
-// (docs/reference.md, "Negative mass fractions"; docs/cvode_batch.md).
+// (CVodeSetConstraints), as the M3.2 reference does. Off by default: the RHS
+// has no lower bound on Y_k (ReactorDevice.cuh), so a species left slightly
+// below 0 decays back, and the direct LU is more accurate without the
+// constraint, which also stalled it on some batches (docs/cvode_batch.md).
 struct CvodeTolerances {
   double rtol = 1e-7, atol_Y = 1e-12, atol_T = 1e-6;
-  bool nonnegative = true;
+  bool nonnegative = false;
 };
 
 // Counters of the one CVODE run (the batch shares them: one step size, one
@@ -56,8 +56,11 @@ struct CvodeDirectLu {
 //   y          host, [n * (ns+1)], state-major, T last: the initial states in,
 //              the states at dt out
 //   P, rho, cp host, [n]: Pa, kg/m^3, J/(kg K); rho and cp frozen over dt
-//   direct     nullptr: SPGMR; otherwise the direct sparse LU
+//   direct     the direct sparse LU (the solver to use, M3.5), or nullptr for
+//              matrix-free SPGMR without preconditioner (M3.3: slower on every
+//              test batch with chemistry, kept as the low-memory option for
+//              large mechanisms; docs/cvode_batch.md)
 // Throws std::runtime_error if CVODE fails.
 CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, double dt, double* y,
                        const double* P, const double* rho, const double* cp,
-                       const CvodeTolerances& tol, const CvodeDirectLu* direct = nullptr);
+                       const CvodeTolerances& tol, const CvodeDirectLu* direct);

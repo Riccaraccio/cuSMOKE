@@ -5,8 +5,14 @@
 //
 // The same reactor as Basilisk's gas_batch_nonisothermal_constantpressure
 // (basilisk-sandbox src/reactors.h), with these bounds on the inputs:
-//   Y_k <- clamp(Y_k, 0, 1), T <- clamp(T, 200 K, 5000 K)
-//   (Basilisk clips Y_k at 0 only, so the two differ when some Y_k > 1.)
+//   Y_k <- min(Y_k, 1), T <- clamp(T, 200 K, 5000 K)
+//   No lower bound on Y_k: the rates use the signed concentrations, so a
+//   species an integrator leaves slightly below 0 keeps its consumption terms
+//   and decays back towards 0, as it does from above. Clipping at 0 (as
+//   Basilisk does) made such a value permanent, paid by the other species of
+//   its element (docs/cvode_batch.md, "Direct sparse LU"). A non-integer
+//   reaction order of a negative concentration gives NaN (conc_product); the
+//   test mechanisms have none on the rate-determining side.
 //   wdot_k, Q from state_formation_rates (KineticsDevice.cuh) on those values
 //   dY_k/dt = MW_k wdot_k / rho                        [1/s]
 //   dT/dt   = Q / (rho cp)                             [K/s]
@@ -42,7 +48,7 @@ __device__ void device_batch_reactor_rhs (const double t, const double* y, doubl
 
   double Yc[MaxNs];
   for (int k=0; k<ns; k++)
-    Yc[k] = clmp(y[k*y_stride], 0.0, 1.0);
+    Yc[k] = fmin(y[k*y_stride], 1.0);
 
   const double Q = state_formation_rates<MaxNs>(T, P, Yc, 1, m, th, dy, dy_stride);
 

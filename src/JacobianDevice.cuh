@@ -21,13 +21,12 @@
 // units of wdot (per concentration for species columns); a last pass converts
 // to y and builds the T row from the species rows.
 //
-// J is the derivative of the RHS as it is evaluated, clamps included (Y_k in
-// [0, 1], T in [200, 5000] K): the rates are differentiated at the clamped
-// state, and the column of every y_m outside its range is 0, since the RHS
-// then uses the bound and does not depend on y_m. Keeping those columns sends
-// CVODE's Newton iteration into a stall when a radical's Y goes slightly
-// negative (1 + gamma |J_kk| in M where the true value is 1): measured on the
-// H2/CO ignition and burning batches, docs/jacobian.md.
+// J is the derivative of the RHS as it is evaluated, bounds included (Y_k <=
+// 1, T in [200, 5000] K): the rates are differentiated at the bounded state,
+// and the column of every y_m outside its range is 0, since the RHS then uses
+// the bound and does not depend on y_m. Y_k has no lower bound (signed
+// concentrations, ReactorDevice.cuh), so a slightly negative species keeps
+// its column.
 //
 // Header-only by project rule: include it from the .cu that defines the kernel.
 
@@ -230,12 +229,12 @@ __device__ inline void scatter_column(const MechanismView& m, const int r, const
 
 // --- Layer 3: one state ------------------------------------------------------
 
-// True when the RHS uses y_m as it is: Y_k in [0, 1], T in [200, 5000] K (the
-// clamps of device_batch_reactor_rhs). Outside, the RHS uses the bound, so it
+// True when the RHS uses y_m as it is: Y_k <= 1, T in [200, 5000] K (the
+// bounds of device_batch_reactor_rhs). Outside, the RHS uses the bound, so it
 // does not depend on y_m and column m of J is 0.
 __device__ inline bool inside_clamp(const double v, const bool species)
 {
-  return species ? (v >= 0.0 && v <= 1.0) : (v >= 200.0 && v <= 5000.0);
+  return species ? (v <= 1.0) : (v >= 200.0 && v <= 5000.0);
 }
 
 // J of one state. y holds (Y_1 .. Y_ns, T) at y[k*y_stride]; P [Pa], rho
@@ -262,12 +261,12 @@ __device__ void device_batch_reactor_jacobian(const double* y, const std::size_t
 
   double invMWmix = 0.;
   for (int k=0; k<ns; k++)
-    invMWmix += clmp(y[(std::size_t)k*y_stride], 0.0, 1.0)/th.MW[k];
+    invMWmix += fmin(y[(std::size_t)k*y_stride], 1.0)/th.MW[k];
   const double C = P/(R_kmol_K*T*invMWmix);   // mixture density, dc_k/dY_k = C / MW_k
 
   double c_tot = 0.;
   for (int k=0; k<ns; k++) {
-    c[k] = C*clmp(y[(std::size_t)k*y_stride], 0.0, 1.0)/th.MW[k];
+    c[k] = C*fmin(y[(std::size_t)k*y_stride], 1.0)/th.MW[k];
     c_tot += c[k];
     const double* a = nasa_coeffs(th, k, T);
     h[k] = h_over_RT(a, T, tt.invT);

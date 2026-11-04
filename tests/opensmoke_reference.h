@@ -105,7 +105,7 @@ inline void reactor_rhs(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
   const std::size_t ns = thermo.NumberOfSpecies();
   const double T = std::clamp(y[ns], T_min, T_max);
   for (std::size_t k = 0; k < ns; ++k)
-    w.yc[k] = std::clamp(y[k], 0., 1.);
+    w.yc[k] = std::min(y[k], 1.);   // no lower bound, as ReactorDevice.cuh
 
   // The call sequence of reference() above.
   thermo.SetTemperature(T);

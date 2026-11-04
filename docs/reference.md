@@ -46,7 +46,12 @@ in units of the GPU default tolerance (`rtol 1e-7`, `atol_Y 1e-12`,
 So on the most sensitive H2/CO ignition state the reference itself carries
 up to ~3 units of the GPU tolerance. Everywhere else it is well below 1.
 
-**Why `Y_k >= 0` is constrained: negative mass fractions.** Without the
+**Why `Y_k >= 0` is constrained: negative mass fractions.** (Measured with
+the RHS of M3.1, which clipped `Y_k` at 0. Since 2026-11-04 the RHS has no
+lower bound, so the mechanism below no longer applies: a negative species
+keeps its consumption and decays back. The reference keeps the constraint by
+default; its unconstrained behaviour with the new RHS has not been
+re-measured at these tight tolerances. `docs/cvode_batch.md`.) Without the
 constraint, BDF can overshoot a fast-decaying species below 0 (high-order
 BDF is not L-stable). The clamp of the RHS then removes that species'
 consumption, so nothing pulls it back. It stays negative, and the matching

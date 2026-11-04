@@ -34,7 +34,7 @@ inline void reactor_rhs_fixed_mw(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
   kin.SetPressure(P);
   const double cTot = P / (PhysicalConstants::R_J_kmol * T);
   for (std::size_t k = 0; k < ns; ++k)
-    w.c[k] = cTot * MWmix * std::clamp(y[k], 0., 1.) / thermo.MW(k);
+    w.c[k] = cTot * MWmix * std::min(y[k], 1.) / thermo.MW(k);
   kin.ReactionRates(w.c.data(), cTot);
   kin.FormationRates(w.wdot.data());
   const double Q = kin.HeatRelease(w.wdot.data());
@@ -47,7 +47,7 @@ inline void reactor_rhs_fixed_mw(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
 inline double mixture_mw(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo, const double* y) {
   const std::size_t ns = thermo.NumberOfSpecies();
   double s = 0.;
-  for (std::size_t k = 0; k < ns; ++k) s += std::clamp(y[k], 0., 1.) / thermo.MW(k);
+  for (std::size_t k = 0; k < ns; ++k) s += std::min(y[k], 1.) / thermo.MW(k);
   return 1. / s;
 }
 

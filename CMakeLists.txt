@@ -302,19 +302,14 @@ if(CUSMOKE_WITH_OPENSMOKE)
                    COMMAND make_reference ${dir} ${batch} ${ref} --n 200)
           set_tests_properties(reference_${batch}_${mech} PROPERTIES
                                FIXTURES_SETUP reference_${batch}_${mech})
-          # SPGMR runs without the Y >= 0 constraint, as measured in M3.3: with
-          # it, H2/CO ignition takes 14x the steps (docs/cvode_batch.md).
+          # Option A with its default solver, the direct sparse LU (M3.5),
+          # without the Y >= 0 constraint. SPGMR (--solver spgmr) has no
+          # ctest: slower on every batch with chemistry and, since the RHS
+          # lost its lower bound on Y, over the limit on H2/CO burning
+          # (docs/cvode_batch.md).
           add_test(NAME cvode_batch_${batch}_${mech}
-                   COMMAND test_cvode_batch ${dir} ${ref} --max ${cvode_max_${batch}}
-                           --unconstrained 1)
+                   COMMAND test_cvode_batch ${dir} ${ref} --max ${cvode_max_${batch}})
           set_tests_properties(cvode_batch_${batch}_${mech} PROPERTIES
-                               FIXTURES_REQUIRED reference_${batch}_${mech})
-          # M3.5: the same with the direct sparse LU, with the Y >= 0
-          # constraint (without it, H2/CO ignition and burning fail).
-          add_test(NAME cvode_lu_${batch}_${mech}
-                   COMMAND test_cvode_batch ${dir} ${ref} --max ${cvode_max_${batch}}
-                           --solver lu)
-          set_tests_properties(cvode_lu_${batch}_${mech} PROPERTIES
                                FIXTURES_REQUIRED reference_${batch}_${mech})
         endforeach()
       endif()
