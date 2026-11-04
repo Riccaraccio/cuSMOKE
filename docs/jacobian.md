@@ -18,7 +18,9 @@ Jacobian (M3.4) in that pattern. The device LU (M3.5) is not here.
 | `tests/check_lu_fill.py` | The same fill and FLOPs from SciPy's SuperLU (by hand, after `test_jacobian_fd --mtx DIR`) |
 | `src/JacobianDevice.cuh`, `src/Jacobian.{cuh,cu}` | `batch_jacobian`: the analytic FixedMW Jacobian of every state on the device, in the pattern, thread-per-state |
 | `src/LuScheduleView.{cuh,cu}` | `LuSchedule`: `LuSymbolic` validated and uploaded once, `LuScheduleView` for kernels (M3.5 plumbing) |
-| `tests/test_lu.cpp`, `lu_eval.{h,cu}` | ctest `lu_<mech>`, `DISABLED`: the device LU against `lu_reference.h` and a dense solve. `lu_eval.cu` is the skeleton to finish. `lu_check_<mech>`: the check of the check |
+| `src/LUFactorDevice.cuh` | `assemble_lu`, `factor_lu`, `solve_lu`: the LU of one state on the device, through strides (M3.5, written as plumbing at the user's request) |
+| `src/LUFactor.{cuh,cu}` | `batch_lu_setup` (assemble + factor, pivot flag per state) and `batch_lu_solve`, thread-per-state |
+| `tests/test_lu.cpp`, `lu_eval.{h,cu}` | ctest `lu_<mech>`: the device LU against `lu_reference.h` and a dense solve. `lu_check_<mech>`: the check of the check |
 | `tests/test_jacobian.cpp`, `jacobian_eval.{h,cu}` | ctest `jacobian_<mech>`: the device Jacobian against finite differences, in both layouts |
 
 ## Formulation
@@ -282,10 +284,11 @@ needs only `from_a` and `diag`.
 
 `test_lu <kinetics-folder> [--states N] [--dataset FILE] [--tol X]
 [--check-the-check]` computes `J` with `batch_jacobian`, then the device LU
-in `lu_eval.cu` (the TODO: assemble, factor, solve) for `gamma` = 1e-8, 1e-6,
+(`batch_lu_setup`, `batch_lu_solve`) for `gamma` = 1e-8, 1e-6,
 1e-4 s and a random `b` per state. The device layouts of `J` and of the LU
 values are two pairs of strides at the top of `eval_lu`; the downloads
-reorder to the host layout. The test fails on a NaN or a relative residual
+reorder to the host layout. The test fails on a NaN, a state whose pivots `batch_lu_setup` flags, or a
+relative residual
 `|M x - b| / (|M| |x|)` (infinity norms, dense `M`) above `tol` = 1e-12. It
 reports, without failing on them, the factors and `x` against
 `lu_reference.h` and the smallest pivot relative to its row.
@@ -304,3 +307,26 @@ and GRI datasets, 200 states each, the smallest pivot relative to its row is
 2.2e-11 (GRI cold, `gamma` 1e-4) and the largest FMA-variant residual is
 1.9e-17 (GRI burning, `gamma` 1e-8). No pivoting is safe on these states.
 The `gamma` CVODE uses is not measured yet.
+
+### Device LU (`src/LUFactorDevice.cuh`, `src/LUFactor.cuh`)
+
+`assemble_lu`, `factor_lu` and `solve_lu` are the three steps for one state,
+the arithmetic of `lu_reference.h`, with every array addressed through a
+stride: the kernel that calls them chooses the thread mapping and the layout.
+`factor_lu` returns false on a zero or non-finite pivot (no pivoting: the
+integrator rejects the step). `solve_lu` takes a work vector of `n` doubles
+for the permuted solution, and `x` may alias `b`.
+
+`batch_lu_setup` and `batch_lu_solve` (`src/LUFactor.cuh`) run them one
+thread per state: setup assembles and factors and writes a pivot flag per
+state, solve keeps the permuted vector in a per-thread array (`MaxN` up to
+641) and reads `b` and writes `x` in the `batch_rhs` layout. A per-state
+integrator calls the device functions inside its own kernel instead.
+
+Checked (2026-11-04, GTX 1650 Ti Max-Q, Release): all five mechanisms (8
+random states) and the eight H2/CO and GRI datasets (200 states) pass
+`test_lu`, state-major, and the device functions also in entry-major. The
+residuals are those of the CPU FMA variant of `--check-the-check`, digit for
+digit (at most 1.9e-17), as expected from nvcc contracting `a -= l*u` into an
+FMA. No pivot is flagged on these states. Not timed yet; the layout is
+still open.

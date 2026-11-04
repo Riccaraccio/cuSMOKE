@@ -8,7 +8,8 @@
 // physical_states in fd_jacobian.h) or at the initial states of a reference
 // dataset; both LUs factor the same J. For gamma = 1e-8, 1e-6, 1e-4 s and a
 // random right-hand side b per state:
-//   pass/fail  no NaN in the factors or x, and the relative residual
+//   pass/fail  no NaN in the factors or x, no state flagged by
+//              batch_lu_setup's pivot check, and the relative residual
 //              |M x - b| / (|M| |x|) (infinity norms, M dense) <= tol (1e-12)
 //   reported   the factors against the CPU LU (|a - a_ref| / row max of
 //              |a_ref|), x against the CPU solve, and the smallest pivot
@@ -78,7 +79,7 @@ void cpu_variant(const LuSymbolic& s, Variant v, std::vector<double>& a,
 
 struct Worst {
   double resid = 0., factor = 0., x = 0., pivot = 1e300;
-  long long nan = 0;
+  long long nan = 0, bad_pivot = 0;
 };
 
 }  // namespace
@@ -161,10 +162,6 @@ int main(int argc, char** argv) {
     const char* who = check ? names[1 + run] : names[0];
     for (double gamma : gammas) {
       const LuEval ev = eval_lu(mech.view(), thermo.view(), jp, sched.view(), y, P, rho, cp, gamma, b);
-      if (!check && ev.lu.empty()) {
-        std::printf("lu: device LU not implemented (tests/lu_eval.cu)\n");
-        return 1;
-      }
       Worst w;
       for (int s = 0; s < nstates; ++s) {
         const double* Js = &ev.J[static_cast<std::size_t>(s) * nnz_j];
@@ -186,6 +183,7 @@ int main(int argc, char** argv) {
           a.assign(ev.lu.begin() + static_cast<std::size_t>(s) * nnz_lu,
                    ev.lu.begin() + static_cast<std::size_t>(s + 1) * nnz_lu);
           x.assign(ev.x.begin() + s * N, ev.x.begin() + (s + 1) * N);
+          w.bad_pivot += (ev.pivot_ok[s] == 0);
         }
 
         for (int i = 0; i < N; ++i)
@@ -205,11 +203,11 @@ int main(int argc, char** argv) {
         w.resid = std::max(w.resid, resid);
         w.x = std::max(w.x, (xv - xr).lpNorm<Eigen::Infinity>() / xr.lpNorm<Eigen::Infinity>());
       }
-      const bool bad = w.nan > 0 || w.resid > tol;
+      const bool bad = w.nan > 0 || w.bad_pivot > 0 || w.resid > tol;
       failed[run] |= bad;
       std::printf("  %s, gamma %.0e: residual %.2e (tol %.0e), factors vs CPU %.2e, x vs CPU %.2e, "
-                  "%lld NaN, smallest pivot / row max %.2e%s\n",
-                  who, gamma, w.resid, tol, w.factor, w.x, w.nan, w.pivot, bad ? "  FAIL" : "");
+                  "%lld NaN, %lld flagged pivots, smallest pivot / row max %.2e%s\n",
+                  who, gamma, w.resid, tol, w.factor, w.x, w.nan, w.bad_pivot, w.pivot, bad ? "  FAIL" : "");
     }
   }
 

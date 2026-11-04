@@ -15,13 +15,13 @@ struct LuEval {
   std::vector<double> J;    // [n * nnz(jp)] J[s*nnz + e], the Jacobian the LU factored
   std::vector<double> lu;   // [n * nnz_lu]  factors, a[s*nnz_lu + p] in lu order
   std::vector<double> x;    // [n * (ns+1)]  x[s*(ns+1) + i], unpermuted (batch_rhs layout)
+  std::vector<int> pivot_ok; // [n] 1 if every pivot of state s is finite and non-zero
 };
 
 // y[n * (ns+1)], P, rho, cp [n] as batch_rhs; b[n * (ns+1)] like y. jp: the
 // pattern J is computed in (jacobian_pattern(Exact)), lu: the schedule of
-// symbolic_lu(jp, perm) on the device. J is always returned; lu and x are
-// empty while the device LU is not wired in. Entries the kernels do not write
-// come back as NaN.
+// symbolic_lu(jp, perm) on the device. Entries the kernels do not write come
+// back as NaN.
 LuEval eval_lu(const MechanismView& m, const ThermoView& th, const SparsePattern& jp,
                const LuScheduleView& lu, const std::vector<double>& y,
                const std::vector<double>& P, const std::vector<double>& rho,
