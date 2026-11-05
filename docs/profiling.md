@@ -328,3 +328,39 @@ none measured:
   `formation_rates` on CRECK 621 above is FP64-bound on this GPU) and `batch_jacobian` (18%) are now the larger
   shares, and on the mixed batches the step count of one CVODE for the whole
   batch (options B and C, M3.7) outweighs any kernel.
+
+### Change: batched updates in `factor_lu` (`src/LUFactorDevice.cuh`)
+
+The SASS of the update loop (`a[upd_dst[u]] -= l*a[q0+u]`) issues the loads
+of update u+1 only after the store of update u: both are in `a`, and the
+compiler cannot prove they do not alias, so each warp has one update in
+flight and waits a memory round trip per update. They never alias (sources
+in row k, destinations in row i > k, distinct columns), so `factor_lu` now
+loads `LU_UPDATE_BATCH` = 4 updates (sources and destinations) before
+storing them. Same arithmetic in the same order: `test_lu`'s bit-for-bit
+check against `batch_lu_setup` passes. `test_lu`, GRI, entry-major, factor
+µs per state (registers 42 → 50):
+
+| n | one at a time | batch of 4 | batch of 8 | DRAM % of peak (batch of 4) |
+|---|---|---|---|---|
+| 1000 | 8.1 | **4.4** | 4.6 | 23% |
+| 4000 | 3.0 | **2.1** | 2.1 | 78% |
+| 8000 | 2.8 | 2.8 | 2.7 | 79% |
+| 16000 | 3.6 | 3.6 | 3.5 | 73% |
+
+It helps up to 4000 states, where DRAM was not saturated, and changes
+nothing above, where the traffic is the limit. Batches of 8 are no better
+(62 registers). End to end (one run each, step counts vary between runs):
+H2/CO ignition 4000 8.09 → 8.03 s, GRI ignition 4000 19.4 → 20.7 s (1,459 →
+1,493 steps, 192 → 228 LU setups), CRECK 114 ignition 1000 51.3 → 42.4 s
+(21.3 against 24.3 ms per step).
+
+Tried and dropped: a dense work row in shared memory for row i (column j
+at `w[j*blockDim + tid]`), so an update reads one `u_kj` from global
+memory instead of three accesses. DRAM traffic falls from 415 to 163 KB
+per state at every n, but the row takes `8 (ns+1)` bytes of shared memory
+per thread (432 B for GRI), which leaves 4 warps per SM: 2.5 µs per state
+at 4000 and 16,000 (blocks of 32, 64 and 128 alike; 96: 3.3-3.6), better
+than the batch only above about 8000 states, about 4% of the GRI 16,000
+CVODE run. It does not fit for CRECK 368 and 621 (2.9 and 5 KB per row,
+over the 64 KB per SM with one warp per block).

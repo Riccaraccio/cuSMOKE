@@ -58,9 +58,21 @@ __device__ inline void scatter_lu(const LuScheduleView& lu, const double* __rest
 // u_kj at diag[k] + 1 + (u - upd_ptr[p]) and writes a_ij at upd_dst[u]
 // (LuSchedule checks that the counts match). Row k < i is final when row i
 // reads it. Returns false if a pivot u_ii is zero or not finite.
+//
+// The updates go in batches of LU_UPDATE_BATCH: all loads of a batch, then
+// all stores. Both sides are in the same array a, so the compiler cannot
+// prove that a store a_ij does not alias the next load u_kj, and with one
+// update at a time it waits for each update's loads before issuing the next
+// (one memory round trip per update per warp; docs/profiling.md, "Option A
+// kernels"). They never alias: the sources are in row k, the destinations in
+// row i > k, and the destinations of one p are distinct columns of row i.
+#ifndef LU_UPDATE_BATCH
+#define LU_UPDATE_BATCH 4
+#endif
 __device__ inline bool factor_lu(const LuScheduleView& lu, double* __restrict__ a,
                                  std::size_t a_stride)
 {
+  constexpr int B = LU_UPDATE_BATCH;
   bool ok = true;
   for (int i = 0; i < lu.n; ++i) {
     for (int p = lu.lu_ptr[i]; p < lu.diag[i]; ++p) {
@@ -69,7 +81,21 @@ __device__ inline bool factor_lu(const LuScheduleView& lu, double* __restrict__ 
       a[(std::size_t)p*a_stride] = l;
       const int u0 = lu.upd_ptr[p], u1 = lu.upd_ptr[p+1];
       const int q0 = lu.diag[k] + 1 - u0;   // u_kj of update u at q0 + u
-      for (int u = u0; u < u1; ++u)
+      int u = u0;
+      for (; u + B <= u1; u += B) {
+        std::size_t dst[B];
+        double src[B], val[B];
+#pragma unroll
+        for (int b = 0; b < B; ++b) {
+          dst[b] = (std::size_t)lu.upd_dst[u + b]*a_stride;
+          src[b] = a[(std::size_t)(q0 + u + b)*a_stride];
+          val[b] = a[dst[b]];
+        }
+#pragma unroll
+        for (int b = 0; b < B; ++b)
+          a[dst[b]] = val[b] - l*src[b];
+      }
+      for (; u < u1; ++u)
         a[(std::size_t)lu.upd_dst[u]*a_stride] -= l*a[(std::size_t)(q0 + u)*a_stride];
     }
     const double d = a[(std::size_t)lu.diag[i]*a_stride];
