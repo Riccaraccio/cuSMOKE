@@ -182,3 +182,72 @@ What it shows:
 
 This is the measurement behind the plan's option C (M3.6): a per-state
 integrator, with each state's own step size, inside one kernel.
+
+## Larger batches and CRECK 114 (2026-11-05)
+
+Same machine and setup. H2/CO and GRI at 4000 and 16,000 states
+(`ode_LAPTOP-Rcaraccio_20261104-2051.csv`), CRECK 114 at 1000 and 4000
+(`ode_LAPTOP-Rcaraccio_20261105-1024.csv`), CPU on 8 threads only. "GPU /
+best CPU" divides the GPU time by the faster of the two CPU setups (below 1:
+the GPU is faster).
+
+| Mechanism | Batch | n | CPU | CPU `Y >= 0` | GPU LU (steps) | GPU / best CPU |
+|---|---|---|---|---|---|---|
+| H2/CO | cold | 4000 | 0.097 s | 0.107 s | 0.117 s (4) | 1.2 |
+| H2/CO | cold | 16000 | 0.669 s | 0.723 s | 0.448 s (4) | 0.67 |
+| H2/CO | ignition | 4000 | 6.94 s | 4.74 s | 12.7 s (2,365) | 2.7 |
+| H2/CO | ignition | 16000 | 25.1 s | 17.8 s | 48.9 s (2,094) | 2.75 |
+| H2/CO | burning | 4000 | 2.88 s | 4.29 s | 7.02 s (638) | 2.4 |
+| H2/CO | burning | 16000 | 24.1 s | 16.8 s | 18.9 s (541) | 1.13 |
+| H2/CO | mixed | 4000 | 0.533 s | 0.372 s | 5.99 s (760) | 16 |
+| H2/CO | mixed | 16000 | 1.15 s | 1.03 s | 36.8 s (1,308) | 36 |
+| GRI 3.0 | cold | 4000 | 1.55 s | 1.38 s | 0.403 s (3) | 0.29 |
+| GRI 3.0 | cold | 16000 | 3.80 s | 2.96 s | 2.76 s (3) | 0.93 |
+| GRI 3.0 | ignition | 4000 | 6.77 s | 5.99 s | 36.5 s (1,631) | 6.1 |
+| GRI 3.0 | ignition | 16000 | 31.5 s | 24.4 s | 240 s (1,531) | 9.8 |
+| GRI 3.0 | burning | 4000 | 14.0 s | 14.1 s | 52.1 s (2,054) | 3.7 |
+| GRI 3.0 | burning | 16000 | 39.3 s | 41.8 s | 257 s (1,734) | 6.6 |
+| GRI 3.0 | mixed | 4000 | 1.00 s | 1.28 s | 14.3 s (517) | 14 |
+| GRI 3.0 | mixed | 16000 | 3.55 s | 3.03 s | 170 s (995) | 56 |
+| CRECK 114 | cold | 1000 | 2.46 s | 2.39 s | 0.399 s (3) | 0.17 |
+| CRECK 114 | cold | 4000 | 9.98 s | 10.2 s | 1.79 s (3) | 0.18 |
+| CRECK 114 | ignition | 1000 | 14.3 s | 14.8 s | 50.4 s (1,959) | 3.5 |
+| CRECK 114 | ignition | 4000 | 50.5 s | 40.4 s | 191 s (2,082) | 4.7 |
+| CRECK 114 | burning | 1000 | 22.4 s | 22.5 s | 72.0 s (2,792) | 3.2 |
+| CRECK 114 | burning | 4000 | 93.6 s | 68.5 s | 276 s (2,970) | 4.0 |
+| CRECK 114 | mixed | 1000 | 2.35 s | 2.59 s | 7.48 s (271) | 3.2 |
+| CRECK 114 | mixed | 4000 | 11.7 s | 9.84 s | 60.5 s (654) | 6.2 |
+
+During the GPU runs `nvidia-smi` reads 97-100% utilization (GRI ignition
+16,000: 749 MiB, 35 W, SM clock 1,575-1,755 MHz at the Max-Q power limit).
+Under WSL2, Windows Task Manager shows this work under the NVIDIA GPU's
+"Cuda" or "Compute" engine, not under "3D".
+
+What it shows:
+
+- **Option A does not cross over on any batch with chemistry.** The
+  closest is H2/CO burning at 16,000 states (1.13). The GPU wins only the
+  cold batches, where the states take 3-4 steps and the CPU's per-state
+  cost is its setup (CRECK 114 cold: 2.4 ms per state on the CPU, 0.4 ms
+  on the GPU).
+- **Larger batches help until the GPU is full, not beyond.** The GPU time
+  per batch step stops being flat: H2/CO ignition 5.4 ms at 4000 states,
+  23 ms at 16,000 (linear in n, the ratio stays at 2.7); GRI ignition 7.6 ms
+  at 1000, 22 ms at 4000, 157 ms at 16,000 (7x for 4x the states, so the
+  ratio worsens from 6.1 to 9.8). The CPU stays linear.
+- **Mixed batches get worse with n:** more states that ignite, and every
+  cold state takes their steps (GRI mixed: 517 batch steps at 4000, 995 at
+  16,000).
+- **The larger mechanism is relatively better for the GPU** (CRECK 114:
+  3.2-4.7, GRI: 3.7-9.8 at comparable n), but `make_reference` (dense LU,
+  difference-quotient Jacobian) is a weak CPU baseline at that size: the
+  plan's baseline for large mechanisms is OpenSMOKE++'s batch reactor sweep.
+
+Not measured, a hypothesis for the worse-than-linear GRI scaling: once the
+GPU is full, memory access dominates. CVODE's matrix and saved `J` and the
+LU factors are all state-major, so each warp access is 32 separate
+transactions, and 16,000 GRI states move about 550 MB of matrices through
+a small L2. Nsight Compute on `lu_factor_kernel`, `lu_solve_kernel` and
+`batch_jacobian_kernel` at 16,000 states would check it. The LU factors'
+layout is a stride pair in `SunLinSolLu.cu`; CVODE's block matrix is
+state-major by construction.
