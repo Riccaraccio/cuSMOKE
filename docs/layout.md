@@ -368,3 +368,27 @@ Measured max errors (GTX 1650 Ti, CUDA 12.6, Release, target 1e-10):
 | CRECK 2003 TOT HT LT SOOT NOX | 2.4e-13 | 1.7e-13 |
 
 Batches of 1, 33 and 4097 states also pass.
+
+# LU factors of option A (M3.5)
+
+`SUNLinSol_cuSmokeLU` (`src/SunLinSolLu.cu`) keeps the factors of
+`M = I - gamma J` of every state in one device array `a` of `n × nnz(L+U)`
+doubles, **entry-major** since 2026-11-05:
+
+```
+a[p*n + s]   = position p (lu order, LuSymbolic) of state s
+```
+
+passed to `batch_lu_factor` and `batch_lu_solve` as strides `(a_state,
+a_entry) = (1, n)`. The other arrays of the linear solve keep CVODE's
+layouts: `M` and CVODE's saved `J` live in a block-diagonal
+`SUNMatrix_cuSparse`, state-major (`M[s*nnz(J) + e]`, by construction), and
+`b`, `x` are CVODE vectors in the `batch_rhs` layout.
+
+Why entry-major: thread-per-state, the 32 lanes of a warp then read the same
+position of 32 neighbouring states, 256 contiguous bytes, instead of 32
+sectors 12 KB apart (GRI) whose reuse depended on how many threads share an
+SM's L1. Measured with Nsight Compute on `test_lu` (2026-11-05): GRI at
+16,000 states, `lu_factor_kernel` 47.3 → 3.6 µs and
+`lu_solve_kernel` 0.92 → 0.26 µs per state (GTX 1650 Ti, base clocks).
+`tests/lu_eval.cu` (`test_lu`) uses the same strides for `a`.

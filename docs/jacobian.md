@@ -338,5 +338,6 @@ random states) and the eight H2/CO and GRI datasets (200 states) pass
 `test_lu`, state-major, and the device functions also in entry-major. The
 residuals are those of the CPU FMA variant of `--check-the-check`, digit for
 digit (at most 1.9e-17), as expected from nvcc contracting `a -= l*u` into an
-FMA. No pivot is flagged on these states. Not timed yet; the layout is
-still open.
+FMA. No pivot is flagged on these states. Since 2026-11-05 `test_lu` and
+`SunLinSolLu.cu` keep the factors entry-major (`docs/layout.md`, "LU factors
+of option A"); J and M stay state-major.

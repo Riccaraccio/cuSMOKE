@@ -243,11 +243,61 @@ What it shows:
   difference-quotient Jacobian) is a weak CPU baseline at that size: the
   plan's baseline for large mechanisms is OpenSMOKE++'s batch reactor sweep.
 
-Not measured, a hypothesis for the worse-than-linear GRI scaling: once the
-GPU is full, memory access dominates. CVODE's matrix and saved `J` and the
-LU factors are all state-major, so each warp access is 32 separate
-transactions, and 16,000 GRI states move about 550 MB of matrices through
-a small L2. Nsight Compute on `lu_factor_kernel`, `lu_solve_kernel` and
-`batch_jacobian_kernel` at 16,000 states would check it. The LU factors'
-layout is a stride pair in `SunLinSolLu.cu`; CVODE's block matrix is
-state-major by construction.
+The worse-than-linear GRI scaling was the state-major LU factors: Nsight
+Compute (`docs/profiling.md`, "Option A kernels") found `lu_factor_kernel`
+and `lu_solve_kernel` 2.4-2.7 times slower per state at 16,000 than at 4000
+states, from L1 thrashing, while `batch_rhs` and `batch_jacobian` stayed
+flat. The factors are entry-major since then (next section); the table above
+is the state-major LU.
+
+## Entry-major LU factors (2026-11-05)
+
+The same datasets after the factors `a` became entry-major
+(`docs/layout.md`, "LU factors of option A"), GPU only
+(`ode_gpu_LAPTOP-Rcaraccio_20261105-1152.csv`, a `test_cvode_batch` run per
+dataset with the bench's arguments). "Before" is the GPU column of the table
+above, "best CPU" its faster CPU setup (8 threads, not rerun).
+
+| Mechanism | Batch | n | Best CPU | GPU before | GPU after (steps) | Speedup | GPU / best CPU, before | after |
+|---|---|---|---|---|---|---|---|---|
+| H2/CO | cold | 4,000 | 0.097 s | 0.117 s | 0.06 s (4) | 2.0x | 1.2 | 0.62 |
+| H2/CO | cold | 16,000 | 0.669 s | 0.448 s | 0.19 s (4) | 2.4x | 0.67 | 0.28 |
+| H2/CO | ignition | 4,000 | 4.74 s | 12.7 s | 8.09 s (2,296) | 1.6x | 2.7 | 1.7 |
+| H2/CO | ignition | 16,000 | 17.8 s | 48.9 s | 26.3 s (2,231) | 1.9x | 2.8 | 1.5 |
+| H2/CO | burning | 4,000 | 2.88 s | 7.02 s | 2.43 s (628) | 2.9x | 2.4 | 0.85 |
+| H2/CO | burning | 16,000 | 16.8 s | 18.9 s | 6.56 s (498) | 2.9x | 1.1 | 0.39 |
+| H2/CO | mixed | 4,000 | 0.372 s | 5.99 s | 3.56 s (819) | 1.7x | 16 | 9.6 |
+| H2/CO | mixed | 16,000 | 1.03 s | 36.8 s | 13.7 s (1,149) | 2.7x | 36 | 13 |
+| GRI 3.0 | cold | 4,000 | 1.38 s | 0.403 s | 0.185 s (3) | 2.2x | 0.29 | 0.13 |
+| GRI 3.0 | cold | 16,000 | 2.96 s | 2.76 s | 0.778 s (3) | 3.5x | 0.93 | 0.26 |
+| GRI 3.0 | ignition | 4,000 | 5.99 s | 36.5 s | 19.4 s (1,459) | 1.9x | 6.1 | 3.2 |
+| GRI 3.0 | ignition | 16,000 | 24.4 s | 240 s | 86.7 s (1,553) | 2.8x | 9.8 | 3.6 |
+| GRI 3.0 | burning | 4,000 | 14 s | 52.1 s | 26.2 s (1,965) | 2.0x | 3.7 | 1.9 |
+| GRI 3.0 | burning | 16,000 | 39.3 s | 257 s | 114 s (2,094) | 2.3x | 6.6 | 2.9 |
+| GRI 3.0 | mixed | 4,000 | 1 s | 14.3 s | 7.84 s (517) | 1.8x | 14 | 7.8 |
+| GRI 3.0 | mixed | 16,000 | 3.03 s | 170 s | 53.3 s (838) | 3.2x | 56 | 18 |
+| CRECK 114 | cold | 1,000 | 2.39 s | 0.399 s | 0.304 s (3) | 1.3x | 0.17 | 0.13 |
+| CRECK 114 | cold | 4,000 | 9.98 s | 1.79 s | 0.813 s (3) | 2.2x | 0.18 | 0.08 |
+| CRECK 114 | ignition | 1,000 | 14.3 s | 50.4 s | 51.3 s (2,111) | 1.0x | 3.5 | 3.6 |
+| CRECK 114 | ignition | 4,000 | 40.4 s | 191 s | 96.5 s (1,941) | 2.0x | 4.7 | 2.4 |
+| CRECK 114 | burning | 1,000 | 22.4 s | 72 s | 66.8 s (2,866) | 1.1x | 3.2 | 3.0 |
+| CRECK 114 | burning | 4,000 | 68.5 s | 276 s | 145 s (2,894) | 1.9x | 4.0 | 2.1 |
+| CRECK 114 | mixed | 1,000 | 2.35 s | 7.48 s | 6.96 s (271) | 1.1x | 3.2 | 3.0 |
+| CRECK 114 | mixed | 4,000 | 9.84 s | 60.5 s | 32.6 s (597) | 1.9x | 6.2 | 3.3 |
+
+The errors against the CPU end states are unchanged (same tolerance units to
+two or three digits, e.g. GRI ignition 2.29e3).
+
+What it shows:
+
+- **H2/CO burning is the first batch with chemistry where the GPU wins:**
+  0.85 of the CPU time at 4000 states, 0.39 at 16,000.
+- **GRI ignition is now linear in n:** 13.3 ms per batch step at 4000,
+  55.8 ms at 16,000 (4.2x; 22 and 157 ms before).
+- **Small batches do not gain:** CRECK 114 at 1000 states 1.0-1.1x, because
+  with 1000 threads the LU kernels have few warps per SM in either layout
+  (`test_lu` at 1000 GRI states: factor 10.8 → 8.1 µs per state).
+- **Step counts differ by up to 20% between runs** (GRI burning 16,000:
+  1,734 before, 2,094 after; NVECTOR_CUDA's atomic reductions), so part of
+  each speedup is the step count. Per step, GRI burning 16,000 went from
+  148 to 54 ms.

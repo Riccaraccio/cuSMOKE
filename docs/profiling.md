@@ -181,3 +181,150 @@ the CUDA API calls take 10.85 s of the 11.12 s run: `cudaStreamSynchronize`
 73% of that (it includes the host waiting for the GPU), `cudaLaunchKernel`
 14%, `cudaMemcpyAsync` 9.5% (after: 10.76 s of 10.89 s; 68%, 17%, 12%). Per
 step: 36 syncs and 109 launches, 6 of them `batch_rhs`.
+
+## Option A kernels, GRI 3.0 (M3.5), GTX 1650 Ti, 2026-11-05
+
+Why option A got 7 times slower per batch step for 4 times the states on
+GRI ignition (22 ms at 4000, 157 ms at 16,000; `bench/README.md`, "Larger
+batches and CRECK 114"). Laptop GTX 1650 Ti Max-Q, CUDA 12.6, Nsight Compute
+2024.3.2, Release, WSL2; Nsight locks the clocks at base, so its durations
+are longer than wall-clock ones. Datasets of `bench/run_ode_bench.sh`
+(`bench/results/ode_data_20261104-2051/gri30_ignition_{4000,16000}.bin`).
+The full reports of the last subsection are in `bench/results/ncu_20261105/`
+(git-ignored).
+
+```bash
+# Time budget of the CVODE run: every kernel's duration in a window of 3000
+# launches past the start, scaled to the run with CVODE's counters
+ncu --metrics gpu__time_duration.sum --launch-skip 20000 --launch-count 3000 --kill on \
+    --csv --page raw --log-file budget_16000.csv \
+    build/test_cvode_batch tests/kinetics/gri30/kinetics-compiled gri30_ignition_16000.bin --max 1e300
+# The LU kernels alone, one launch each, at n = 1000 ... 16000
+ncu --metrics <list> -k regex:'lu_(setup|factor|solve)_kernel' -c 3 --kill on --csv --page raw \
+    build/test_lu tests/kinetics/gri30/kinetics-compiled --dataset gri30_ignition_16000.bin --states <n>
+```
+
+### Where the time goes (CVODE, GRI ignition, state-major factors)
+
+CVODE's counters hardly change with n (4000: 1,631 steps, 2,648 Newton
+iterations, 225 LU setups, 46 Jacobians; 16,000: 1,531, 2,543, 205, 46), so
+the extra time is in the cost of each launch. Per state and launch:
+
+| Kernel | µs per state, n = 4000 | n = 16,000 | grid × block (4000 → 16,000) | Share at 16,000 |
+|---|---|---|---|---|
+| `lu_factor_kernel` | 16.9 | 46.1 | 16×256 → 16×1024 | 56% |
+| `batch_rhs_kernel<64>` | 1.07 | 1.05 | 32×128 → 125×128 | 16% |
+| `lu_solve_kernel<65>` | 0.39 | 0.93 | 16×256 → 16×1024 | 14% |
+| `batch_jacobian_kernel<64>` | 22.6 | 25.0 | 16×256 → 32×512 | 9% |
+| SUNDIALS (`scaleAddI`, vector kernels) | flat | flat | | 4% |
+
+The kernels explain the wall time: estimated GPU time 24.9 ms per step at
+4000 and 172.9 ms at 16,000 (base clocks), against 22 and 157 ms measured.
+Only the two LU kernels slow down per state.
+
+### The LU kernels alone (`test_lu`, state-major factors)
+
+| n | grid × block | factor µs/state | L1 hit (global loads) | L2 hit | DRAM KB/state | DRAM GB/s (% of peak) | sectors/request | solve µs/state |
+|---|---|---|---|---|---|---|---|---|
+| 1000 | 16×64 | 10.8 | 81.5% | 88.5% | 224 | 20.7 (13%) | 19.8 | 0.47 |
+| 2000 | 16×128 | 8.7 | 67.8% | 85.6% | 387 | 44.7 (28%) | 19.7 | 0.37 |
+| 4000 | 16×256 | 17.4 | 39.3% | 75.2% | 779 | 44.8 (28%) | 19.8 | 0.40 |
+| 8000 | 16×512 | 41.8 | 9.5% | 43.1% | 1,959 | 46.9 (29%) | 20.3 | 0.57 |
+| 12000 | 47×256 | 43.9 | 6.7% | 40.7% | 2,065 | 47.0 (29%) | 20.5 | 0.64 |
+| 16000 | 16×1024 | 47.3 | 2.9% | 37.7% | 2,222 | 46.9 (29%) | 20.6 | 0.92 |
+
+Reading it:
+- **The cost follows the threads per SM, not n.** `block_size_for` fills
+  one wave, so the resident threads per SM grow with n up to 1024. With
+  state-major factors every thread works in its own 12.3 KB (GRI, 1543
+  doubles) and no two lanes share a sector, so the L1 a thread can reuse is
+  64 KB divided by the threads on the SM: about 1 KB at 64 threads, 64 bytes
+  at 1024. The L1 hit rate falls from 81% to 3% and the time per state
+  follows it.
+- **The factor moves 2.2 MB per state** through DRAM at 16,000 states,
+  about 100 times the 23 KB it needs (read `M`, 11 KB; write `a`, 12.3 KB).
+- **DRAM sits at 29% of peak**, so the scattered sectors, not the bandwidth,
+  set the time. About 20 sectors per request: the index loads every lane
+  shares (1 sector) averaged with the value loads (32, one per lane), a
+  reading not checked separately.
+
+### Change: entry-major factors (`SunLinSolLu.cu`, `tests/lu_eval.cu`)
+
+`a[p*n + s]`, strides `(1, n)`; `M` stays state-major (CVODE's
+`SUNMatrix_cuSparse`), `b` and `x` in the `batch_rhs` layout (`docs/layout.md`,
+"LU factors of option A"). The 32 lanes of a warp now read one position of
+32 neighbouring states, 256 contiguous bytes.
+
+| n | factor µs/state | L1 hit | L2 hit | DRAM KB/state | DRAM GB/s (% of peak) | sectors/request | solve µs/state |
+|---|---|---|---|---|---|---|---|
+| 1000 | 8.1 | 52.1% | 54.5% | 160 | 19.7 (12%) | 5.9 | 0.40 |
+| 2000 | 4.4 | 45.5% | 54.8% | 172 | 38.9 (24%) | 6.1 | 0.23 |
+| 4000 | 3.0 | 31.6% | 47.9% | 280 | 94.3 (59%) | 6.2 | 0.21 |
+| 8000 | 2.8 | 12.4% | 41.6% | 353 | 126.6 (80%) | 6.2 | 0.24 |
+| 12000 | 3.4 | 8.6% | 35.9% | 400 | 119.1 (75%) | 6.2 | 0.24 |
+| 16000 | 3.6 | 6.6% | 34.1% | 419 | 117.0 (73%) | 6.2 | 0.26 |
+
+At 16,000 states the factor is 13 times faster per state (47.3 → 3.6 µs)
+and the solve 3.6 times (0.92 → 0.26 µs). From 4000 states up both run at
+73-80% of DRAM peak: they are now bandwidth bound, where before they were
+bound by scattered sectors at 29%.
+
+In CVODE (GRI ignition, ncu budget as above), per state and launch:
+
+| Kernel | µs/state, n = 4000 | n = 16,000 | Share at 16,000 |
+|---|---|---|---|
+| `batch_rhs_kernel<64>` | 1.07 | 1.05 | 49% |
+| `batch_jacobian_kernel<64>` | 22.2 | 25.0 | 18% |
+| `lu_solve_kernel<65>` | 0.21 | 0.26 | 12% |
+| `lu_factor_kernel` | 2.95 | 3.61 | 9% |
+| SUNDIALS kernels | flat | flat | 12% |
+
+Estimated GPU time per step: 13.9 ms at 4000, 56.4 ms at 16,000 (4.1 times
+for 4 times the states); the wall times (19.4 and 86.7 s) match the
+estimates (20.4 and 87.6 s). End-to-end tables: `bench/README.md`,
+"Entry-major LU factors".
+
+### Still open: what the full profiles say (16,000 GRI states, entry-major)
+
+`--set full --import-source yes`, one launch each in `test_lu`. Both
+kernels: achieved occupancy 97-98% (32 warps per SM, one block of 1024),
+about 210 cycles between two instructions of a warp, DRAM 73% of peak.
+Per source line (warp-stall samples and L2 sectors, from the SASS view):
+
+| Kernel | Line | Stall samples | L2 sectors | Excess sectors | What |
+|---|---|---|---|---|---|
+| factor | `factor_lu` update `a[upd_dst[u]] -= l*a[q0+u]` | 52% | 78% | 0% | the elimination, coalesced |
+| factor | `scatter_lu` `a[from_a[e]] = M[e*m_stride]` | 37% | 14% | 58% | reads CVODE's state-major `M` |
+| factor | pivot division `l = a[p]/a[diag[k]]` | 7% | 3% | 0% | |
+| solve | `v -= a[p]*z[lu_idx[p]]`, forward and back | 67% | 76% | 0% | `z` in local memory |
+| solve | `x[perm[i]] = z[i]` and `b[perm[i]]` | 24% | 20% | 73% | state-major CVODE vectors |
+
+Nsight's rules on these reports estimate 27% (long scoreboard), 12% (DRAM
+load pattern) and, for the solve, LG-throttle and local-memory speedups.
+Those estimates are per kernel, overlap (they describe the same stalls) and
+assume the stall can be removed; with DRAM already at 73% of peak, hiding
+latency cannot gain much more than the remaining bandwidth. The open items,
+none measured:
+
+- **The update traffic of the factor** (line `upd_dst`): 419 KB per state
+  from DRAM against 23 KB needed, because a U row is re-read every time it
+  is used and a warp's factors (1543 positions × 256 B ≈ 395 KB, arithmetic)
+  do not stay in L1 or the 1 MB L2. Cutting it needs a mapping that keeps a
+  state's factors on chip (12.3 KB of shared memory per GRI state; CRECK
+  621 has 70,887 positions, 567 KB, which does not fit): the thread-mapping
+  question of the per-state integrator (M3.6).
+- **The scatter from CVODE's `M`**: 37% of the factor's stall samples on
+  14% of its sectors, more than half of them wasted. A block could read its
+  states' `M` coalesced through shared memory (a transpose) before the
+  scatter.
+- **The solve's state-major `b`, `x` and local `z`**: the same transpose for
+  `b` and `x`; `z` (65 doubles per thread for GRI) in shared memory needs
+  smaller blocks.
+- **Fewer threads per SM**: the factor costs 2.8 µs per state at 512
+  threads per SM (n = 8000) and 3.6 at 1024 (n = 16,000). Capping the
+  resident threads may gain part of that; not tried.
+- **Amdahl**: the LU kernels are 21% of the GPU time at 16,000 GRI states.
+  `batch_rhs` (49%, flat per state; not profiled here, while
+  `formation_rates` on CRECK 621 above is FP64-bound on this GPU) and `batch_jacobian` (18%) are now the larger
+  shares, and on the mixed batches the step count of one CVODE for the whole
+  batch (options B and C, M3.7) outweighs any kernel.

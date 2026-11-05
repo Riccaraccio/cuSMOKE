@@ -68,7 +68,8 @@ ctest. The design, from CVODE's `cvode_ls.c` (SUNDIALS 7.9):
   setup (BDF, matrix-based solvers).
 - **`SUNLinSol_cuSmokeLU` (`src/SunLinSolLu.{h,cu}`)** factors `M` in setup
   (`batch_lu_factor`, the LU from an assembled `M`; the `n` pivot flags are
-  copied back) and solves with `batch_lu_solve`. A flagged pivot is returned
+  copied back) and solves with `batch_lu_solve`. The factors are entry-major
+  (`docs/layout.md`, "LU factors of option A"). A flagged pivot is returned
   as `SUNLS_LUFACT_FAIL`, which CVODE treats as recoverable (smaller step).
 - **Not matrix-embedded.** CVODE never calls the setup of a
   `SUNLINEARSOLVER_MATRIX_EMBEDDED` solver (`cvLsSetup` returns at once,

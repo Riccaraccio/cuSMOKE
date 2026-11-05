@@ -24,7 +24,8 @@ namespace {
 struct LuContent {
   int n;                 // states
   LuScheduleView lu;     // the schedule, on the device
-  double* a;             // device, [n * lu.nnz_lu]: factors, state-major
+  double* a;             // device, [n * lu.nnz_lu]: factors, entry-major (position p of
+                         // state s at a[p*n + s]: a warp's 32 states share each sector)
   int* pivot_ok;         // device, [n]: per-state pivot flag of the last setup
   sunindextype last_flag;
   std::vector<int> ok_host;   // [n] host copy of pivot_ok
@@ -56,7 +57,7 @@ int lu_setup(SUNLinearSolver S, SUNMatrix A) {
   const double* M = SUNMatrix_cuSparse_Data(A);
   const std::size_t nnz = SUNMatrix_cuSparse_BlockNNZ(A);
 
-  batch_lu_factor(c->n, c->lu, M, nnz, 1, c->a, c->lu.nnz_lu, 1, c->pivot_ok);
+  batch_lu_factor(c->n, c->lu, M, nnz, 1, c->a, 1, c->n, c->pivot_ok);
   if (cudaMemcpy(c->ok_host.data(), c->pivot_ok, c->n*sizeof(int), cudaMemcpyDeviceToHost)
       != cudaSuccess) {
     c->last_flag = SUN_ERR_EXT_FAIL;
@@ -77,7 +78,7 @@ int lu_setup(SUNLinearSolver S, SUNMatrix A) {
 // operation runs after it without a synchronization.
 int lu_solve(SUNLinearSolver S, SUNMatrix, N_Vector x, N_Vector b, sunrealtype) {
   LuContent* c = content(S);
-  batch_lu_solve(c->n, c->lu, c->a, c->lu.nnz_lu, 1, N_VGetDeviceArrayPointer_Cuda(b),
+  batch_lu_solve(c->n, c->lu, c->a, 1, c->n, N_VGetDeviceArrayPointer_Cuda(b),
                  N_VGetDeviceArrayPointer_Cuda(x));
   c->last_flag = SUN_SUCCESS;
   return SUN_SUCCESS;

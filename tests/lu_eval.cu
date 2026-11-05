@@ -47,7 +47,7 @@ LuEval eval_lu(const MechanismView& m, const ThermoView& th, const SparsePattern
   // Device layouts. Entry e of state s at
   // [s*state_stride + e*entry_stride]: state-major is (nnz, 1), entry-major (1, n).
   const std::size_t j_state = nnz_j, j_entry = 1;
-  const std::size_t a_state = nnz_lu, a_entry = 1;
+  const std::size_t a_state = 1, a_entry = n;
 
   double *d_y, *d_b, *d_x, *d_J, *d_a, *d_P, *d_rho, *d_cp;
   int *d_ptr, *d_idx, *d_ok;
