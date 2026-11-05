@@ -22,3 +22,14 @@ void batch_jacobian(int n, const double* y, const double* P, const double* rho,
                     const double* cp, const MechanismView& m, const ThermoView& th,
                     const int* ptr, const int* idx, double* J, std::size_t state_stride,
                     std::size_t entry_stride, cudaStream_t stream = 0);
+
+// dst[s*nnz + e] = src[e*ld + s] for n states and nnz entries (ld >= n):
+// an entry-major Jacobian (batch_jacobian with strides (1, ld)) into the
+// state-major layout CVODE's block SUNMatrix_cuSparse holds. batch_jacobian
+// accumulates every reaction's contribution into J, which is several times
+// faster entry-major (coalesced) than state-major (docs/profiling.md,
+// "Option A kernels"); this copy reads and writes each value once, through
+// shared-memory tiles so that both sides are coalesced. Launches on `stream`
+// and returns without synchronizing; n == 0 or nnz == 0 launches nothing.
+void entry_to_state_major(int n, std::size_t nnz, const double* src, std::size_t ld,
+                          double* dst, cudaStream_t stream = 0);

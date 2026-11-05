@@ -66,6 +66,11 @@ ctest. The design, from CVODE's `cvode_ls.c` (SUNDIALS 7.9):
   gamma J` with `SUNMatScaleAddI` (the pattern has the diagonal), and scales
   the solution by `2 / (1 + gamrat)` when `gamma` has changed since the last
   setup (BDF, matrix-based solvers).
+- **`jac` writes `J` entry-major into a scratch buffer** (`n × nnz(J)`
+  doubles) and `entry_to_state_major` (`src/Jacobian.cuh`) copies it into
+  the state-major matrix: `batch_jacobian` accumulates every reaction into
+  `J`, which is 4-7 times faster entry-major (`docs/profiling.md`, "Option A
+  kernels").
 - **`SUNLinSol_cuSmokeLU` (`src/SunLinSolLu.{h,cu}`)** factors `M` in setup
   (`batch_lu_factor`, the LU from an assembled `M`; the `n` pivot flags are
   copied back) and solves with `batch_lu_solve`. The factors are entry-major

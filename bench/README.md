@@ -126,6 +126,37 @@ The datasets it builds stay in `bench/results/ode_data_<stamp>/`. At these
 tolerances `make_reference`'s element-drift check (1e-10, meant for the
 tight reference) can fail (up to 6.7e-10 measured): the script accepts that.
 
+At the end it draws its plots with `bench/plot_ode_bench.py` (matplotlib,
+pandas) into `bench/results/plots_<csv name>/`, one panel per batch and one
+line per mechanism: `speedup.png` (best CPU time ÷ GPU time), `time.png`,
+`step_time.png` (GPU time per batch step) and `steps.png` (batch steps of
+option A). `python3 bench/plot_ode_bench.py a.csv b.csv` merges several runs;
+`--gpu-rerun` replaces the GPU column with a GPU-only rerun
+(`ode_gpu_*.csv`), as for `plots_ode_laptop_20261105/`.
+
+All five mechanisms run (`--mech`), but CRECK 368 and 621 are expensive on
+the CPU side: `make_reference` (dense LU, difference-quotient Jacobian) took
+0.37-0.40 s per ignition or burning state on 8 laptop threads for CRECK 368
+and 1.3-1.7 s for CRECK 621 (16 states each, 2026-11-05), so 4000 states are
+25 min to 2 h per batch and CPU setup, before the GPU. Building the batch
+itself takes 20-110 s. On the GPU, option A needs about 1.1 MB per state for
+CRECK 368 and 2.1 MB for CRECK 621 (CVODE's matrix and its copy of `J`, the
+entry-major `J`, the LU factors; arithmetic from nnz(J) = 32,453 and 58,350,
+nnz(L+U) = 37,286 and 70,887): at most about 3000 and 1800 states on the
+laptop's 4 GB, 20,000 and 11,000 on an A30's 24 GB. With 16 states the
+laptop GPU took 77-120 s (CRECK 368) and 167-269 s (CRECK 621) per batch,
+against 6-27 s on the CPU: with one thread per state, 16 states leave the GPU
+idle.
+
+On the cluster, `bench/sge_ode_bench.sh` runs it as an SGE job (same
+environment and preflight as `sge_bench.sh`; build with SUNDIALS first,
+`docs/sundials.md`). Without options: H2/CO, GRI 3.0 and CRECK 114 at 1000,
+4000 and 16,000 states, CPU on the job's 16 slots. `qsub -v CUSMOKE_NCU=1`
+adds the Nsight Compute time budget per kernel on GRI ignition 16,000
+(`bench/ncu_budget.py`, as in `docs/profiling.md`, "Option A kernels"). The
+node may restrict GPU counters to administrators (`ERR_NVGPUCTRPERM`): the
+job then reports it and keeps the bench results.
+
 ## Results (2026-11-04)
 
 GTX 1650 Ti Max-Q (CUDA 12.6, driver 576.88, Release) against an i7-1065G7
@@ -301,3 +332,53 @@ What it shows:
   1,734 before, 2,094 after; NVECTOR_CUDA's atomic reductions), so part of
   each speedup is the step count. Per step, GRI burning 16,000 went from
   148 to 54 ms.
+
+## Entry-major Jacobian and batched LU updates (2026-11-05)
+
+The same datasets after two more changes: `factor_lu` issues its updates in
+batches of 4, and `jac` computes `J` entry-major and copies it into CVODE's
+matrix (`docs/profiling.md`, "Option A kernels"). GPU only
+(`ode_gpu_LAPTOP-Rcaraccio_20261105-1357.csv`); "entry-major LU" is the
+previous section's run (`...-1152.csv`), best CPU as there.
+
+| Mechanism | Batch | n | Best CPU | GPU 11-04/05 | Entry-major LU | Now (steps) | ms per step, entry-major LU → now | GPU / best CPU |
+|---|---|---|---|---|---|---|---|---|
+| H2/CO | cold | 4,000 | 0.097 s | 0.117 s | 0.06 s | 0.057 s (4) | 15.0 → 14.2 | 0.59 |
+| H2/CO | cold | 16,000 | 0.669 s | 0.448 s | 0.19 s | 0.143 s (4) | 47.5 → 35.8 | 0.21 |
+| H2/CO | ignition | 4,000 | 4.74 s | 12.7 s | 8.09 s | 11 s (2,397) | 3.5 → 4.6 | 2.3 |
+| H2/CO | ignition | 16,000 | 17.8 s | 48.9 s | 26.3 s | 24.6 s (2,206) | 11.8 → 11.2 | 1.4 |
+| H2/CO | burning | 4,000 | 2.88 s | 7.02 s | 2.43 s | 2.58 s (617) | 3.9 → 4.2 | 0.90 |
+| H2/CO | burning | 16,000 | 16.8 s | 18.9 s | 6.56 s | 6.02 s (498) | 13.2 → 12.1 | 0.36 |
+| H2/CO | mixed | 4,000 | 0.372 s | 5.99 s | 3.56 s | 2.97 s (805) | 4.3 → 3.7 | 8.0 |
+| H2/CO | mixed | 16,000 | 1.03 s | 36.8 s | 13.7 s | 14.5 s (1,308) | 11.9 → 11.1 | 14 |
+| GRI 3.0 | cold | 4,000 | 1.38 s | 0.403 s | 0.185 s | 0.136 s (3) | 61.7 → 45.3 | 0.10 |
+| GRI 3.0 | cold | 16,000 | 2.96 s | 2.76 s | 0.778 s | 0.505 s (3) | 259 → 168 | 0.17 |
+| GRI 3.0 | ignition | 4,000 | 5.99 s | 36.5 s | 19.4 s | 17.7 s (1,451) | 13.3 → 12.2 | 2.9 |
+| GRI 3.0 | ignition | 16,000 | 24.4 s | 240 s | 86.7 s | 62.5 s (1,397) | 55.8 → 44.8 | 2.6 |
+| GRI 3.0 | burning | 4,000 | 14 s | 52.1 s | 26.2 s | 23.5 s (1,959) | 13.3 → 12.0 | 1.7 |
+| GRI 3.0 | burning | 16,000 | 39.3 s | 257 s | 114 s | 92.3 s (2,062) | 54.4 → 44.8 | 2.3 |
+| GRI 3.0 | mixed | 4,000 | 1 s | 14.3 s | 7.84 s | 6.62 s (517) | 15.2 → 12.8 | 6.6 |
+| GRI 3.0 | mixed | 16,000 | 3.03 s | 170 s | 53.3 s | 48.1 s (980) | 63.6 → 49.1 | 16 |
+| CRECK 114 | cold | 1,000 | 2.39 s | 0.399 s | 0.304 s | 0.227 s (3) | 101 → 75.7 | 0.09 |
+| CRECK 114 | cold | 4,000 | 9.98 s | 1.79 s | 0.813 s | 0.523 s (3) | 271 → 174 | 0.05 |
+| CRECK 114 | ignition | 1,000 | 14.3 s | 50.4 s | 51.3 s | 47.2 s (2,176) | 24.3 → 21.7 | 3.3 |
+| CRECK 114 | ignition | 4,000 | 40.4 s | 191 s | 96.5 s | 84.7 s (1,950) | 49.7 → 43.4 | 2.1 |
+| CRECK 114 | burning | 1,000 | 22.4 s | 72 s | 66.8 s | 54.7 s (2,751) | 23.3 → 19.9 | 2.4 |
+| CRECK 114 | burning | 4,000 | 68.5 s | 276 s | 145 s | 126 s (2,983) | 50.0 → 42.4 | 1.8 |
+| CRECK 114 | mixed | 1,000 | 2.35 s | 7.48 s | 6.96 s | 5.95 s (271) | 25.7 → 22.0 | 2.5 |
+| CRECK 114 | mixed | 4,000 | 9.84 s | 60.5 s | 32.6 s | 25.1 s (598) | 54.6 → 41.9 | 2.5 |
+
+Errors against the CPU stay in the range of the previous runs (identical on
+the cold batches; the mixed ones vary between runs as before, e.g. H2/CO
+mixed 16,000 5.07e3 then 5.88e3).
+
+What it shows:
+
+- **GRI and CRECK 114 gain 8-23% per step** (most at 16,000 states and on
+  the mixed batches), and their cold batches, where a Jacobian is a large
+  part of 3 steps, 25-36%.
+- **H2/CO does not change** beyond run-to-run spread (per step 3.5 → 4.6
+  to 13.2 → 12.1 ms): its Jacobian was already cheap.
+- **Still behind the CPU on most batches with chemistry**, by 1.4-3.3 on
+  ignition and burning and 6.6-16 on the mixed ones, where one CVODE for
+  the whole batch takes the steps of the stiffest state (options B and C).

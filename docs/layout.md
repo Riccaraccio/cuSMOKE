@@ -392,3 +392,10 @@ SM's L1. Measured with Nsight Compute on `test_lu` (2026-11-05): GRI at
 16,000 states, `lu_factor_kernel` 47.3 → 3.6 µs and
 `lu_solve_kernel` 0.92 → 0.26 µs per state (GTX 1650 Ti, base clocks).
 `tests/lu_eval.cu` (`test_lu`) uses the same strides for `a`.
+
+The Jacobian takes the same route: `cvode_batch`'s `jac` runs
+`batch_jacobian` into a scratch array `J_entry[e*n + s]` (`n × nnz(J)`
+doubles, allocated with the direct LU) and `entry_to_state_major` copies it
+into CVODE's state-major matrix (`J[s*nnz(J) + e]`) through 32 × 32
+shared-memory tiles, coalesced on both sides. Since 2026-11-05; GRI at
+16,000 states, 25.0 → 3.8 µs per state for the kernel, 0.24 µs for the copy.

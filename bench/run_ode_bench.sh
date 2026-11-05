@@ -136,3 +136,7 @@ for mech in $mechs; do
 done
 rm -f "$data/tmp.bin"
 echo "wrote $csv"
+# Plots of this run (bench/plot_ode_bench.py). Not fatal: a node without
+# matplotlib/pandas keeps the CSV, to plot elsewhere (several CSVs merge).
+python3 "$root/bench/plot_ode_bench.py" "$csv" ||
+  echo "plots skipped: run bench/plot_ode_bench.py $csv where matplotlib and pandas are installed"

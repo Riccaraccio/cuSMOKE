@@ -364,3 +364,34 @@ at 4000 and 16,000 (blocks of 32, 64 and 128 alike; 96: 3.3-3.6), better
 than the batch only above about 8000 states, about 4% of the GRI 16,000
 CVODE run. It does not fit for CRECK 368 and 621 (2.9 and 5 KB per row,
 over the 64 KB per SM with one warp per block).
+
+### Change: the Jacobian entry-major in CVODE (`jac`, `entry_to_state_major`)
+
+`batch_jacobian` adds each reaction's contributions into `J`, a scattered
+read-modify-write per entry. Into CVODE's state-major block matrix that is
+the access pattern the LU factors had. The same kernel in both layouts
+(`test_jacobian`, GRI states, ncu at base clocks):
+
+| n | layout | µs per state | DRAM KB per state | DRAM % of peak | FP64 pipe, % of active cycles | L1 hit |
+|---|---|---|---|---|---|---|
+| 4000 | state-major | 23.1 | 940 | 26% | 10% | 41% |
+| 4000 | entry-major | **5.4** | 215 | 25% | 44% | 65% |
+| 16000 | state-major | 25.7 | 1,068 | 26% | 9% | 25% |
+| 16000 | entry-major | **3.8** | 268 | 44% | 62% | 54% |
+
+Entry-major, the kernel becomes FP64-bound instead of waiting on memory.
+`jac` (`src/CvodeBatch.cu`) now runs `batch_jacobian` into an entry-major
+scratch array (`n × nnz(J)` doubles, 175 MB for GRI at 16,000 states) and
+`entry_to_state_major` (`src/Jacobian.cuh`, a 32 × 32 shared-memory tiled
+transpose) copies it into the matrix. `test_jacobian` checks that the copy
+equals the state-major `J` bit for bit on all five mechanisms. In CVODE (GRI
+ignition, time budget as above): 88.8 → 21.4 ms per Jacobian at 4000 states,
+399.5 → 60.7 ms at 16,000, plus 0.9 and 3.8 ms for the copy (0.24 µs per
+state).
+
+End to end, with the batched `factor_lu` updates of the previous subsection
+(`bench/README.md`, "Entry-major Jacobian and batched LU updates"): per batch
+step, GRI ignition 16,000 55.8 → 44.8 ms, GRI burning 16,000 54.4 → 44.8,
+CRECK 114 burning 4000 50.0 → 42.4, CRECK 114 cold 4000 271 → 174; H2/CO,
+whose Jacobian is cheap, within run-to-run spread (3.5 → 4.6 to 13.2 → 12.1
+ms).

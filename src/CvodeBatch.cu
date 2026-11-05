@@ -51,6 +51,7 @@ struct UserData {
   const double* cp;    // device, [n]
   MechanismView m;
   ThermoView th;
+  double* J_entry = nullptr;   // device, [nnz * n], direct LU only: J entry-major
 };
 
 // f(t, y) for CVODE.
@@ -73,14 +74,18 @@ int rhs(sunrealtype t, N_Vector y, N_Vector ydot, void* user) {
 // J(t, y) for CVODE (direct LU only), into the block-CSR SUNMatrix Jac: block s
 // holds state s's Jacobian in the pattern's order (strides (nnz, 1)); the
 // pattern of one block, shared by all, is on the device in the matrix. CVODE
-// keeps a copy and forms M = I - gamma J from it.
+// keeps a copy and forms M = I - gamma J from it. batch_jacobian writes J
+// entry-major into ud->J_entry, several times faster than straight into the
+// state-major matrix (docs/profiling.md, "Option A kernels"), and
+// entry_to_state_major copies it over.
 int jac(sunrealtype, N_Vector y, N_Vector, SUNMatrix Jac, void* user, N_Vector, N_Vector,
         N_Vector) {
   const UserData* ud = static_cast<const UserData*>(user);
   const std::size_t nnz = SUNMatrix_cuSparse_BlockNNZ(Jac);
   batch_jacobian(ud->n, N_VGetDeviceArrayPointer_Cuda(y), ud->P, ud->rho, ud->cp, ud->m, ud->th,
                  SUNMatrix_cuSparse_IndexPointers(Jac), SUNMatrix_cuSparse_IndexValues(Jac),
-                 SUNMatrix_cuSparse_Data(Jac), nnz, 1);
+                 ud->J_entry, 1, ud->n);
+  entry_to_state_major(ud->n, nnz, ud->J_entry, ud->n, SUNMatrix_cuSparse_Data(Jac));
   return 0;
 }
 
@@ -177,6 +182,7 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
     SUN_CHECK(SUNMatrix_cuSparse_SetFixedPattern(A, SUNTRUE));
     std::vector<int> ptr = pat.ptr, idx = pat.idx;   // CopyToDevice takes non-const int*
     SUN_CHECK(SUNMatrix_cuSparse_CopyToDevice(A, nullptr, ptr.data(), idx.data()));
+    CUDA_CHECK(cudaMalloc(&ud.J_entry, sizeof(double)*pat.nnz()*n));
     ls = not_null(SUNLinSol_cuSmokeLU(n, *direct->lu, ctx), "SUNLinSol_cuSmokeLU");
     SUN_CHECK(CVodeSetLinearSolver(cv, ls, A));
     SUN_CHECK(CVodeSetJacFn(cv, jac));
@@ -225,6 +231,8 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
   CUDA_CHECK(cudaFree(P_d));
   CUDA_CHECK(cudaFree(rho_d));
   CUDA_CHECK(cudaFree(cp_d));
+  if (ud.J_entry != nullptr)
+    CUDA_CHECK(cudaFree(ud.J_entry));
 
   return stats;
 }
