@@ -201,6 +201,17 @@ target_include_directories(test_jacobian_pattern PRIVATE ${PROJECT_SOURCE_DIR}/s
                                                          ${PROJECT_SOURCE_DIR}/tests)
 add_test(NAME jacobian_pattern COMMAND test_jacobian_pattern)
 
+# M3.6 plumbing: the order of the user's CPU Rosenbrock-W step
+# (tests/rosw_method.h) on the Kaps problem, with exact, perturbed, frozen and
+# zero Jacobians, and one adaptive run (docs/rosenbrock.md). Needs neither
+# OpenSMOKE++ nor a GPU. Exit 77 (skipped) until rosw_method.h is written.
+add_executable(test_rosw_order tests/test_rosw_order.cpp)
+target_link_libraries(test_rosw_order PRIVATE cusmoke)
+target_include_directories(test_rosw_order PRIVATE ${PROJECT_SOURCE_DIR}/src
+                                                   ${PROJECT_SOURCE_DIR}/tests)
+add_test(NAME rosw_order COMMAND test_rosw_order)
+set_tests_properties(rosw_order PROPERTIES SKIP_RETURN_CODE 77)
+
 # M1.2: Mechanism on a hand-written mechanism: round trip and every validation rule.
 add_executable(test_mechanism tests/test_mechanism.cpp)
 target_link_libraries(test_mechanism PRIVATE cusmoke cusmoke_testutil)
@@ -224,6 +235,8 @@ add_test(NAME thermo COMMAND test_thermo)
 #        tests, small batches of CUSMOKE_REFERENCE_MECHANISMS into
 #        build/reference/, with an element-conservation check
 #   M3.3 test_cvode_batch  option A (one CVODE over the batch, GPU) against them
+#   M3.6 test_rosw_cpu     the user's CPU Rosenbrock-W (tests/rosw_method.h)
+#        against them, step counts against serial CVODE (docs/rosenbrock.md)
 if(CUSMOKE_WITH_OPENSMOKE)
   find_package(OpenMP COMPONENTS CXX)
   foreach(t mechload thermoload kineticsload)
@@ -260,6 +273,13 @@ if(CUSMOKE_WITH_OPENSMOKE)
     add_executable(test_cvode_batch tests/test_cvode_batch.cpp)
     target_link_libraries(test_cvode_batch PRIVATE cusmoke_opensmoke cusmoke_cvode
                                                    cusmoke_testutil)
+    add_executable(test_rosw_cpu tests/test_rosw_cpu.cpp)
+    target_link_libraries(test_rosw_cpu PRIVATE cusmoke_opensmoke cusmoke_sundials)
+    target_include_directories(test_rosw_cpu PRIVATE ${PROJECT_SOURCE_DIR}/src
+                                                     ${PROJECT_SOURCE_DIR}/tests)
+    if(OpenMP_CXX_FOUND)
+      target_link_libraries(test_rosw_cpu PRIVATE OpenMP::OpenMP_CXX)
+    endif()
   endif()
 
   # One test per program and mechanism, named <program>_<mechanism>. Mechanisms
@@ -284,6 +304,12 @@ if(CUSMOKE_WITH_OPENSMOKE)
   set(cvode_max_ignition 6e5)
   set(cvode_max_burning 3e3)
   set(cvode_max_mixed 6e4)
+  # test_rosw_cpu starts from option A's limits, at the same tolerances.
+  # Per-state step control has no batch norm to hide a state in, so cold at
+  # least should come out far lower: tighten these once measured.
+  foreach(batch cold ignition burning mixed)
+    set(rosw_max_${batch} ${cvode_max_${batch}})
+  endforeach()
   foreach(mech ${CUSMOKE_TEST_MECHANISMS})
     set(dir ${PROJECT_SOURCE_DIR}/tests/kinetics/${mech}/kinetics-compiled)
     if(EXISTS ${dir}/kinetics.xml)
@@ -311,6 +337,13 @@ if(CUSMOKE_WITH_OPENSMOKE)
                    COMMAND test_cvode_batch ${dir} ${ref} --max ${cvode_max_${batch}})
           set_tests_properties(cvode_batch_${batch}_${mech} PROPERTIES
                                FIXTURES_REQUIRED reference_${batch}_${mech})
+          # M3.6 CPU twin of option C, FixedMW Jacobian (the GPU kernel's).
+          # Skipped (exit 77) until tests/rosw_method.h is written.
+          add_test(NAME rosw_cpu_${batch}_${mech}
+                   COMMAND test_rosw_cpu ${dir} ${ref} --max ${rosw_max_${batch}})
+          set_tests_properties(rosw_cpu_${batch}_${mech} PROPERTIES
+                               FIXTURES_REQUIRED reference_${batch}_${mech}
+                               SKIP_RETURN_CODE 77)
         endforeach()
       endif()
     else()
