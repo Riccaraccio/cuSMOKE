@@ -14,5 +14,4 @@ struct ThermoView;
 // as NaN. n == 0 returns an empty vector without a launch.
 std::vector<double> eval_reactor_rhs(const MechanismView& m, const ThermoView& th,
                                      const std::vector<double>& y, const std::vector<double>& P,
-                                     const std::vector<double>& rho,
-                                     const std::vector<double>& cp);
+                                     const std::vector<double>& rho, const std::vector<double>& cp);

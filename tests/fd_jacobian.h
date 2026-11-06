@@ -11,13 +11,13 @@
 //            the base state: c_k = c_tot MW_mix Y_k / MW_k, c_tot = P / (R T).
 //            Its Jacobian has exactly the pattern of jacobian_pattern(Exact).
 // docs/jacobian.md, "Formulation".
+#include "opensmoke_reference.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <random>
 #include <vector>
-#include "opensmoke_reference.h"
 
 enum class Formulation { Full, FixedMW };
 
@@ -47,7 +47,8 @@ inline void reactor_rhs_fixed_mw(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
 inline double mixture_mw(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo, const double* y) {
   const std::size_t ns = thermo.NumberOfSpecies();
   double s = 0.;
-  for (std::size_t k = 0; k < ns; ++k) s += std::min(y[k], 1.) / thermo.MW(k);
+  for (std::size_t k = 0; k < ns; ++k)
+    s += std::min(y[k], 1.) / thermo.MW(k);
   return 1. / s;
 }
 
@@ -65,21 +66,24 @@ inline double mixture_mw(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo, const dou
 // at y0 but not at the perturbed points (a species absent at y0, formed by a
 // reaction of another absent one).
 inline void fd_jacobian(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
-                        OpenSMOKE::KineticsMap_CHEMKIN& kin, Formulation form, double P,
-                        double rho, double cp, const double* y0, std::vector<double>& J,
+                        OpenSMOKE::KineticsMap_CHEMKIN& kin, Formulation form, double P, double rho,
+                        double cp, const double* y0, std::vector<double>& J,
                         const std::vector<double>* scale = nullptr,
                         std::vector<double>* noise = nullptr) {
   const int ns = static_cast<int>(thermo.NumberOfSpecies()), n = ns + 1;
   RhsScratch w(ns);
   const double MWmix = mixture_mw(thermo, y0);
   auto f = [&](const std::vector<double>& y, std::vector<double>& dy) {
-    if (form == Formulation::Full) reactor_rhs(thermo, kin, P, rho, cp, y.data(), dy.data(), w);
-    else reactor_rhs_fixed_mw(thermo, kin, P, rho, cp, MWmix, y.data(), dy.data(), w);
+    if (form == Formulation::Full)
+      reactor_rhs(thermo, kin, P, rho, cp, y.data(), dy.data(), w);
+    else
+      reactor_rhs_fixed_mw(thermo, kin, P, rho, cp, MWmix, y.data(), dy.data(), w);
   };
   const double h0 = std::cbrt(std::numeric_limits<double>::epsilon());
   std::vector<double> y(y0, y0 + n), f0(n), f1(n), f2(n);
   J.assign(static_cast<std::size_t>(n) * n, 0.);
-  if (noise) noise->assign(static_cast<std::size_t>(n) * n, 0.);
+  if (noise)
+    noise->assign(static_cast<std::size_t>(n) * n, 0.);
   const double eps = std::numeric_limits<double>::epsilon();
   f(y, f0);
   for (int m = 0; m < n; ++m) {
@@ -89,13 +93,15 @@ inline void fd_jacobian(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
       f(y, f1);
       y[m] = y0[m] - h;
       f(y, f2);
-      for (int k = 0; k < n; ++k) J[k * n + m] = (f1[k] - f2[k]) / (2. * h);
+      for (int k = 0; k < n; ++k)
+        J[k * n + m] = (f1[k] - f2[k]) / (2. * h);
     } else {
       y[m] = y0[m] + h;
       f(y, f1);
       y[m] = y0[m] + 2. * h;
       f(y, f2);
-      for (int k = 0; k < n; ++k) J[k * n + m] = (4. * (f1[k] - f0[k]) - (f2[k] - f0[k])) / (2. * h);
+      for (int k = 0; k < n; ++k)
+        J[k * n + m] = (4. * (f1[k] - f0[k]) - (f2[k] - f0[k])) / (2. * h);
     }
     if (noise && scale)
       for (int k = 0; k < n; ++k)
@@ -117,7 +123,8 @@ inline void rhs_scales(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
   std::vector<double> wscale;
   wdot_scales(mt, ref, wscale);
   scale.resize(ns + 1);
-  for (int k = 0; k < ns; ++k) scale[k] = thermo.MW(k) * wscale[k] / rho;
+  for (int k = 0; k < ns; ++k)
+    scale[k] = thermo.MW(k) * wscale[k] / rho;
   scale[ns] = heat_release_scale(wscale, ref, y[ns]) / (rho * cp);
 }
 
@@ -163,7 +170,8 @@ inline void dependence_probe(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
 //      structural entry is generically nonzero;
 //   1: like 0 with half the species exactly zero (one-sided differences).
 // Normalized to sum 1.
-inline std::vector<double> physical_states(int n, int ns, std::vector<double>& P, std::uint64_t seed) {
+inline std::vector<double> physical_states(int n, int ns, std::vector<double>& P,
+                                           std::uint64_t seed) {
   std::mt19937_64 rng(seed);
   std::uniform_real_distribution<double> u(0., 1.);
   std::vector<double> y(static_cast<std::size_t>(n) * (ns + 1));
@@ -176,11 +184,14 @@ inline std::vector<double> physical_states(int n, int ns, std::vector<double>& P
     double sum = 0.;
     for (int k = 0; k < ns; ++k) {
       ys[k] = std::pow(10., -20. * u(rng));
-      if (s % 2 == 1 && u(rng) < 0.5) ys[k] = 0.;
+      if (s % 2 == 1 && u(rng) < 0.5)
+        ys[k] = 0.;
       sum += ys[k];
     }
-    if (sum == 0.) ys[0] = sum = 1.;
-    for (int k = 0; k < ns; ++k) ys[k] /= sum;
+    if (sum == 0.)
+      ys[0] = sum = 1.;
+    for (int k = 0; k < ns; ++k)
+      ys[k] /= sum;
   }
   return y;
 }

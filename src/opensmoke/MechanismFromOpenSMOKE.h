@@ -133,8 +133,8 @@ inline MechanismTables tables_from_opensmoke(OpenSMOKE::KineticsMap_CHEMKIN& kin
   const std::string KP = K + "KineticParameters.";
 
   // Families the tables cannot represent yet: refuse rather than mis-evaluate.
-  const char* families[] = {"Reversible-Explicit", "CABR", "Chebyshev", "ExtendedPressureLog",
-                            "ExtendedFallOff", "FIT1", "JanevLanger", "LandauTeller"};
+  const char* families[] = {"Reversible-Explicit", "CABR", "Chebyshev",   "ExtendedPressureLog",
+                            "ExtendedFallOff",     "FIT1", "JanevLanger", "LandauTeller"};
   for (const char* f : families)
     if (!read_list<int>(ptree, K + f).empty())
       throw unsupported(std::string(f) + " reactions");
@@ -147,8 +147,8 @@ inline MechanismTables tables_from_opensmoke(OpenSMOKE::KineticsMap_CHEMKIN& kin
   const std::size_t nr = t.nr;
 
   // Arrhenius, all reactions.
-  t.lnA    = read_list<double>(ptree, KP + "Direct.lnA");
-  t.beta   = read_list<double>(ptree, KP + "Direct.Beta");
+  t.lnA = read_list<double>(ptree, KP + "Direct.lnA");
+  t.beta = read_list<double>(ptree, KP + "Direct.Beta");
   t.EoverR = read_list<double>(ptree, KP + "Direct.E_over_R");
 
   // Stoichiometry. Reaction orders must equal the coefficients (elementary
@@ -190,8 +190,8 @@ inline MechanismTables tables_from_opensmoke(OpenSMOKE::KineticsMap_CHEMKIN& kin
   t.fo_rxn = zero_based(read_list<int>(ptree, K + "FallOff"));
   t.fo_ptr = {0};
   if (!t.fo_rxn.empty()) {
-    t.fo_lnA    = read_list<double>(ptree, KP + "FallOff.lnA");
-    t.fo_beta   = read_list<double>(ptree, KP + "FallOff.Beta");
+    t.fo_lnA = read_list<double>(ptree, KP + "FallOff.lnA");
+    t.fo_beta = read_list<double>(ptree, KP + "FallOff.Beta");
     t.fo_EoverR = read_list<double>(ptree, KP + "FallOff.E_over_R");
     for (const auto& node : ptree.get_child(KP + "FallOff.Parameters")) {
       if (node.first != "reaction")

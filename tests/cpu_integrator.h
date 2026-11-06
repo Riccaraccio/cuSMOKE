@@ -14,6 +14,8 @@
 // Includes OpenSMOKE++ through opensmoke_reference.h: include it from exactly
 // one host-only .cpp per executable (CLAUDE.md). Not thread-safe: one
 // CpuIntegrator, with its own OpenSMOKE++ maps, per thread.
+#include "batch_dataset.h"
+#include "opensmoke_reference.h"
 #include <cvode/cvode.h>
 #include <nvector/nvector_serial.h>
 #include <sunlinsol/sunlinsol_dense.h>
@@ -22,18 +24,19 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
-#include "batch_dataset.h"
-#include "opensmoke_reference.h"
 
 struct IntegrationStats {
-  long steps = 0, rhs_evals = 0;   // rhs_evals includes the Jacobian's difference quotients
+  long steps = 0, rhs_evals = 0;  // rhs_evals includes the Jacobian's difference quotients
 };
 
 class CpuIntegrator {
- public:
+public:
   CpuIntegrator(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo, OpenSMOKE::KineticsMap_CHEMKIN& kin,
                 const Tolerances& tol, bool nonnegative = true)
-      : thermo_(thermo), kin_(kin), ns_(thermo.NumberOfSpecies()), nonnegative_(nonnegative),
+      : thermo_(thermo),
+        kin_(kin),
+        ns_(thermo.NumberOfSpecies()),
+        nonnegative_(nonnegative),
         scratch_(ns_) {
     check(SUNContext_Create(SUN_COMM_NULL, &ctx_), "SUNContext_Create");
     y_ = N_VNew_Serial(ns_ + 1, ctx_);
@@ -58,7 +61,7 @@ class CpuIntegrator {
     check(CVodeSetLinearSolver(cv_, LS_, A_), "CVodeSetLinearSolver");
     check(CVodeSetMaxNumSteps(cv_, 1000000), "CVodeSetMaxNumSteps");
     if (nonnegative) {
-      double* c = N_VGetArrayPointer(constraints_);   // 1: >= 0, 0: free
+      double* c = N_VGetArrayPointer(constraints_);  // 1: >= 0, 0: free
       std::fill(c, c + ns_, 1.);
       c[ns_] = 0.;
       check(CVodeSetConstraints(cv_, constraints_), "CVodeSetConstraints");
@@ -86,17 +89,18 @@ class CpuIntegrator {
     rho_ = rho;
     cp_ = cp;
     if (nonnegative_ && std::any_of(y0, y0 + ns_, [](double v) { return v < 0.; }))
-      throw std::invalid_argument("CpuIntegrator: Y_k < 0 in the initial state (constrained "
-                                  "to Y_k >= 0)");
+      throw std::invalid_argument(
+          "CpuIntegrator: Y_k < 0 in the initial state (constrained "
+          "to Y_k >= 0)");
     double* y = N_VGetArrayPointer(y_);
     std::copy(y0, y0 + ns_ + 1, y);
     check(CVodeReInit(cv_, 0., y_), "CVodeReInit");
-    check(CVodeSetStopTime(cv_, dt), "CVodeSetStopTime");   // cleared once reached
+    check(CVodeSetStopTime(cv_, dt), "CVodeSetStopTime");  // cleared once reached
     sunrealtype t = 0.;
     const int flag = CVode(cv_, dt, y_, &t, CV_NORMAL);
     if (flag < 0)
-      throw std::runtime_error("CVode failed with flag " + std::to_string(flag) + " at t = " +
-                               std::to_string(t) + " s");
+      throw std::runtime_error("CVode failed with flag " + std::to_string(flag)
+                               + " at t = " + std::to_string(t) + " s");
     std::copy(y, y + ns_ + 1, y1);
 
     IntegrationStats st;
@@ -108,7 +112,7 @@ class CpuIntegrator {
     return st;
   }
 
- private:
+private:
   static void check(int flag, const char* what) {
     if (flag != 0)
       throw std::runtime_error(std::string(what) + " failed with " + std::to_string(flag));

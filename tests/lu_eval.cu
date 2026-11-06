@@ -34,9 +34,9 @@ static std::vector<double> download(const double* d, int n, std::size_t nnz,
 }
 
 LuEval eval_lu(const MechanismView& m, const ThermoView& th, const SparsePattern& jp,
-               const LuScheduleView& lu, const std::vector<double>& y,
-               const std::vector<double>& P, const std::vector<double>& rho,
-               const std::vector<double>& cp, double gamma, const std::vector<double>& b) {
+               const LuScheduleView& lu, const std::vector<double>& y, const std::vector<double>& P,
+               const std::vector<double>& rho, const std::vector<double>& cp, double gamma,
+               const std::vector<double>& b) {
   LuEval r;
   const int n = static_cast<int>(P.size());
   if (n == 0)
@@ -77,7 +77,7 @@ LuEval eval_lu(const MechanismView& m, const ThermoView& th, const SparsePattern
 
   batch_lu_setup(n, lu, gamma, d_J, j_state, j_entry, d_a, a_state, a_entry, d_ok);
   batch_lu_solve(n, lu, d_a, a_state, a_entry, d_b, d_x);
-  CUDA_CHECK(cudaDeviceSynchronize());   // reports execution errors here
+  CUDA_CHECK(cudaDeviceSynchronize());  // reports execution errors here
 
   r.J = download(d_J, n, nnz_j, j_state, j_entry);
   r.lu = download(d_a, n, nnz_lu, a_state, a_entry);

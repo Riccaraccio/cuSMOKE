@@ -21,17 +21,16 @@
 // must never own memory or have constructors/destructors. Valid only while the
 // BatchState it came from is alive.
 struct BatchView {
-  int     n;      // number of valid states
-  int     ld;     // leading dimension (>= n, multiple of 32)
-  int     ns;     // number of species
-  double* T;      // [ld]        temperature [K]
-  double* P;      // [ld]        pressure [Pa]
-  double* Y;      // [ns * ld]   mass fractions, Y[k*ld + s]
-  double* wdot;   // [ns * ld]   output: formation rates, wdot[k*ld + s]
-  double* Q;      // [ld]        output: heat release
+  int n;         // number of valid states
+  int ld;        // leading dimension (>= n, multiple of 32)
+  int ns;        // number of species
+  double* T;     // [ld]        temperature [K]
+  double* P;     // [ld]        pressure [Pa]
+  double* Y;     // [ns * ld]   mass fractions, Y[k*ld + s]
+  double* wdot;  // [ns * ld]   output: formation rates, wdot[k*ld + s]
+  double* Q;     // [ld]        output: heat release
 };
-static_assert(std::is_trivially_copyable_v<BatchView>,
-              "BatchView is passed by value to kernels");
+static_assert(std::is_trivially_copyable_v<BatchView>, "BatchView is passed by value to kernels");
 
 // Mass fraction of species k in state s. size_t math: k*ld overflows int at
 // CRECK scale.
@@ -66,12 +65,12 @@ private:
   int n_;
   int ns_;
   int ld_;
-  double* d_base_ = nullptr;  // the single device allocation; the pointers below point into it
-  double* T_;      // [ld]
-  double* P_;      // [ld]
-  double* Y_;      // [ns * ld]   Y[k*ld + s]
-  double* wdot_;   // [ns * ld]   output
-  double* Q_;      // [ld]        output
+  double* d_base_ = nullptr;   // the single device allocation; the pointers below point into it
+  double* T_;                  // [ld]
+  double* P_;                  // [ld]
+  double* Y_;                  // [ns * ld]   Y[k*ld + s]
+  double* wdot_;               // [ns * ld]   output
+  double* Q_;                  // [ld]        output
   std::vector<double> h_in_;   // host staging for [T | P | Y], device layout, padding prefilled
   std::vector<double> h_out_;  // host staging for [wdot | Q], device layout
 };

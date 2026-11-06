@@ -2,12 +2,12 @@
 //   1. Valid tables upload, and every table survives the round trip through a kernel.
 //   2. Each validation rule fires on a table that breaks it, with a message
 //      naming the problem, before anything is allocated.
+#include "ThermoView.cuh"
+#include "table_check.h"
 #include <cstdio>
 #include <limits>
 #include <stdexcept>
 #include <string>
-#include "ThermoView.cuh"
-#include "table_check.h"
 
 // 2 species with distinct, recognisable coefficients.
 static ThermoTables fake() {
@@ -19,10 +19,10 @@ static ThermoTables fake() {
       t.nasa_high.push_back(-k - 0.01 * i);
     }
   t.nasa_low[0] = -0.0;  // the copy must keep the sign bit
-  t.T_low  = {200., 300.};
-  t.T_mid  = {1000., 1200.};
+  t.T_low = {200., 300.};
+  t.T_mid = {1000., 1200.};
   t.T_high = {3500., 5000.};
-  t.MW     = {2.016, 31.998};
+  t.MW = {2.016, 31.998};
   return t;
 }
 

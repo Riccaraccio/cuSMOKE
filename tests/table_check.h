@@ -20,7 +20,7 @@ struct ThermoView;
 // field) into a fresh device buffer and downloads the result. n == 0 returns
 // an empty vector without touching the device.
 std::vector<double> copy_back(const double* d_table, std::size_t n);
-std::vector<int>    copy_back(const int* d_table, std::size_t n);
+std::vector<int> copy_back(const int* d_table, std::size_t n);
 
 // Bit for bit: a copy must preserve every byte (including -0.0 and NaN payloads,
 // which == would not distinguish). Prints the first differing index.
@@ -31,8 +31,8 @@ bool same(const char* name, const std::vector<T>& got, const std::vector<T>& wan
     ++i;
   if (i == got.size() && i == want.size())
     return true;
-  std::fprintf(stderr, "FAIL %s: differs at index %zu (sizes %zu, expected %zu)\n",
-               name, i, got.size(), want.size());
+  std::fprintf(stderr, "FAIL %s: differs at index %zu (sizes %zu, expected %zu)\n", name, i,
+               got.size(), want.size());
   return false;
 }
 

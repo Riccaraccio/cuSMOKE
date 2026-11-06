@@ -16,6 +16,10 @@
 // becomes a large relative error of M in either code. So the error of q is also
 // divided by cond(M) = (c_tot + sum |eff-1| c) / |M|, the amplification of
 // rounding by that sum (1 when no cancellation).
+#include "MechanismView.cuh"
+#include "ThermoView.cuh"
+#include "kinetics_eval.h"
+#include "opensmoke_reference.h"  // the only OpenSMOKE++ include in this executable
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -25,10 +29,6 @@
 #include <random>
 #include <string>
 #include <vector>
-#include "MechanismView.cuh"
-#include "ThermoView.cuh"
-#include "kinetics_eval.h"
-#include "opensmoke_reference.h"  // the only OpenSMOKE++ include in this executable
 
 namespace {
 
@@ -62,10 +62,18 @@ States random_states(int n, int ns, std::uint64_t seed) {
     const int dominant = static_cast<int>(u(rng) * ns) % ns;
     for (int k = 0; k < ns; ++k) {
       switch (s % 4) {
-        case 0: y[k] = u(rng); break;
-        case 1: y[k] = std::pow(10., -30. * u(rng)); break;
-        case 2: y[k] = (u(rng) < 0.5) ? 0. : u(rng); break;
-        case 3: y[k] = (k == dominant) ? 1. : 1e-12; break;
+        case 0:
+          y[k] = u(rng);
+          break;
+        case 1:
+          y[k] = std::pow(10., -30. * u(rng));
+          break;
+        case 2:
+          y[k] = (u(rng) < 0.5) ? 0. : u(rng);
+          break;
+        case 3:
+          y[k] = (k == dominant) ? 1. : 1e-12;
+          break;
       }
     }
     if (s % 4 == 2)
@@ -99,8 +107,9 @@ std::vector<int> families(const MechanismTables& mt) {
   for (int r : mt.tb_rxn)
     f[r] = kThirdBody;
   for (std::size_t i = 0; i < mt.fo_rxn.size(); ++i)
-    f[mt.fo_rxn[i]] = (mt.fo_type[i] == kFalloffTroe) ? kTroe
-                    : (mt.fo_type[i] == kFalloffSRI)  ? kSRI : kLindemann;
+    f[mt.fo_rxn[i]] = (mt.fo_type[i] == kFalloffTroe)  ? kTroe
+                      : (mt.fo_type[i] == kFalloffSRI) ? kSRI
+                                                       : kLindemann;
   for (int r : mt.plog_rxn)
     f[r] = kPlog;
   return f;
@@ -109,12 +118,13 @@ std::vector<int> families(const MechanismTables& mt) {
 // Prints the first few failures in full, counts the rest.
 struct FailureLog {
   int count = 0;
-  void report(const char* what, int s, const States& st, int index, const char* detail,
-              double got, double want, double err) {
+  void report(const char* what, int s, const States& st, int index, const char* detail, double got,
+              double want, double err) {
     if (count++ < 10)
-      std::fprintf(stderr, "FAIL %s %d%s%s, state %d (T = %.6g K, P = %.6g Pa): %.17g, "
-                   "OpenSMOKE++ %.17g, error %.2e\n", what, index, *detail ? " " : "", detail,
-                   s, st.T[s], st.P[s], got, want, err);
+      std::fprintf(stderr,
+                   "FAIL %s %d%s%s, state %d (T = %.6g K, P = %.6g Pa): %.17g, "
+                   "OpenSMOKE++ %.17g, error %.2e\n",
+                   what, index, *detail ? " " : "", detail, s, st.T[s], st.P[s], got, want, err);
   }
 };
 
@@ -142,7 +152,7 @@ int main(int argc, char** argv) {
   const int ns = mt.ns, nr = mt.nr;
 
   const std::vector<int> fam = families(mt);
-  std::vector<int> tb_row(nr, -1), fo_row(nr, -1);   // reaction -> family row
+  std::vector<int> tb_row(nr, -1), fo_row(nr, -1);  // reaction -> family row
   for (std::size_t i = 0; i < mt.tb_rxn.size(); ++i)
     tb_row[mt.tb_rxn[i]] = static_cast<int>(i);
   for (std::size_t i = 0; i < mt.fo_rxn.size(); ++i)
@@ -150,9 +160,11 @@ int main(int argc, char** argv) {
   int fam_count[kNumFamilies] = {};
   for (int f : fam)
     ++fam_count[f];
-  std::printf("kineticsload: ns = %d, nr = %d (plain %d, third body %d, Lindemann %d, Troe %d, "
-              "SRI %d, PLOG %d), %d states\n", ns, nr, fam_count[kPlain], fam_count[kThirdBody],
-              fam_count[kLindemann], fam_count[kTroe], fam_count[kSRI], fam_count[kPlog], n);
+  std::printf(
+      "kineticsload: ns = %d, nr = %d (plain %d, third body %d, Lindemann %d, Troe %d, "
+      "SRI %d, PLOG %d), %d states\n",
+      ns, nr, fam_count[kPlain], fam_count[kThirdBody], fam_count[kLindemann], fam_count[kTroe],
+      fam_count[kSRI], fam_count[kPlog], n);
 
   const States st = random_states(n, ns, 20261020);
   const KineticsResults gpu = eval_kinetics(mech.view(), thermo.view(), st.T, st.P, st.Y);
@@ -174,8 +186,8 @@ int main(int argc, char** argv) {
         cond = m_condition(mt.tb_ptr, mt.tb_idx, mt.tb_eff, tb_row[r], ref);
       else if (fo_row[r] >= 0)
         cond = m_condition(mt.fo_ptr, mt.fo_idx, mt.fo_eff, fo_row[r], ref);
-      const double err = scaled_error(got, ref.q[r],
-                                      (std::abs(ref.fwd[r]) + std::abs(ref.bwd[r])) * cond);
+      const double err =
+          scaled_error(got, ref.q[r], (std::abs(ref.fwd[r]) + std::abs(ref.bwd[r])) * cond);
       worst_q[fam[r]] = std::max(worst_q[fam[r]], err);
       if (!(err <= tol))  // !(<=) also catches NaN
         fq.report("q of reaction", s, st, r, family_name[fam[r]], got, ref.q[r], err);
@@ -188,8 +200,8 @@ int main(int argc, char** argv) {
       const double err = scaled_error(got, ref.wdot[k], wscale[k]);
       worst_w = std::max(worst_w, err);
       if (!(err <= tol))
-        fw.report("wdot of species", s, st, k, thermodynamicsMap.NamesOfSpecies()[k].c_str(),
-                  got, ref.wdot[k], err);
+        fw.report("wdot of species", s, st, k, thermodynamicsMap.NamesOfSpecies()[k].c_str(), got,
+                  ref.wdot[k], err);
     }
 
     // 3. Heat release (Q = -sum wdot_k h_k/RT * R T).
@@ -207,8 +219,8 @@ int main(int argc, char** argv) {
 
   const int bad = fq.count + fw.count + fQ.count;
   if (bad > 0) {
-    std::fprintf(stderr, "kineticsload: FAILED (%d q, %d wdot, %d Q mismatches)\n",
-                 fq.count, fw.count, fQ.count);
+    std::fprintf(stderr, "kineticsload: FAILED (%d q, %d wdot, %d Q mismatches)\n", fq.count,
+                 fw.count, fQ.count);
     return 1;
   }
   return 0;

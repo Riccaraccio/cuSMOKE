@@ -30,8 +30,8 @@ SparsePattern from_rows(const std::vector<std::set<int>>& rows) {
 }
 
 void check_pattern(const SparsePattern& a) {
-  if (a.n <= 0 || static_cast<int>(a.ptr.size()) != a.n + 1 || a.ptr[0] != 0 ||
-      static_cast<int>(a.idx.size()) != a.ptr[a.n])
+  if (a.n <= 0 || static_cast<int>(a.ptr.size()) != a.n + 1 || a.ptr[0] != 0
+      || static_cast<int>(a.idx.size()) != a.ptr[a.n])
     throw std::invalid_argument("SparsePattern: malformed CSR");
   for (int r = 0; r < a.n; ++r)
     for (int j = a.ptr[r]; j < a.ptr[r + 1]; ++j)
@@ -58,7 +58,8 @@ std::vector<std::uint8_t> symmetric_graph(const SparsePattern& a, const std::vec
   for (int r = 0; r < a.n; ++r)
     for (int j = a.ptr[r]; j < a.ptr[r + 1]; ++j) {
       const std::size_t u = map[r], v = map[a.idx[j]];
-      if (u != v) g[u * n + v] = g[v * n + u] = 1;
+      if (u != v)
+        g[u * n + v] = g[v * n + u] = 1;
     }
   return g;
 }
@@ -67,8 +68,8 @@ std::vector<std::uint8_t> symmetric_graph(const SparsePattern& a, const std::vec
 
 SparsePattern jacobian_pattern(const MechanismTables& mt, ThirdBody tb) {
   const int ns = mt.ns, n = ns + 1, T = ns;
-  if (ns <= 0 || static_cast<int>(mt.reac_ptr.size()) != mt.nr + 1 ||
-      static_cast<int>(mt.prod_ptr.size()) != mt.nr + 1)
+  if (ns <= 0 || static_cast<int>(mt.reac_ptr.size()) != mt.nr + 1
+      || static_cast<int>(mt.prod_ptr.size()) != mt.nr + 1)
     throw std::invalid_argument("jacobian_pattern: malformed MechanismTables");
 
   // Efficiency species (eff != 1) of each reaction, from either family.
@@ -78,7 +79,8 @@ SparsePattern jacobian_pattern(const MechanismTables& mt, ThirdBody tb) {
                        const std::vector<int>& idx, const std::vector<double>& e) {
       for (std::size_t i = 0; i < rxn.size(); ++i)
         for (int j = ptr[i]; j < ptr[i + 1]; ++j)
-          if (e[j] != 0.) eff[rxn[i]].push_back(idx[j]);
+          if (e[j] != 0.)
+            eff[rxn[i]].push_back(idx[j]);
     };
     collect(mt.tb_rxn, mt.tb_ptr, mt.tb_idx, mt.tb_eff);
     collect(mt.fo_rxn, mt.fo_ptr, mt.fo_idx, mt.fo_eff);
@@ -89,9 +91,11 @@ SparsePattern jacobian_pattern(const MechanismTables& mt, ThirdBody tb) {
   for (int r = 0; r < mt.nr; ++r) {
     // Species the rate of r depends on.
     std::vector<int> dep;
-    for (int j = mt.reac_ptr[r]; j < mt.reac_ptr[r + 1]; ++j) dep.push_back(mt.reac_idx[j]);
+    for (int j = mt.reac_ptr[r]; j < mt.reac_ptr[r + 1]; ++j)
+      dep.push_back(mt.reac_idx[j]);
     if (mt.reversible[r])
-      for (int j = mt.prod_ptr[r]; j < mt.prod_ptr[r + 1]; ++j) dep.push_back(mt.prod_idx[j]);
+      for (int j = mt.prod_ptr[r]; j < mt.prod_ptr[r + 1]; ++j)
+        dep.push_back(mt.prod_idx[j]);
     dep.insert(dep.end(), eff[r].begin(), eff[r].end());
 
     // Species with a net coefficient in r. A species on both sides with the
@@ -111,10 +115,13 @@ SparsePattern jacobian_pattern(const MechanismTables& mt, ThirdBody tb) {
         rows[k].insert(T);
       }
     }
-    for (int k : touched) net[k] = 0.;
+    for (int k : touched)
+      net[k] = 0.;
   }
-  for (int k = 0; k < ns; ++k) rows[T].insert(rows[k].begin(), rows[k].end());
-  for (int i = 0; i < n; ++i) rows[i].insert(i);
+  for (int k = 0; k < ns; ++k)
+    rows[T].insert(rows[k].begin(), rows[k].end());
+  for (int i = 0; i < n; ++i)
+    rows[i].insert(i);
   rows[T].insert(T);
   return from_rows(rows);
 }
@@ -131,7 +138,8 @@ std::vector<int> minimum_degree_order(const SparsePattern& a) {
   std::vector<std::uint8_t> g = symmetric_graph(a, natural_order(n));
   std::vector<int> degree(n, 0);
   for (int u = 0; u < n; ++u)
-    for (int v = 0; v < n; ++v) degree[u] += g[static_cast<std::size_t>(u) * n + v];
+    for (int v = 0; v < n; ++v)
+      degree[u] += g[static_cast<std::size_t>(u) * n + v];
 
   std::vector<char> done(n, 0);
   std::vector<int> perm;
@@ -140,15 +148,18 @@ std::vector<int> minimum_degree_order(const SparsePattern& a) {
   for (int step = 0; step < n; ++step) {
     int p = -1;
     for (int u = 0; u < n; ++u)
-      if (!done[u] && (p < 0 || degree[u] < degree[p])) p = u;
+      if (!done[u] && (p < 0 || degree[u] < degree[p]))
+        p = u;
     perm.push_back(p);
     done[p] = 1;
 
     // Eliminate p: its remaining neighbours become a clique.
     nbr.clear();
     for (int v = 0; v < n; ++v)
-      if (!done[v] && g[static_cast<std::size_t>(p) * n + v]) nbr.push_back(v);
-    for (int v : nbr) --degree[v];
+      if (!done[v] && g[static_cast<std::size_t>(p) * n + v])
+        nbr.push_back(v);
+    for (int v : nbr)
+      --degree[v];
     for (std::size_t i = 0; i < nbr.size(); ++i)
       for (std::size_t j = i + 1; j < nbr.size(); ++j) {
         const std::size_t u = nbr[i], v = nbr[j];
@@ -170,7 +181,8 @@ LuSymbolic symbolic_lu(const SparsePattern& a, const std::vector<int>& perm) {
   s.n = n;
   s.perm = perm;
   s.iperm.assign(n, 0);
-  for (int i = 0; i < n; ++i) s.iperm[perm[i]] = i;
+  for (int i = 0; i < n; ++i)
+    s.iperm[perm[i]] = i;
 
   // Row by row, in the order the numeric factorization runs: row i of L + U
   // is row i of B plus, for every k < i in it (taken in increasing order, as
@@ -178,20 +190,25 @@ LuSymbolic symbolic_lu(const SparsePattern& a, const std::vector<int>& perm) {
   // closed under the updates of the schedule by construction.
   std::vector<std::vector<int>> brow(n);
   for (int r = 0; r < n; ++r)
-    for (int j = a.ptr[r]; j < a.ptr[r + 1]; ++j) brow[s.iperm[r]].push_back(s.iperm[a.idx[j]]);
+    for (int j = a.ptr[r]; j < a.ptr[r + 1]; ++j)
+      brow[s.iperm[r]].push_back(s.iperm[a.idx[j]]);
   s.lu.n = n;
   s.lu.ptr.assign(n + 1, 0);
   s.diag.assign(n, 0);
   std::vector<char> mark(n, 0);
   for (int i = 0; i < n; ++i) {
     mark[i] = 1;
-    for (int j : brow[i]) mark[j] = 1;
+    for (int j : brow[i])
+      mark[j] = 1;
     for (int k = 0; k < i; ++k)
       if (mark[k])
-        for (int q = s.diag[k] + 1; q < s.lu.ptr[k + 1]; ++q) mark[s.lu.idx[q]] = 1;
+        for (int q = s.diag[k] + 1; q < s.lu.ptr[k + 1]; ++q)
+          mark[s.lu.idx[q]] = 1;
     for (int j = 0; j < n; ++j) {
-      if (!mark[j]) continue;
-      if (j == i) s.diag[i] = static_cast<int>(s.lu.idx.size());
+      if (!mark[j])
+        continue;
+      if (j == i)
+        s.diag[i] = static_cast<int>(s.lu.idx.size());
       s.lu.idx.push_back(j);
       mark[j] = 0;
     }
@@ -207,28 +224,34 @@ LuSymbolic symbolic_lu(const SparsePattern& a, const std::vector<int>& perm) {
   std::vector<int> pos(n, -1);  // pos[j] = position of (i, j) in row i
   s.upd_ptr.assign(s.lu.nnz() + 1, 0);
   for (int i = 0; i < n; ++i) {
-    for (int p = s.lu.ptr[i]; p < s.lu.ptr[i + 1]; ++p) pos[s.lu.idx[p]] = p;
+    for (int p = s.lu.ptr[i]; p < s.lu.ptr[i + 1]; ++p)
+      pos[s.lu.idx[p]] = p;
     for (int p = s.lu.ptr[i]; p < s.lu.ptr[i + 1]; ++p) {
       if (p < s.diag[i]) {
         const int k = s.lu.idx[p];
         for (int q = s.diag[k] + 1; q < s.lu.ptr[k + 1]; ++q) {
           const int dst = pos[s.lu.idx[q]];
-          if (dst < 0) throw std::logic_error("symbolic_lu: fill not closed");
+          if (dst < 0)
+            throw std::logic_error("symbolic_lu: fill not closed");
           s.upd_dst.push_back(dst);
         }
       }
       s.upd_ptr[p + 1] = static_cast<int>(s.upd_dst.size());
     }
-    for (int p = s.lu.ptr[i]; p < s.lu.ptr[i + 1]; ++p) pos[s.lu.idx[p]] = -1;
+    for (int p = s.lu.ptr[i]; p < s.lu.ptr[i + 1]; ++p)
+      pos[s.lu.idx[p]] = -1;
   }
   return s;
 }
 
-int LuSymbolic::fill() const { return lu.nnz() - static_cast<int>(from_a.size()); }
+int LuSymbolic::fill() const {
+  return lu.nnz() - static_cast<int>(from_a.size());
+}
 
 std::int64_t LuSymbolic::factor_flops() const {
   std::int64_t lower = 0;
-  for (int i = 0; i < n; ++i) lower += diag[i] - lu.ptr[i];
+  for (int i = 0; i < n; ++i)
+    lower += diag[i] - lu.ptr[i];
   return lower + 2 * static_cast<std::int64_t>(upd_dst.size());
 }
 

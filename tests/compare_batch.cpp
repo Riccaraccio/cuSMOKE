@@ -9,17 +9,19 @@
 //
 // Exits 1 if the initial states differ, or if --max is given and some e_s
 // exceeds it. No OpenSMOKE++, SUNDIALS or GPU needed.
+#include "batch_dataset.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <vector>
-#include "batch_dataset.h"
 
 int main(int argc, char** argv) {
   if (argc < 3 || argc % 2 == 0) {
-    std::fprintf(stderr, "usage: %s <reference> <result> [--rtol R] [--atol-Y A] [--atol-T A] "
-                 "[--max E]\n", argv[0]);
+    std::fprintf(stderr,
+                 "usage: %s <reference> <result> [--rtol R] [--atol-Y A] [--atol-T A] "
+                 "[--max E]\n",
+                 argv[0]);
     return 2;
   }
   try {
@@ -30,10 +32,14 @@ int main(int argc, char** argv) {
     for (int i = 3; i + 1 < argc; i += 2) {
       const std::string a = argv[i];
       const double v = std::atof(argv[i + 1]);
-      if (a == "--rtol") tol.rtol = v;
-      else if (a == "--atol-Y") tol.atol_Y = v;
-      else if (a == "--atol-T") tol.atol_T = v;
-      else if (a == "--max") max_units = v;
+      if (a == "--rtol")
+        tol.rtol = v;
+      else if (a == "--atol-Y")
+        tol.atol_Y = v;
+      else if (a == "--atol-T")
+        tol.atol_T = v;
+      else if (a == "--max")
+        max_units = v;
       else {
         std::fprintf(stderr, "unknown option %s\n", a.c_str());
         return 2;
@@ -41,9 +47,10 @@ int main(int argc, char** argv) {
     }
 
     // Same problem: species, dt, and initial states bit for bit.
-    if (ref.ns != res.ns || ref.n != res.n || ref.species != res.species || ref.dt != res.dt ||
-        ref.y0 != res.y0 || ref.P != res.P || ref.rho != res.rho || ref.cp != res.cp) {
-      std::fprintf(stderr, "compare_batch: the two files are not the same problem (species, dt, "
+    if (ref.ns != res.ns || ref.n != res.n || ref.species != res.species || ref.dt != res.dt
+        || ref.y0 != res.y0 || ref.P != res.P || ref.rho != res.rho || ref.cp != res.cp) {
+      std::fprintf(stderr,
+                   "compare_batch: the two files are not the same problem (species, dt, "
                    "initial states, P, rho or cp differ)\n");
       return 1;
     }
@@ -63,8 +70,8 @@ int main(int argc, char** argv) {
     };
     const auto [ref_med, ref_max] = steps(ref);
     const auto [res_med, res_max] = steps(res);
-    std::printf("  steps per state, median / max: reference %ld / %ld, result %ld / %ld\n",
-                ref_med, ref_max, res_med, res_max);
+    std::printf("  steps per state, median / max: reference %ld / %ld, result %ld / %ld\n", ref_med,
+                ref_max, res_med, res_max);
 
     const double emax = print_comparison(ref, res.y1, tol);
     if (max_units >= 0. && !(emax <= max_units)) {

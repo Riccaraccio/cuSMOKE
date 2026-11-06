@@ -33,30 +33,27 @@ __host__ __device__ inline double clmp(T v, T min, T max) {
   return (v > max) ? max : ((v < min) ? min : v);
 }
 
-
 // One state. y holds (Y_1 .. Y_ns, T) at y[k*y_stride]; dy receives
 // (dY_1/dt .. dY_ns/dt, dT/dt) at dy[k*dy_stride]. P [Pa]. t is unused (the
 // system is autonomous) and kept for the integrators' f(t, y) signature.
 // Requires m.ns <= MaxNs: the local copy of Y and state_formation_rates'
 // per-thread arrays are sized by MaxNs.
-template<int MaxNs>
-__device__ void device_batch_reactor_rhs (const double t, const double* y, double* dy, const double P, const double rho,
-    const double cp, const MechanismView& m, const ThermoView& th, const std::size_t y_stride, const std::size_t dy_stride)
-{
+template <int MaxNs>
+__device__ void device_batch_reactor_rhs(const double t, const double* y, double* dy,
+                                         const double P, const double rho, const double cp,
+                                         const MechanismView& m, const ThermoView& th,
+                                         const std::size_t y_stride, const std::size_t dy_stride) {
   const int ns = m.ns;
-  double T = clmp(y[ns*y_stride], 200.0, 5000.0);
+  double T = clmp(y[ns * y_stride], 200.0, 5000.0);
 
   double Yc[MaxNs];
-  for (int k=0; k<ns; k++)
-    Yc[k] = fmin(y[k*y_stride], 1.0);
+  for (int k = 0; k < ns; k++)
+    Yc[k] = fmin(y[k * y_stride], 1.0);
 
   const double Q = state_formation_rates<MaxNs>(T, P, Yc, 1, m, th, dy, dy_stride);
 
-  for (int k=0; k<ns; k++) {
-    dy[k*dy_stride] *= th.MW[k]/rho;
+  for (int k = 0; k < ns; k++) {
+    dy[k * dy_stride] *= th.MW[k] / rho;
   }
-  dy[ns*dy_stride] = Q/(rho*cp);
-
+  dy[ns * dy_stride] = Q / (rho * cp);
 }
-
-

@@ -25,7 +25,7 @@ KineticsResults eval_kinetics(const MechanismView& m, const ThermoView& th,
 
   r.wdot.resize(n * ns);
   r.Q.resize(n);
-  bs.download(r.wdot.data(), r.Q.data());   // synchronizes: reports execution errors
+  bs.download(r.wdot.data(), r.Q.data());  // synchronizes: reports execution errors
 
   std::vector<double> q_soa(nr * b.ld);
   CUDA_CHECK(cudaMemcpy(q_soa.data(), d_q, q_soa.size() * sizeof(double), cudaMemcpyDeviceToHost));

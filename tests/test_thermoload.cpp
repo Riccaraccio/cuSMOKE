@@ -7,17 +7,17 @@
 //      the ThermodynamicsMap over 300-3000 K and at/beside every T_mid.
 // Host-only translation unit: OpenSMOKE++ may be included in only one per
 // executable; the kernels live in table_check.cu and thermo_eval.cu.
+#include "OpenSMOKEpp"  // the only OpenSMOKE++ include in this executable
+#include "ThermoView.cuh"
+#include "maps/Maps_CHEMKIN"
+#include "opensmoke/ThermoFromOpenSMOKE.h"
+#include "table_check.h"
+#include "thermo_eval.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
 #include <vector>
-#include "ThermoView.cuh"
-#include "table_check.h"
-#include "thermo_eval.h"
-#include "opensmoke/ThermoFromOpenSMOKE.h"
-#include "OpenSMOKEpp"  // the only OpenSMOKE++ include in this executable
-#include "maps/Maps_CHEMKIN"
 
 // The adapter's tables against the ThermodynamicsMap built from the same file.
 static bool cross_check(const OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo, const ThermoTables& t) {
@@ -86,20 +86,21 @@ static bool device_check(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo, const The
     const std::vector<double>& h = thermo.Species_H_over_RT();
     const std::vector<double>& s = thermo.Species_S_over_R();
     for (int k = 0; k < v.ns; ++k) {
-      const double want[4] = {cp[k] / PhysicalConstants::R_J_kmol, h[k], s[k],
-                              h[k] - s[k]};
+      const double want[4] = {cp[k] / PhysicalConstants::R_J_kmol, h[k], s[k], h[k] - s[k]};
       for (int p = 0; p < 4; ++p) {
         const double g = (*got[p])[k * nT + i];
         const double err = std::abs(g - want[p]) / std::max(std::abs(want[p]), 1.);
         worst[p] = std::max(worst[p], err);
         if (!(err <= tol) && bad++ < 10)  // !(<=) also catches NaN
-          std::fprintf(stderr, "FAIL %s of %s at T = %.17g: %.17g, OpenSMOKE++ %.17g\n",
-                       names[p], thermo.NamesOfSpecies()[k].c_str(), T[i], g, want[p]);
+          std::fprintf(stderr, "FAIL %s of %s at T = %.17g: %.17g, OpenSMOKE++ %.17g\n", names[p],
+                       thermo.NamesOfSpecies()[k].c_str(), T[i], g, want[p]);
       }
     }
   }
-  std::printf("thermoload: device thermo at %zu temperatures, max error cp %.1e h %.1e "
-              "s %.1e g %.1e\n", nT, worst[0], worst[1], worst[2], worst[3]);
+  std::printf(
+      "thermoload: device thermo at %zu temperatures, max error cp %.1e h %.1e "
+      "s %.1e g %.1e\n",
+      nT, worst[0], worst[1], worst[2], worst[3]);
   if (bad > 10)
     std::fprintf(stderr, "FAIL ... %d mismatches in total\n", bad);
   return bad == 0;

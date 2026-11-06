@@ -32,14 +32,13 @@ static_assert(std::is_same<sunrealtype, double>::value,
               "SUNDIALS must be built in double precision");
 
 // SUNDIALS functions return 0 on success; constructors return nullptr on failure.
-#define SUN_CHECK(call)                                                         \
-  do {                                                                          \
-    const int r_ = (call);                                                      \
-    if (r_ != 0) {                                                              \
-      std::fprintf(stderr, "%s failed with %d at %s:%d\n", #call, r_, __FILE__, \
-                   __LINE__);                                                   \
-      std::exit(EXIT_FAILURE);                                                  \
-    }                                                                           \
+#define SUN_CHECK(call)                                                                    \
+  do {                                                                                     \
+    const int r_ = (call);                                                                 \
+    if (r_ != 0) {                                                                         \
+      std::fprintf(stderr, "%s failed with %d at %s:%d\n", #call, r_, __FILE__, __LINE__); \
+      std::exit(EXIT_FAILURE);                                                             \
+    }                                                                                      \
   } while (0)
 
 template <class T>
@@ -51,30 +50,32 @@ T not_null(T p, const char* what) {
   return p;
 }
 
-constexpr double a     = 1.0;    // A -> B rate [1/s], the same in every state
-constexpr double t_end = 1.0;    // [s]
-constexpr int    block = 256;    // threads per block for the two kernels below
+constexpr double a = 1.0;      // A -> B rate [1/s], the same in every state
+constexpr double t_end = 1.0;  // [s]
+constexpr int block = 256;     // threads per block for the two kernels below
 
 struct Problem {
-  int n;             // states
-  const double* b;   // B -> C rate of each state [1/s], device, [n]
+  int n;            // states
+  const double* b;  // B -> C rate of each state [1/s], device, [n]
 };
 
 __global__ void rhs_kernel(int n, const double* b, const double* y, double* ydot) {
-  const int s = blockIdx.x*blockDim.x + threadIdx.x;
-  if (s >= n) return;
-  const double A = y[2*s], B = y[2*s + 1];
-  ydot[2*s]     = -a*A;
-  ydot[2*s + 1] =  a*A - b[s]*B;
+  const int s = blockIdx.x * blockDim.x + threadIdx.x;
+  if (s >= n)
+    return;
+  const double A = y[2 * s], B = y[2 * s + 1];
+  ydot[2 * s] = -a * A;
+  ydot[2 * s + 1] = a * A - b[s] * B;
 }
 
 // Block s of the Jacobian, pattern (0,0) (1,0) (1,1): values -a, a, -b_s.
 __global__ void jac_kernel(int n, const double* b, double* J) {
-  const int s = blockIdx.x*blockDim.x + threadIdx.x;
-  if (s >= n) return;
-  J[3*s]     = -a;
-  J[3*s + 1] =  a;
-  J[3*s + 2] = -b[s];
+  const int s = blockIdx.x * blockDim.x + threadIdx.x;
+  if (s >= n)
+    return;
+  J[3 * s] = -a;
+  J[3 * s + 1] = a;
+  J[3 * s + 2] = -b[s];
 }
 
 // CVODE callbacks. The kernels go to the default stream, the same one the
@@ -82,27 +83,30 @@ __global__ void jac_kernel(int n, const double* b, double* J) {
 // return value tells CVODE the failure is unrecoverable.
 int rhs(sunrealtype, N_Vector y, N_Vector ydot, void* user) {
   const Problem& p = *static_cast<const Problem*>(user);
-  rhs_kernel<<<(p.n + block - 1)/block, block>>>(p.n, p.b, N_VGetDeviceArrayPointer_Cuda(y),
-                                                 N_VGetDeviceArrayPointer_Cuda(ydot));
+  rhs_kernel<<<(p.n + block - 1) / block, block>>>(p.n, p.b, N_VGetDeviceArrayPointer_Cuda(y),
+                                                   N_VGetDeviceArrayPointer_Cuda(ydot));
   return cudaGetLastError() == cudaSuccess ? 0 : -1;
 }
 
 int jac(sunrealtype, N_Vector, N_Vector, SUNMatrix J, void* user, N_Vector, N_Vector, N_Vector) {
   const Problem& p = *static_cast<const Problem*>(user);
-  jac_kernel<<<(p.n + block - 1)/block, block>>>(p.n, p.b, SUNMatrix_cuSparse_Data(J));
+  jac_kernel<<<(p.n + block - 1) / block, block>>>(p.n, p.b, SUNMatrix_cuSparse_Data(J));
   return cudaGetLastError() == cudaSuccess ? 0 : -1;
 }
 
 struct Result {
   long nst, nfe, nni, nli;
-  double err_A, err_B;   // largest relative error over the batch
+  double err_A, err_B;  // largest relative error over the batch
 };
 
-Result integrate(SUNContext ctx, const Problem& p, const std::vector<double>& b_host,
-                 bool direct, cusparseHandle_t cusp, cusolverSpHandle_t cusol) {
-  N_Vector y = not_null(N_VNew_Cuda(2*p.n, ctx), "N_VNew_Cuda");
+Result integrate(SUNContext ctx, const Problem& p, const std::vector<double>& b_host, bool direct,
+                 cusparseHandle_t cusp, cusolverSpHandle_t cusol) {
+  N_Vector y = not_null(N_VNew_Cuda(2 * p.n, ctx), "N_VNew_Cuda");
   double* yh = N_VGetHostArrayPointer_Cuda(y);
-  for (int s = 0; s < p.n; s++) { yh[2*s] = 1.0; yh[2*s + 1] = 0.0; }
+  for (int s = 0; s < p.n; s++) {
+    yh[2 * s] = 1.0;
+    yh[2 * s + 1] = 0.0;
+  }
   N_VCopyToDevice_Cuda(y);
 
   void* cv = not_null(CVodeCreate(CV_BDF, ctx), "CVodeCreate");
@@ -136,7 +140,7 @@ Result integrate(SUNContext ctx, const Problem& p, const std::vector<double>& b_
 
   sunrealtype t;
   SUN_CHECK(CVode(cv, t_end, y, &t, CV_NORMAL));
-  N_VCopyFromDevice_Cuda(y);   // synchronizes
+  N_VCopyFromDevice_Cuda(y);  // synchronizes
 
   Result r{};
   SUN_CHECK(CVodeGetNumSteps(cv, &r.nst));
@@ -147,15 +151,16 @@ Result integrate(SUNContext ctx, const Problem& p, const std::vector<double>& b_
   // A = exp(-a t), B = a/(b - a) (exp(-a t) - exp(-b t)).
   for (int s = 0; s < p.n; s++) {
     const double bs = b_host[s];
-    const double A  = std::exp(-a*t);
-    const double B  = a/(bs - a)*(std::exp(-a*t) - std::exp(-bs*t));
-    r.err_A = std::max(r.err_A, std::abs(yh[2*s] - A)/A);
-    r.err_B = std::max(r.err_B, std::abs(yh[2*s + 1] - B)/B);
+    const double A = std::exp(-a * t);
+    const double B = a / (bs - a) * (std::exp(-a * t) - std::exp(-bs * t));
+    r.err_A = std::max(r.err_A, std::abs(yh[2 * s] - A) / A);
+    r.err_B = std::max(r.err_B, std::abs(yh[2 * s + 1] - B) / B);
   }
 
   CVodeFree(&cv);
   SUN_CHECK(SUNLinSolFree(ls));
-  if (J) SUNMatDestroy(J);
+  if (J)
+    SUNMatDestroy(J);
   N_VDestroy(y);
   return r;
 }
@@ -169,26 +174,27 @@ int main(int argc, char** argv) {
 
   // b_s log-spaced from 10 to 1e5: the batch mixes mildly and very stiff states.
   std::vector<double> b_host(n);
-  for (int s = 0; s < n; s++) b_host[s] = std::pow(10.0, 1.0 + 4.0*s/(n - 1));
+  for (int s = 0; s < n; s++)
+    b_host[s] = std::pow(10.0, 1.0 + 4.0 * s / (n - 1));
   double* b_dev;
-  CUDA_CHECK(cudaMalloc(&b_dev, n*sizeof(double)));
-  CUDA_CHECK(cudaMemcpy(b_dev, b_host.data(), n*sizeof(double), cudaMemcpyHostToDevice));
+  CUDA_CHECK(cudaMalloc(&b_dev, n * sizeof(double)));
+  CUDA_CHECK(cudaMemcpy(b_dev, b_host.data(), n * sizeof(double), cudaMemcpyHostToDevice));
   const Problem p{n, b_dev};
 
   SUNContext ctx;
   SUN_CHECK(SUNContext_Create(SUN_COMM_NULL, &ctx));
   cusparseHandle_t cusp;
   cusolverSpHandle_t cusol;
-  if (cusparseCreate(&cusp) != CUSPARSE_STATUS_SUCCESS ||
-      cusolverSpCreate(&cusol) != CUSOLVER_STATUS_SUCCESS) {
+  if (cusparseCreate(&cusp) != CUSPARSE_STATUS_SUCCESS
+      || cusolverSpCreate(&cusol) != CUSOLVER_STATUS_SUCCESS) {
     std::fprintf(stderr, "cuSPARSE/cuSOLVER handle creation failed\n");
     return 1;
   }
 
-  std::printf("SUNDIALS %s, CVODE BDF, %d states, b/a from 10 to 1e5, t = %g s\n",
-              SUNDIALS_VERSION, n, t_end);
-  std::printf("%-22s %6s %6s %6s %6s %10s %10s\n", "linear solver", "nst", "nfe", "nni",
-              "nli", "max err A", "max err B");
+  std::printf("SUNDIALS %s, CVODE BDF, %d states, b/a from 10 to 1e5, t = %g s\n", SUNDIALS_VERSION,
+              n, t_end);
+  std::printf("%-22s %6s %6s %6s %6s %10s %10s\n", "linear solver", "nst", "nfe", "nni", "nli",
+              "max err A", "max err B");
 
   // The tolerance is loose against rtol = 1e-8 on purpose: CVODE controls the
   // local error, and the global error is typically 10-100x larger.
@@ -197,8 +203,8 @@ int main(int argc, char** argv) {
   for (bool direct : {false, true}) {
     const Result r = integrate(ctx, p, b_host, direct, cusp, cusol);
     std::printf("%-22s %6ld %6ld %6ld %6ld %10.2e %10.2e\n",
-                direct ? "cuSolverSp batch QR" : "SPGMR (matrix-free)",
-                r.nst, r.nfe, r.nni, r.nli, r.err_A, r.err_B);
+                direct ? "cuSolverSp batch QR" : "SPGMR (matrix-free)", r.nst, r.nfe, r.nni, r.nli,
+                r.err_A, r.err_B);
     ok = ok && r.err_A < tol && r.err_B < tol;
   }
 

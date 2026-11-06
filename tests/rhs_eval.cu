@@ -27,7 +27,7 @@ std::vector<double> eval_reactor_rhs(const MechanismView& m, const ThermoView& t
   CUDA_CHECK(cudaMemset(d_dy, 0xFF, ny * sizeof(double)));
 
   batch_rhs(0., n, d_y, d_dy, d_P, d_rho, d_cp, m, th);
-  CUDA_CHECK(cudaDeviceSynchronize());   // reports execution errors here
+  CUDA_CHECK(cudaDeviceSynchronize());  // reports execution errors here
 
   std::vector<double> dy(ny);
   CUDA_CHECK(cudaMemcpy(dy.data(), d_dy, ny * sizeof(double), cudaMemcpyDeviceToHost));

@@ -3,10 +3,9 @@
 // reactors on the GPU. NVECTOR_CUDA holds the state in the layout of
 // batch_rhs (docs/layout.md, "Batch reactor state"), batch_rhs is f, and the
 // Newton systems are solved directly with the fixed-pattern sparse LU (M3.5,
-// CvodeDirectLu), or matrix-free with SPGMR (M3.3, the low-memory option). The harness, baseline and
-// fallback of Phase 3 (CUDA_SUMMER_PROJECT_PLAN.md). Implemented in
-// CvodeBatch.cu; checked against the M3.2 CPU reference by
-// tests/test_cvode_batch.cpp.
+// CvodeDirectLu), or matrix-free with SPGMR (M3.3, the low-memory option). The harness, baseline
+// and fallback of Phase 3 (CUDA_SUMMER_PROJECT_PLAN.md). Implemented in CvodeBatch.cu; checked
+// against the M3.2 CPU reference by tests/test_cvode_batch.cpp.
 
 struct MechanismView;
 struct ThermoView;
@@ -27,20 +26,20 @@ struct CvodeTolerances {
 // Counters of the one CVODE run (the batch shares them: one step size, one
 // Newton iteration for every state).
 struct CvodeStats {
-  long steps = 0;              // CVodeGetNumSteps
-  long rhs_evals = 0;          // CVodeGetNumRhsEvals (batch_rhs launches by CVODE)
-  long lin_rhs_evals = 0;      // CVodeGetNumLinRhsEvals (batch_rhs launches for the
-                               // difference-quotient Jacobian-vector products of SPGMR)
-  long newton_iters = 0;       // CVodeGetNumNonlinSolvIters
-  long linear_iters = 0;       // CVodeGetNumLinIters (GMRES iterations)
-  long error_test_fails = 0;   // CVodeGetNumErrTestFails
-  long newton_fails = 0;       // CVodeGetNumNonlinSolvConvFails
-  long linear_fails = 0;       // CVodeGetNumLinConvFails (GMRES did not converge; for the
-                               // direct LU: failed solves)
-  long jac_evals = 0;          // CVodeGetNumJacEvals (batch_jacobian launches; 0 for SPGMR)
-  long lin_setups = 0;         // CVodeGetNumLinSolvSetups (LU factorizations with the direct LU)
-  long constraint_fails = 0;   // CVodeGetNumConstraintFails (steps cut because some Y_k < 0)
-  long constraint_corrections = 0;   // CVodeGetNumConstraintCorrections
+  long steps = 0;             // CVodeGetNumSteps
+  long rhs_evals = 0;         // CVodeGetNumRhsEvals (batch_rhs launches by CVODE)
+  long lin_rhs_evals = 0;     // CVodeGetNumLinRhsEvals (batch_rhs launches for the
+                              // difference-quotient Jacobian-vector products of SPGMR)
+  long newton_iters = 0;      // CVodeGetNumNonlinSolvIters
+  long linear_iters = 0;      // CVodeGetNumLinIters (GMRES iterations)
+  long error_test_fails = 0;  // CVodeGetNumErrTestFails
+  long newton_fails = 0;      // CVodeGetNumNonlinSolvConvFails
+  long linear_fails = 0;      // CVodeGetNumLinConvFails (GMRES did not converge; for the
+                              // direct LU: failed solves)
+  long jac_evals = 0;         // CVodeGetNumJacEvals (batch_jacobian launches; 0 for SPGMR)
+  long lin_setups = 0;        // CVodeGetNumLinSolvSetups (LU factorizations with the direct LU)
+  long constraint_fails = 0;  // CVodeGetNumConstraintFails (steps cut because some Y_k < 0)
+  long constraint_corrections = 0;  // CVodeGetNumConstraintCorrections
 };
 
 // Direct sparse LU for the Newton systems instead of SPGMR (M3.5): J from
@@ -48,8 +47,8 @@ struct CvodeStats {
 // M = I - gamma J formed by CVODE, factored and solved by SUNLinSol_cuSmokeLU
 // (SunLinSolLu.h).
 struct CvodeDirectLu {
-  const SparsePattern* pattern = nullptr;   // host: jacobian_pattern(mt, ThirdBody::Exact)
-  const LuScheduleView* lu = nullptr;       // device: LuSchedule(symbolic_lu(*pattern, perm)).view()
+  const SparsePattern* pattern = nullptr;  // host: jacobian_pattern(mt, ThirdBody::Exact)
+  const LuScheduleView* lu = nullptr;      // device: LuSchedule(symbolic_lu(*pattern, perm)).view()
 };
 
 // Advances n reactors over dt with one CVODE (BDF) on the GPU.

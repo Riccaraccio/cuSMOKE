@@ -27,18 +27,22 @@
 
 // What a state is, for reporting errors per kind.
 enum StateKind : std::int32_t {
-  kind_unknown = -1,   // e.g. from a Basilisk snapshot
-  kind_cold = 0,       // unburnt mixture, nothing happens over dt
-  kind_ignition = 1,   // ignites within dt
-  kind_burning = 2,    // after ignition: steep rise to near equilibrium
+  kind_unknown = -1,  // e.g. from a Basilisk snapshot
+  kind_cold = 0,      // unburnt mixture, nothing happens over dt
+  kind_ignition = 1,  // ignites within dt
+  kind_burning = 2,   // after ignition: steep rise to near equilibrium
 };
 
 inline const char* kind_name(int k) {
   switch (k) {
-    case kind_cold: return "cold";
-    case kind_ignition: return "ignition";
-    case kind_burning: return "burning";
-    default: return "unknown";
+    case kind_cold:
+      return "cold";
+    case kind_ignition:
+      return "ignition";
+    case kind_burning:
+      return "burning";
+    default:
+      return "unknown";
   }
 }
 
@@ -53,13 +57,13 @@ struct BatchDataset {
   std::string batch;       // label, e.g. "cold", "mixed"
   std::string integrator;  // what produced y1, e.g. "CVODE serial (CPU)"
   int ns = 0, n = 0;
-  double dt = 0.;          // [s]
-  Tolerances tol;          // tolerances y1 was computed with
-  std::vector<std::string> species;     // [ns]
-  std::vector<std::int32_t> kind;       // [n] StateKind
-  std::vector<std::int64_t> steps;      // [n] integrator steps per state, 0 if unknown
-  std::vector<double> P, rho, cp;       // [n] Pa, kg/m^3, J/(kg K)
-  std::vector<double> y0, y1;           // [n*(ns+1)] state-major, T last
+  double dt = 0.;                    // [s]
+  Tolerances tol;                    // tolerances y1 was computed with
+  std::vector<std::string> species;  // [ns]
+  std::vector<std::int32_t> kind;    // [n] StateKind
+  std::vector<std::int64_t> steps;   // [n] integrator steps per state, 0 if unknown
+  std::vector<double> P, rho, cp;    // [n] Pa, kg/m^3, J/(kg K)
+  std::vector<double> y0, y1;        // [n*(ns+1)] state-major, T last
 
   std::size_t nv() const { return static_cast<std::size_t>(ns) + 1; }
 
@@ -143,17 +147,29 @@ inline BatchDataset read_dataset(const std::string& path) {
     std::string rest;
     std::getline(is >> std::ws, rest);
     std::istringstream v(rest);
-    if (key == "mechanism") d.mechanism = rest;
-    else if (key == "batch") d.batch = rest;
-    else if (key == "integrator") d.integrator = rest;
-    else if (key == "ns") v >> d.ns;
-    else if (key == "n") v >> d.n;
-    else if (key == "dt") v >> d.dt;
-    else if (key == "rtol") v >> d.tol.rtol;
-    else if (key == "atol_Y") v >> d.tol.atol_Y;
-    else if (key == "atol_T") v >> d.tol.atol_T;
-    else if (key == "species") for (std::string s; v >> s;) species.push_back(s);
-    else throw std::runtime_error(path + ": unknown header key '" + key + "'");
+    if (key == "mechanism")
+      d.mechanism = rest;
+    else if (key == "batch")
+      d.batch = rest;
+    else if (key == "integrator")
+      d.integrator = rest;
+    else if (key == "ns")
+      v >> d.ns;
+    else if (key == "n")
+      v >> d.n;
+    else if (key == "dt")
+      v >> d.dt;
+    else if (key == "rtol")
+      v >> d.tol.rtol;
+    else if (key == "atol_Y")
+      v >> d.tol.atol_Y;
+    else if (key == "atol_T")
+      v >> d.tol.atol_T;
+    else if (key == "species")
+      for (std::string s; v >> s;)
+        species.push_back(s);
+    else
+      throw std::runtime_error(path + ": unknown header key '" + key + "'");
   }
   if (line != "data" || d.ns <= 0 || d.n < 0 || static_cast<int>(species.size()) != d.ns)
     throw std::runtime_error(path + ": incomplete header");
@@ -189,11 +205,12 @@ inline BatchDataset read_dataset(const std::string& path) {
 // integrators (docs/reference.md).
 
 struct StateError {
-  double units = 0.;   // e_s
-  int component = 0;   // the k that set it (ns for T)
+  double units = 0.;  // e_s
+  int component = 0;  // the k that set it (ns for T)
 };
 
-inline std::vector<StateError> tolerance_units(const BatchDataset& ref, const std::vector<double>& y,
+inline std::vector<StateError> tolerance_units(const BatchDataset& ref,
+                                               const std::vector<double>& y,
                                                const Tolerances& tol) {
   if (y.size() != ref.y1.size())
     throw std::invalid_argument("tolerance_units: y and the reference differ in size");
@@ -223,8 +240,10 @@ inline double print_comparison(const BatchDataset& ref, const std::vector<double
                                const Tolerances& tol, int worst = 5) {
   const std::vector<StateError> e = tolerance_units(ref, y, tol);
   const std::size_t nv = ref.nv();
-  std::printf("error in units of the tolerance (rtol %.1e, atol_Y %.1e, atol_T %.1e K), "
-              "max over components per state:\n", tol.rtol, tol.atol_Y, tol.atol_T);
+  std::printf(
+      "error in units of the tolerance (rtol %.1e, atol_Y %.1e, atol_T %.1e K), "
+      "max over components per state:\n",
+      tol.rtol, tol.atol_Y, tol.atol_T);
   std::printf("  %-9s %6s %10s %10s %10s %10s %8s\n", "kind", "states", "median", "p99", "max",
               "mean", "over 1");
   auto row = [&](const char* name, int kind) {
@@ -240,9 +259,9 @@ inline double print_comparison(const BatchDataset& ref, const std::vector<double
       mean += x;
     mean /= u.size();
     const auto over = std::count_if(u.begin(), u.end(), [](double x) { return !(x <= 1.); });
-    std::printf("  %-9s %6zu %10.2e %10.2e %10.2e %10.2e %8ld\n", name, u.size(),
-                u[u.size() / 2], u[std::min(u.size() - 1, (u.size() * 99) / 100)], u.back(),
-                mean, static_cast<long>(over));
+    std::printf("  %-9s %6zu %10.2e %10.2e %10.2e %10.2e %8ld\n", name, u.size(), u[u.size() / 2],
+                u[std::min(u.size() - 1, (u.size() * 99) / 100)], u.back(), mean,
+                static_cast<long>(over));
   };
   for (int kind : {kind_cold, kind_ignition, kind_burning, kind_unknown})
     row(kind_name(kind), kind);
@@ -251,8 +270,7 @@ inline double print_comparison(const BatchDataset& ref, const std::vector<double
   std::vector<int> order(ref.n);
   for (int s = 0; s < ref.n; ++s)
     order[s] = s;
-  std::sort(order.begin(), order.end(),
-            [&](int a, int b) { return e[a].units > e[b].units; });
+  std::sort(order.begin(), order.end(), [&](int a, int b) { return e[a].units > e[b].units; });
   const int m = std::min(worst, ref.n);
   if (m > 0)
     std::printf("  worst states:\n");
@@ -260,10 +278,9 @@ inline double print_comparison(const BatchDataset& ref, const std::vector<double
     const int s = order[j];
     const int k = e[s].component;
     const std::size_t i = s * nv + k;
-    std::printf("    state %d (%s, T %.1f -> %.1f K, P %.3g Pa): %.2e on %s (%.10g vs %.10g)\n",
-                s, kind_name(ref.kind[s]), ref.y0[s * nv + ref.ns], ref.y1[s * nv + ref.ns],
-                ref.P[s], e[s].units,
-                k == ref.ns ? "T" : ref.species[k].c_str(), y[i], ref.y1[i]);
+    std::printf("    state %d (%s, T %.1f -> %.1f K, P %.3g Pa): %.2e on %s (%.10g vs %.10g)\n", s,
+                kind_name(ref.kind[s]), ref.y0[s * nv + ref.ns], ref.y1[s * nv + ref.ns], ref.P[s],
+                e[s].units, k == ref.ns ? "T" : ref.species[k].c_str(), y[i], ref.y1[i]);
   }
   double emax = 0.;
   for (const StateError& x : e)

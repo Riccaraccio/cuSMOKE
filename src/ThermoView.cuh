@@ -24,8 +24,7 @@ struct ThermoView {
   const double* __restrict__ T_high;     // [ns] K
   const double* __restrict__ MW;         // [ns] kg/kmol
 };
-static_assert(std::is_trivially_copyable_v<ThermoView>,
-              "ThermoView is passed by value to kernels");
+static_assert(std::is_trivially_copyable_v<ThermoView>, "ThermoView is passed by value to kernels");
 
 // Owns the single device allocation holding all thermo tables. The data is
 // static, so the constructor validates, allocates and uploads in one go.

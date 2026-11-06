@@ -21,6 +21,14 @@
 //
 // Host-only translation unit: OpenSMOKE++ may be included in only one per
 // executable; the GPU side lives in lu_eval.cu.
+#include "JacobianPattern.h"
+#include "LuScheduleView.cuh"
+#include "MechanismView.cuh"
+#include "ThermoView.cuh"
+#include "batch_dataset.h"
+#include "fd_jacobian.h"  // the only OpenSMOKE++ include in this executable
+#include "lu_eval.h"
+#include "lu_reference.h"
 #include <Eigen/Dense>
 #include <algorithm>
 #include <cmath>
@@ -30,14 +38,6 @@
 #include <random>
 #include <string>
 #include <vector>
-#include "JacobianPattern.h"
-#include "LuScheduleView.cuh"
-#include "MechanismView.cuh"
-#include "ThermoView.cuh"
-#include "batch_dataset.h"
-#include "fd_jacobian.h"  // the only OpenSMOKE++ include in this executable
-#include "lu_eval.h"
-#include "lu_reference.h"
 
 namespace {
 
@@ -51,12 +51,14 @@ void cpu_variant(const LuSymbolic& s, Variant v, std::vector<double>& a,
     int last = -1;
     if (v == Variant::SkipLastUpdate)
       for (int p = s.lu.ptr[i]; p < s.diag[i]; ++p)
-        if (s.upd_ptr[p + 1] > s.upd_ptr[p]) last = s.upd_ptr[p + 1] - 1;
+        if (s.upd_ptr[p + 1] > s.upd_ptr[p])
+          last = s.upd_ptr[p + 1] - 1;
     for (int p = s.lu.ptr[i]; p < s.diag[i]; ++p) {
       const int k = s.lu.idx[p];
       a[p] /= a[s.diag[k]];
       for (int u = s.upd_ptr[p]; u < s.upd_ptr[p + 1]; ++u) {
-        if (u == last) continue;
+        if (u == last)
+          continue;
         const double ukj = a[s.diag[k] + 1 + (u - s.upd_ptr[p])];
         a[s.upd_dst[u]] = std::fma(-a[p], ukj, a[s.upd_dst[u]]);
       }
@@ -65,16 +67,19 @@ void cpu_variant(const LuSymbolic& s, Variant v, std::vector<double>& a,
   std::vector<double> z(s.n);
   for (int i = 0; i < s.n; ++i) {
     double w = b[s.perm[i]];
-    for (int p = s.lu.ptr[i]; p < s.diag[i]; ++p) w = std::fma(-a[p], z[s.lu.idx[p]], w);
+    for (int p = s.lu.ptr[i]; p < s.diag[i]; ++p)
+      w = std::fma(-a[p], z[s.lu.idx[p]], w);
     z[i] = w;
   }
   for (int i = s.n - 1; i >= 0; --i) {
     double w = z[i];
-    for (int p = s.diag[i] + 1; p < s.lu.ptr[i + 1]; ++p) w = std::fma(-a[p], z[s.lu.idx[p]], w);
+    for (int p = s.diag[i] + 1; p < s.lu.ptr[i + 1]; ++p)
+      w = std::fma(-a[p], z[s.lu.idx[p]], w);
     z[i] = w / a[s.diag[i]];
   }
   x.resize(s.n);
-  for (int i = 0; i < s.n; ++i) x[s.perm[i]] = z[i];
+  for (int i = 0; i < s.n; ++i)
+    x[s.perm[i]] = z[i];
 }
 
 struct Worst {
@@ -97,10 +102,14 @@ int main(int argc, char** argv) {
   bool check = false;
   std::string dataset;
   for (int i = 2; i < argc; ++i) {
-    if (!std::strcmp(argv[i], "--states") && i + 1 < argc) nstates = std::atoi(argv[++i]);
-    else if (!std::strcmp(argv[i], "--dataset") && i + 1 < argc) dataset = argv[++i];
-    else if (!std::strcmp(argv[i], "--tol") && i + 1 < argc) tol = std::atof(argv[++i]);
-    else if (!std::strcmp(argv[i], "--check-the-check")) check = true;
+    if (!std::strcmp(argv[i], "--states") && i + 1 < argc)
+      nstates = std::atoi(argv[++i]);
+    else if (!std::strcmp(argv[i], "--dataset") && i + 1 < argc)
+      dataset = argv[++i];
+    else if (!std::strcmp(argv[i], "--tol") && i + 1 < argc)
+      tol = std::atof(argv[++i]);
+    else if (!std::strcmp(argv[i], "--check-the-check"))
+      check = true;
     else {
       std::fprintf(stderr, "unknown argument %s\n", argv[i]);
       return 2;
@@ -146,11 +155,13 @@ int main(int argc, char** argv) {
   {
     std::mt19937_64 rng(1650);
     std::uniform_real_distribution<double> u(-1., 1.);
-    for (double& v : b) v = u(rng);
+    for (double& v : b)
+      v = u(rng);
   }
-  std::printf("lu: %s, n %d, nnz(J) %d, nnz(L+U) %d, schedule %.1f MB on the device, %d states%s%s\n",
-              folder.parent_path().filename().string().c_str(), N, nnz_j, nnz_lu,
-              sched.bytes() / 1e6, nstates, dataset.empty() ? "" : " from ", dataset.c_str());
+  std::printf(
+      "lu: %s, n %d, nnz(J) %d, nnz(L+U) %d, schedule %.1f MB on the device, %d states%s%s\n",
+      folder.parent_path().filename().string().c_str(), N, nnz_j, nnz_lu, sched.bytes() / 1e6,
+      nstates, dataset.empty() ? "" : " from ", dataset.c_str());
 
   const double gammas[] = {1e-8, 1e-6, 1e-4};
   const Variant variants[] = {Variant::Fma, Variant::SkipLastUpdate};
@@ -161,7 +172,8 @@ int main(int argc, char** argv) {
   for (int run = 0; run < runs; ++run) {
     const char* who = check ? names[1 + run] : names[0];
     for (double gamma : gammas) {
-      const LuEval ev = eval_lu(mech.view(), thermo.view(), jp, sched.view(), y, P, rho, cp, gamma, b);
+      const LuEval ev =
+          eval_lu(mech.view(), thermo.view(), jp, sched.view(), y, P, rho, cp, gamma, b);
       Worst w;
       for (int s = 0; s < nstates; ++s) {
         const double* Js = &ev.J[static_cast<std::size_t>(s) * nnz_j];
@@ -170,7 +182,7 @@ int main(int argc, char** argv) {
         std::vector<double> a_ref = assemble_newton(jp, sym, Js, gamma);
         w.pivot = std::min(w.pivot, lu_factor_reference(sym, a_ref));
         const std::vector<double> x_ref = lu_solve_reference(sym, a_ref, bs);
-        std::vector<double> rowmax(N, 0.);   // of the factors, for the factor error
+        std::vector<double> rowmax(N, 0.);  // of the factors, for the factor error
         for (int i = 0; i < N; ++i)
           for (int p = sym.lu.ptr[i]; p < sym.lu.ptr[i + 1]; ++p)
             rowmax[i] = std::max(rowmax[i], std::abs(a_ref[p]));
@@ -188,26 +200,36 @@ int main(int argc, char** argv) {
 
         for (int i = 0; i < N; ++i)
           for (int p = sym.lu.ptr[i]; p < sym.lu.ptr[i + 1]; ++p) {
-            if (std::isnan(a[p])) { ++w.nan; continue; }
-            if (rowmax[i] > 0.) w.factor = std::max(w.factor, std::abs(a[p] - a_ref[p]) / rowmax[i]);
+            if (std::isnan(a[p])) {
+              ++w.nan;
+              continue;
+            }
+            if (rowmax[i] > 0.)
+              w.factor = std::max(w.factor, std::abs(a[p] - a_ref[p]) / rowmax[i]);
           }
 
         Eigen::MatrixXd M = Eigen::MatrixXd::Identity(N, N);
         for (int r = 0; r < N; ++r)
-          for (int e = jp.ptr[r]; e < jp.ptr[r + 1]; ++e) M(r, jp.idx[e]) -= gamma * Js[e];
+          for (int e = jp.ptr[r]; e < jp.ptr[r + 1]; ++e)
+            M(r, jp.idx[e]) -= gamma * Js[e];
         const Eigen::Map<const Eigen::VectorXd> xv(x.data(), N), bv(bs.data(), N),
             xr(x_ref.data(), N);
-        if (!xv.allFinite()) { ++w.nan; continue; }
-        const double resid =
-            (M * xv - bv).lpNorm<Eigen::Infinity>() / (M.lpNorm<Eigen::Infinity>() * xv.lpNorm<Eigen::Infinity>());
+        if (!xv.allFinite()) {
+          ++w.nan;
+          continue;
+        }
+        const double resid = (M * xv - bv).lpNorm<Eigen::Infinity>()
+                             / (M.lpNorm<Eigen::Infinity>() * xv.lpNorm<Eigen::Infinity>());
         w.resid = std::max(w.resid, resid);
         w.x = std::max(w.x, (xv - xr).lpNorm<Eigen::Infinity>() / xr.lpNorm<Eigen::Infinity>());
       }
       const bool bad = w.nan > 0 || w.bad_pivot > 0 || w.resid > tol;
       failed[run] |= bad;
-      std::printf("  %s, gamma %.0e: residual %.2e (tol %.0e), factors vs CPU %.2e, x vs CPU %.2e, "
-                  "%lld NaN, %lld flagged pivots, smallest pivot / row max %.2e%s\n",
-                  who, gamma, w.resid, tol, w.factor, w.x, w.nan, w.bad_pivot, w.pivot, bad ? "  FAIL" : "");
+      std::printf(
+          "  %s, gamma %.0e: residual %.2e (tol %.0e), factors vs CPU %.2e, x vs CPU %.2e, "
+          "%lld NaN, %lld flagged pivots, smallest pivot / row max %.2e%s\n",
+          who, gamma, w.resid, tol, w.factor, w.x, w.nan, w.bad_pivot, w.pivot,
+          bad ? "  FAIL" : "");
     }
   }
 

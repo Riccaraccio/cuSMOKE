@@ -49,12 +49,12 @@ Thermo::Thermo(const ThermoTables& t) {
 
   // 2. Pack every table into one host buffer, recording its offset.
   std::vector<char> h;
-  const std::size_t o_nasa_low  = append(h, t.nasa_low);
+  const std::size_t o_nasa_low = append(h, t.nasa_low);
   const std::size_t o_nasa_high = append(h, t.nasa_high);
-  const std::size_t o_T_low     = append(h, t.T_low);
-  const std::size_t o_T_mid     = append(h, t.T_mid);
-  const std::size_t o_T_high    = append(h, t.T_high);
-  const std::size_t o_MW        = append(h, t.MW);
+  const std::size_t o_T_low = append(h, t.T_low);
+  const std::size_t o_T_mid = append(h, t.T_mid);
+  const std::size_t o_T_high = append(h, t.T_high);
+  const std::size_t o_MW = append(h, t.MW);
   bytes_ = h.size();
 
   // 3. One cudaMalloc, one cudaMemcpy.
@@ -62,13 +62,13 @@ Thermo::Thermo(const ThermoTables& t) {
   CUDA_CHECK(cudaMemcpy(d_base_, h.data(), bytes_, cudaMemcpyHostToDevice));
 
   // 4. Sizes and typed pointers into the device buffer.
-  v_.ns        = t.ns;
-  v_.nasa_low  = at<double>(d_base_, o_nasa_low);
+  v_.ns = t.ns;
+  v_.nasa_low = at<double>(d_base_, o_nasa_low);
   v_.nasa_high = at<double>(d_base_, o_nasa_high);
-  v_.T_low     = at<double>(d_base_, o_T_low);
-  v_.T_mid     = at<double>(d_base_, o_T_mid);
-  v_.T_high    = at<double>(d_base_, o_T_high);
-  v_.MW        = at<double>(d_base_, o_MW);
+  v_.T_low = at<double>(d_base_, o_T_low);
+  v_.T_mid = at<double>(d_base_, o_T_mid);
+  v_.T_high = at<double>(d_base_, o_T_high);
+  v_.MW = at<double>(d_base_, o_MW);
 }
 
 Thermo::~Thermo() {

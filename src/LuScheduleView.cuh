@@ -18,10 +18,10 @@
 // LuSymbolic: B = P A P^T with B_ij = A_{perm[i], perm[j]}, positions in lu
 // order (row by row of L + U, unit diagonal of L not stored).
 struct LuScheduleView {
-  int n;        // matrix size, ns + 1
-  int nnz_a;    // entries of A, the Jacobian pattern
-  int nnz_lu;   // entries of L + U
-  int n_upd;    // update operations, upd_ptr[nnz_lu]
+  int n;       // matrix size, ns + 1
+  int nnz_a;   // entries of A, the Jacobian pattern
+  int nnz_lu;  // entries of L + U
+  int n_upd;   // update operations, upd_ptr[nnz_lu]
 
   const int* __restrict__ perm;     // [n] perm[new] = old
   const int* __restrict__ iperm;    // [n] iperm[old] = new

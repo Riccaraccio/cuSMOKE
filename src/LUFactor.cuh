@@ -6,9 +6,9 @@
 // The linear solver of a batch integrator (option A's SUNLinearSolver): setup
 // once per new M, solve once per Newton iteration. A per-state integrator
 // (option C) calls the device functions inside its own kernel instead.
+#include "LuScheduleView.cuh"
 #include <cuda_runtime.h>
 #include <cstddef>
-#include "LuScheduleView.cuh"
 
 // Assemble and factor M = I - gamma J for n states. Every pointer is on the
 // device:

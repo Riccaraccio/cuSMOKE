@@ -2,9 +2,9 @@
 // Constant-pressure gas batch reactor on the GPU (M3.1): host interface of the
 // right-hand side f(t, y) for a batch of states. Physics and clamping:
 // ReactorDevice.cuh. Kernel: Reactor.cu.
-#include <cuda_runtime.h>
 #include "MechanismView.cuh"
 #include "ThermoView.cuh"
+#include <cuda_runtime.h>
 
 // f(t, y) for n states. Every pointer is on the device:
 //   y, dy       [n * (ns+1)]  state-major: y[s*(ns+1) + k] = Y_k for k < ns,
@@ -14,6 +14,6 @@
 // No padding states: exactly n states, as in a CVODE vector. y is only read.
 // Launches on `stream` and returns without synchronizing; n == 0 launches
 // nothing.
-void batch_rhs(double t, int n, const double* y, double* dy, const double* P,
-               const double* rho, const double* cp, const MechanismView& m,
-               const ThermoView& th, cudaStream_t stream = 0);
+void batch_rhs(double t, int n, const double* y, double* dy, const double* P, const double* rho,
+               const double* cp, const MechanismView& m, const ThermoView& th,
+               cudaStream_t stream = 0);

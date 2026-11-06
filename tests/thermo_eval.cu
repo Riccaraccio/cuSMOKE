@@ -4,25 +4,23 @@
 #include "cuCommon.cuh"
 #include <cstddef>
 
-__global__ void compute_properties (ThermoView t, const double* Ts, int nT,
-                                    double* cpoR, double* hoRT,
-                                    double* soR, double* goRT)
-{
-  const int tid = blockIdx.x*blockDim.x + threadIdx.x;
+__global__ void compute_properties(ThermoView t, const double* Ts, int nT, double* cpoR,
+                                   double* hoRT, double* soR, double* goRT) {
+  const int tid = blockIdx.x * blockDim.x + threadIdx.x;
   if (tid >= nT)
     return;
 
   const double T = Ts[tid];
-  const double invT = 1.0/T;
+  const double invT = 1.0 / T;
   const double lnT = std::log(T);
 
-  for (int k=0; k<t.ns; k++) {
+  for (int k = 0; k < t.ns; k++) {
     // Widen before multiplying: k*nT in int overflows once ns*nT > 2^31.
-    const std::size_t idx = static_cast<std::size_t>(k)*nT + tid;
+    const std::size_t idx = static_cast<std::size_t>(k) * nT + tid;
     const double* a = nasa_coeffs(t, k, T);
     cpoR[idx] = cp_over_R(a, T);
     hoRT[idx] = h_over_RT(a, T, invT);
-    soR[idx]  = s_over_R(a, T, lnT);
+    soR[idx] = s_over_R(a, T, lnT);
     goRT[idx] = g_over_RT(a, T, invT, lnT);
   }
 }

@@ -32,28 +32,30 @@
 // Selects an address, not a code path, so lanes of a warp on both sides of
 // T_mid do not diverge. The only place that knows the table layout.
 __device__ inline const double* nasa_coeffs(const ThermoView& th, int k, double T) {
-  return  (T > th.T_mid[k] ? th.nasa_high : th.nasa_low) + 7*k;
+  return (T > th.T_mid[k] ? th.nasa_high : th.nasa_low) + 7 * k;
 }
 
 // cp/R = a1 + a2 T + a3 T^2 + a4 T^3 + a5 T^4   (a: from nasa_coeffs)
-__host__ __device__ inline double cp_over_R (const double* a, const double T) {
-  return a[0] + T*(a[1] + T*(a[2] + T*(a[3] + T*a[4])));
+__host__ __device__ inline double cp_over_R(const double* a, const double T) {
+  return a[0] + T * (a[1] + T * (a[2] + T * (a[3] + T * a[4])));
 }
 
 // h/RT = a1 + a2 T/2 + a3 T^2/3 + a4 T^3/4 + a5 T^4/5 + a6/T   (invT = 1/T, per state)
-__host__ __device__ inline double h_over_RT (const double* a, const double T, const double invT) {
-  return a[0] + T*(a[1]/2 + T*(a[2]*(1.0/3.0) + T*(a[3]/4 + T*a[4]*(1.0/5.0)))) + a[5]*invT;
+__host__ __device__ inline double h_over_RT(const double* a, const double T, const double invT) {
+  return a[0] + T * (a[1] / 2 + T * (a[2] * (1.0 / 3.0) + T * (a[3] / 4 + T * a[4] * (1.0 / 5.0))))
+         + a[5] * invT;
 }
 
 // s/R = a1 ln T + a2 T + a3 T^2/2 + a4 T^3/3 + a5 T^4/4 + a7   (lnT = log(T), per state)
 // Standard-state entropy at 1 atm; the pressure term is the caller's.
-__host__ __device__ inline double s_over_R (const double* a, const double T, const double lnT) {
-  return a[0]*lnT + T*(a[1] + T*(a[2]/2 + T*(a[3]*(1.0/3.0) + T*a[4]/4))) + a[6];
+__host__ __device__ inline double s_over_R(const double* a, const double T, const double lnT) {
+  return a[0] * lnT + T * (a[1] + T * (a[2] / 2 + T * (a[3] * (1.0 / 3.0) + T * a[4] / 4))) + a[6];
 }
 
 // g/RT = h/RT - s/R (standard state). Evaluates both polynomials: when a kernel
 // also needs h and s, subtract those instead of calling this.
-__host__ __device__ inline double g_over_RT (const double* a, const double T, const double invT, const double lnT) {
+__host__ __device__ inline double g_over_RT(const double* a, const double T, const double invT,
+                                            const double lnT) {
   return h_over_RT(a, T, invT) - s_over_R(a, T, lnT);
 }
 

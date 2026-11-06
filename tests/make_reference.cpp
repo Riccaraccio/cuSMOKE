@@ -45,11 +45,11 @@
 #include <omp.h>
 #endif
 #include "batch_dataset.h"
-#include "cpu_integrator.h"   // the only OpenSMOKE++ include in this executable
+#include "cpu_integrator.h"  // the only OpenSMOKE++ include in this executable
 
 namespace {
 
-const double P_atm = 101325.;   // Pa
+const double P_atm = 101325.;  // Pa
 
 struct Options {
   std::string folder, batch, from, out, fuel;
@@ -83,20 +83,31 @@ bool parse(int argc, char** argv, Options& o) {
 #endif
   for (; i + 1 < argc; i += 2) {
     const std::string a = argv[i], v = argv[i + 1];
-    if (a == "--n") o.n = std::atoi(v.c_str());
-    else if (a == "--dt") o.dt = std::atof(v.c_str());
-    else if (a == "--rtol") o.tol.rtol = std::atof(v.c_str());
-    else if (a == "--atol-Y") o.tol.atol_Y = std::atof(v.c_str());
-    else if (a == "--atol-T") o.tol.atol_T = std::atof(v.c_str());
-    else if (a == "--fuel") o.fuel = v;
-    else if (a == "--seed") o.seed = std::strtoull(v.c_str(), nullptr, 10);
-    else if (a == "--threads") o.threads = std::atoi(v.c_str());
-    else if (a == "--max-trajectories") o.max_trajectories = std::atoi(v.c_str());
-    else if (a == "--unconstrained") o.unconstrained = (v == "1");
-    else return false;
+    if (a == "--n")
+      o.n = std::atoi(v.c_str());
+    else if (a == "--dt")
+      o.dt = std::atof(v.c_str());
+    else if (a == "--rtol")
+      o.tol.rtol = std::atof(v.c_str());
+    else if (a == "--atol-Y")
+      o.tol.atol_Y = std::atof(v.c_str());
+    else if (a == "--atol-T")
+      o.tol.atol_T = std::atof(v.c_str());
+    else if (a == "--fuel")
+      o.fuel = v;
+    else if (a == "--seed")
+      o.seed = std::strtoull(v.c_str(), nullptr, 10);
+    else if (a == "--threads")
+      o.threads = std::atoi(v.c_str());
+    else if (a == "--max-trajectories")
+      o.max_trajectories = std::atoi(v.c_str());
+    else if (a == "--unconstrained")
+      o.unconstrained = (v == "1");
+    else
+      return false;
   }
-  return i == argc && o.n > 0 && o.dt > 0. && o.threads > 0 && o.max_trajectories > 0 &&
-         o.tol.rtol > 0. && o.tol.atol_Y > 0. && o.tol.atol_T > 0.;
+  return i == argc && o.n > 0 && o.dt > 0. && o.threads > 0 && o.max_trajectories > 0
+         && o.tol.rtol > 0. && o.tol.atol_Y > 0. && o.tol.atol_T > 0.;
 }
 
 // Tolerances of the ignition trajectories, which only pick the initial
@@ -108,11 +119,11 @@ const Tolerances sampling_tol{1e-8, 1e-12, 1e-6};
 struct Worker {
   std::unique_ptr<OpenSMOKE::ThermodynamicsMap_CHEMKIN> thermo;
   std::unique_ptr<OpenSMOKE::KineticsMap_CHEMKIN> kin;
-  std::unique_ptr<CpuIntegrator> integ;    // reference, Options::tol
-  std::unique_ptr<CpuIntegrator> sample;   // trajectories, sampling_tol
+  std::unique_ptr<CpuIntegrator> integ;   // reference, Options::tol
+  std::unique_ptr<CpuIntegrator> sample;  // trajectories, sampling_tol
 };
 
-using State = std::vector<double>;   // (Y_1 .. Y_ns, T)
+using State = std::vector<double>;  // (Y_1 .. Y_ns, T)
 
 // rho and cp of a state, from its clamped and renormalized composition (an
 // integrator's output may have Y_k slightly below 0).
@@ -138,8 +149,8 @@ void advance(Worker& w, State& y, double P, double h) {
 // Fuel/air (O2 + 3.76 N2 by moles) at equivalence ratio phi, temperature T.
 State fresh_mixture(Worker& w, const std::string& fuel, double phi, double T) {
   const int ns = w.thermo->NumberOfSpecies();
-  const std::vector<double> x = w.thermo->GetMoleFractionsFromEquivalenceRatio(
-      phi, {fuel}, {1.}, {"O2", "N2"}, {0.21, 0.79});
+  const std::vector<double> x =
+      w.thermo->GetMoleFractionsFromEquivalenceRatio(phi, {fuel}, {1.}, {"O2", "N2"}, {0.21, 0.79});
   if (static_cast<int>(x.size()) != ns)
     throw std::runtime_error("GetMoleFractionsFromEquivalenceRatio: unexpected size");
   State y(ns + 1);
@@ -175,7 +186,7 @@ bool ignition_trajectory(Worker& w, const std::string& fuel, double phi, double 
   auto state_at = [&](double t) {
     auto it = std::upper_bound(cps.begin(), cps.end(), t,
                                [](double v, const auto& c) { return v < c.first; });
-    const auto& c = *(it - 1);   // latest checkpoint with c.first <= t
+    const auto& c = *(it - 1);  // latest checkpoint with c.first <= t
     State y = c.second;
     if (t > c.first)
       advance(w, y, P, t - c.first);
@@ -191,7 +202,7 @@ bool ignition_trajectory(Worker& w, const std::string& fuel, double phi, double 
       break;
     t += h;
     if (t > t_max)
-      return false;   // too slow to ignite: the caller draws another mixture
+      return false;  // too slow to ignite: the caller draws another mixture
     cps.emplace_back(t, std::move(y));
     h *= 1.25;
   }
@@ -262,10 +273,13 @@ void build_batch(const Options& o, std::vector<Worker>& workers, BatchDataset& d
   std::mt19937_64 rng(o.seed);
 
   int n_cold = 0, n_ign = 0, n_burn = 0;
-  if (o.batch == "cold") n_cold = o.n;
-  else if (o.batch == "ignition") n_ign = o.n;
-  else if (o.batch == "burning") n_burn = o.n;
-  else {   // mixed
+  if (o.batch == "cold")
+    n_cold = o.n;
+  else if (o.batch == "ignition")
+    n_ign = o.n;
+  else if (o.batch == "burning")
+    n_burn = o.n;
+  else {  // mixed
     n_ign = std::max(1, static_cast<int>(std::lround(0.01 * o.n)));
     n_cold = o.n - n_ign;
   }
@@ -284,8 +298,7 @@ void build_batch(const Options& o, std::vector<Worker>& workers, BatchDataset& d
     // Trajectories: 8 ignition or 16 burning states each; capped, with states
     // reused beyond the pool. Each trajectory draws from its own seed, so the
     // result does not depend on the number of threads.
-    const int m = std::min(o.max_trajectories,
-                           std::max((n_ign + 7) / 8, (n_burn + 15) / 16));
+    const int m = std::min(o.max_trajectories, std::max((n_ign + 7) / 8, (n_burn + 15) / 16));
     std::vector<Trajectory> tr(m);
     const std::uint64_t base = rng();
     parallel_for(workers, m, [&](Worker& w, int i) {
@@ -307,7 +320,7 @@ void build_batch(const Options& o, std::vector<Worker>& workers, BatchDataset& d
                 tau_max);
 
     auto draw = [&](int count, bool ignition, std::int32_t k) {
-      std::vector<std::pair<int, int>> pool;   // (trajectory, state)
+      std::vector<std::pair<int, int>> pool;  // (trajectory, state)
       for (int i = 0; i < m; ++i)
         for (std::size_t j = 0; j < (ignition ? tr[i].ignition : tr[i].burning).size(); ++j)
           pool.emplace_back(i, static_cast<int>(j));
@@ -374,7 +387,7 @@ int main(int argc, char** argv) {
     OpenSMOKE::CheckKineticsFolder(folder);
     std::vector<Worker> workers(o.threads);
     {
-      boost::property_tree::ptree ptree;   // large for big mechanisms: freed after setup
+      boost::property_tree::ptree ptree;  // large for big mechanisms: freed after setup
       boost::property_tree::read_xml((folder / "kinetics.xml").string(), ptree);
       for (Worker& w : workers) {
         w.thermo.reset(new OpenSMOKE::ThermodynamicsMap_CHEMKIN(ptree, false));
@@ -401,22 +414,23 @@ int main(int argc, char** argv) {
       d.mechanism = mechanism_label(o.folder);
       d.batch = o.batch;
       d.dt = o.dt;
-      std::printf("make_reference: %s, ns = %d, batch %s, %d states, dt = %g s, fuel %s, "
-                  "%d threads\n", d.mechanism.c_str(), ns, d.batch.c_str(), d.n, d.dt,
-                  o.fuel.c_str(), o.threads);
+      std::printf(
+          "make_reference: %s, ns = %d, batch %s, %d states, dt = %g s, fuel %s, "
+          "%d threads\n",
+          d.mechanism.c_str(), ns, d.batch.c_str(), d.n, d.dt, o.fuel.c_str(), o.threads);
       build_batch(o, workers, d);
     }
     const auto t1 = std::chrono::steady_clock::now();
 
     // Reference integration, one state per task.
     d.tol = o.tol;
-    d.integrator = std::string("CVODE " SUNDIALS_VERSION " BDF, dense DQ Jacobian, serial CPU") +
-                   (o.unconstrained ? "" : ", Y >= 0 constraint");
+    d.integrator = std::string("CVODE " SUNDIALS_VERSION " BDF, dense DQ Jacobian, serial CPU")
+                   + (o.unconstrained ? "" : ", Y >= 0 constraint");
     const std::size_t nv = d.nv();
     std::vector<double> rhs_evals(d.n);
     parallel_for(workers, d.n, [&](Worker& w, int s) {
-      const IntegrationStats st = w.integ->integrate(&d.y0[s * nv], d.P[s], d.rho[s], d.cp[s],
-                                                     d.dt, &d.y1[s * nv]);
+      const IntegrationStats st =
+          w.integ->integrate(&d.y0[s * nv], d.P[s], d.rho[s], d.cp[s], d.dt, &d.y1[s * nv]);
       d.steps[s] = st.steps;
       rhs_evals[s] = static_cast<double>(st.rhs_evals);
     });
@@ -429,7 +443,7 @@ int main(int argc, char** argv) {
     // relative to all the atoms of the state, sum_e z_e: an element that is
     // absent (carbon in an H2/air state of the H2/CO mechanism) sits at
     // atol_Y noise, which is no drift.
-    const Eigen::MatrixXd& a = thermo.atomic_composition();   // [ns x elements]
+    const Eigen::MatrixXd& a = thermo.atomic_composition();  // [ns x elements]
     const int ne = static_cast<int>(a.cols());
     double worst_z = 0.;
     int bad = 0;
@@ -480,8 +494,10 @@ int main(int argc, char** argv) {
 
     const double drift_tol = 1e-10;
     if (bad > 0 || !(worst_z <= drift_tol)) {
-      std::fprintf(stderr, "make_reference: FAILED (element drift above %.0e or non-finite "
-                   "values)\n", drift_tol);
+      std::fprintf(stderr,
+                   "make_reference: FAILED (element drift above %.0e or non-finite "
+                   "values)\n",
+                   drift_tol);
       return 1;
     }
   } catch (const std::exception& e) {

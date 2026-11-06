@@ -16,6 +16,10 @@
 // Errors are scaled by the gross rates (opensmoke_reference.h), carried
 // through the same factors: MW_k/rho for dY_k/dt, 1/(rho cp) for dT/dt.
 // Target 1e-10 (CLAUDE.md).
+#include "MechanismView.cuh"
+#include "ThermoView.cuh"
+#include "opensmoke_reference.h"  // the only OpenSMOKE++ include in this executable
+#include "rhs_eval.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -23,15 +27,11 @@
 #include <cstdlib>
 #include <random>
 #include <vector>
-#include "MechanismView.cuh"
-#include "ThermoView.cuh"
-#include "opensmoke_reference.h"  // the only OpenSMOKE++ include in this executable
-#include "rhs_eval.h"
 
 namespace {
 
 const double tol = 1e-10;
-const double P_atm = 101325.;            // Pa
+const double P_atm = 101325.;  // Pa
 
 // Randomized integrator states, y[s*(ns+1) + k] with T last. Fixed seed: a
 // failure reproduces on the next run.
@@ -66,19 +66,36 @@ States random_states(int n, int ns, std::uint64_t seed) {
     double* y = st.at(s);
     st.P[s] = P_atm * std::pow(10., -3. + 6. * u(rng));
     switch (s % 7) {
-      case 0:  y[ns] = 50. + 150. * u(rng); break;
-      case 1:  y[ns] = T_max + 3000. * u(rng); break;
-      case 2:  y[ns] = (s % 2) ? T_min : T_max; break;
-      default: y[ns] = 300. + 2700. * u(rng); break;
+      case 0:
+        y[ns] = 50. + 150. * u(rng);
+        break;
+      case 1:
+        y[ns] = T_max + 3000. * u(rng);
+        break;
+      case 2:
+        y[ns] = (s % 2) ? T_min : T_max;
+        break;
+      default:
+        y[ns] = 300. + 2700. * u(rng);
+        break;
     }
     const int kind = s % 5;
     const int dominant = static_cast<int>(u(rng) * ns) % ns;
     for (int k = 0; k < ns; ++k) {
       switch (kind) {
-        case 0: case 4: y[k] = u(rng); break;
-        case 1: y[k] = std::pow(10., -30. * u(rng)); break;
-        case 2: y[k] = (u(rng) < 0.5) ? 0. : u(rng); break;
-        case 3: y[k] = (k == dominant) ? 1. : 1e-12; break;
+        case 0:
+        case 4:
+          y[k] = u(rng);
+          break;
+        case 1:
+          y[k] = std::pow(10., -30. * u(rng));
+          break;
+        case 2:
+          y[k] = (u(rng) < 0.5) ? 0. : u(rng);
+          break;
+        case 3:
+          y[k] = (k == dominant) ? 1. : 1e-12;
+          break;
       }
     }
     if (kind == 2)
@@ -101,12 +118,13 @@ States random_states(int n, int ns, std::uint64_t seed) {
 // Prints the first few failures in full, counts the rest.
 struct FailureLog {
   int count = 0;
-  void report(const char* what, int s, const States& st, const char* name, double got,
-              double want, double err) {
+  void report(const char* what, int s, const States& st, const char* name, double got, double want,
+              double err) {
     if (count++ < 10)
-      std::fprintf(stderr, "FAIL %s%s, state %d (T = %.6g K, P = %.6g Pa, kind %d): %.17g, "
-                   "reference %.17g, error %.2e\n", what, name, s, st.at(s)[st.ns], st.P[s],
-                   s % 5, got, want, err);
+      std::fprintf(stderr,
+                   "FAIL %s%s, state %d (T = %.6g K, P = %.6g Pa, kind %d): %.17g, "
+                   "reference %.17g, error %.2e\n",
+                   what, name, s, st.at(s)[st.ns], st.P[s], s % 5, got, want, err);
   }
 };
 
@@ -132,7 +150,7 @@ int main(int argc, char** argv) {
   Mechanism mech(mt);
   Thermo thermo(tt);
   const int ns = mt.ns, nr = mt.nr;
-  const std::size_t nv = ns + 1;   // values per state
+  const std::size_t nv = ns + 1;  // values per state
 
   const States st = random_states(n, ns, 20261027);
 
@@ -181,8 +199,8 @@ int main(int argc, char** argv) {
       if (k < static_cast<std::size_t>(ns)) {
         worst_Y = std::max(worst_Y, err);
         if (!(err <= tol))  // !(<=) also catches NaN
-          fY.report("dY/dt of ", s, st, thermodynamicsMap.NamesOfSpecies()[k].c_str(),
-                    dy[i], dy_ref[i], err);
+          fY.report("dY/dt of ", s, st, thermodynamicsMap.NamesOfSpecies()[k].c_str(), dy[i],
+                    dy_ref[i], err);
       } else {
         worst_T = std::max(worst_T, err);
         if (!(err <= tol))

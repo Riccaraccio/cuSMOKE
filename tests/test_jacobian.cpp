@@ -18,6 +18,12 @@
 // I - gamma J. The error reported is |J - J_fd| in units
 // of that bound. Default tol 1e-6, the accuracy of the differences, not of an
 // analytic Jacobian.
+#include "JacobianPattern.h"
+#include "MechanismView.cuh"
+#include "ThermoView.cuh"
+#include "batch_dataset.h"
+#include "fd_jacobian.h"  // the only OpenSMOKE++ include in this executable
+#include "jacobian_eval.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -25,12 +31,6 @@
 #include <cstring>
 #include <string>
 #include <vector>
-#include "JacobianPattern.h"
-#include "MechanismView.cuh"
-#include "ThermoView.cuh"
-#include "batch_dataset.h"
-#include "fd_jacobian.h"  // the only OpenSMOKE++ include in this executable
-#include "jacobian_eval.h"
 
 int main(int argc, char** argv) {
   if (argc < 2) {
@@ -42,9 +42,12 @@ int main(int argc, char** argv) {
   double tol = 1e-6;
   std::string dataset;
   for (int i = 2; i < argc; ++i) {
-    if (!std::strcmp(argv[i], "--states") && i + 1 < argc) nstates = std::atoi(argv[++i]);
-    else if (!std::strcmp(argv[i], "--dataset") && i + 1 < argc) dataset = argv[++i];
-    else if (!std::strcmp(argv[i], "--tol") && i + 1 < argc) tol = std::atof(argv[++i]);
+    if (!std::strcmp(argv[i], "--states") && i + 1 < argc)
+      nstates = std::atoi(argv[++i]);
+    else if (!std::strcmp(argv[i], "--dataset") && i + 1 < argc)
+      dataset = argv[++i];
+    else if (!std::strcmp(argv[i], "--tol") && i + 1 < argc)
+      tol = std::atof(argv[++i]);
     else {
       std::fprintf(stderr, "unknown argument %s\n", argv[i]);
       return 2;
@@ -105,17 +108,20 @@ int main(int argc, char** argv) {
     fd_jacobian(thermoMap, kineticsMap, Formulation::FixedMW, P[s], rho[s], cp[s], &y[s * n], fd,
                 &scale, &noise);
     double jmax = 0.;
-    for (double v : fd) jmax = std::max(jmax, std::abs(v));
+    for (double v : fd)
+      jmax = std::max(jmax, std::abs(v));
     for (int k = 0; k < n; ++k) {
       for (int e = pat.ptr[k]; e < pat.ptr[k + 1]; ++e) {
         const int m = pat.idx[e];
         const double got = J[static_cast<std::size_t>(s) * nnz + e], want = fd[k * n + m];
         if (std::isnan(got)) {
-          if (++nan <= 5) std::printf("  NaN: state %d, d f(%s) / d %s\n", s, name(k).c_str(), name(m).c_str());
+          if (++nan <= 5)
+            std::printf("  NaN: state %d, d f(%s) / d %s\n", s, name(k).c_str(), name(m).c_str());
           continue;
         }
         const double bound = tol * std::abs(want) + 100. * noise[k * n + m] + 1e-18 * jmax;
-        const double err = bound > 0. ? std::abs(got - want) / bound : (got == want ? 0. : INFINITY);
+        const double err =
+            bound > 0. ? std::abs(got - want) / bound : (got == want ? 0. : INFINITY);
         over += (err > 1.);
         if (err > worst) {
           worst = err;
@@ -126,11 +132,14 @@ int main(int argc, char** argv) {
     }
   }
   {
-    const int k = static_cast<int>(std::upper_bound(pat.ptr.begin(), pat.ptr.end(), worst_e) - pat.ptr.begin()) - 1;
+    const int k = static_cast<int>(std::upper_bound(pat.ptr.begin(), pat.ptr.end(), worst_e)
+                                   - pat.ptr.begin())
+                  - 1;
     const int m = pat.idx[worst_e];
-    std::printf("  worst: state %d, d f(%s) / d %s: %.2e of the bound (tol %.0e; %lld entries over, "
-                "%lld NaN)\n",
-                worst_s, name(k).c_str(), name(m).c_str(), worst, tol, over, nan);
+    std::printf(
+        "  worst: state %d, d f(%s) / d %s: %.2e of the bound (tol %.0e; %lld entries over, "
+        "%lld NaN)\n",
+        worst_s, name(k).c_str(), name(m).c_str(), worst, tol, over, nan);
   }
   if (nan || over) {
     std::printf("jacobian: FAILED\n");

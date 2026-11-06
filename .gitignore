@@ -22,6 +22,7 @@ a.out
 
 # Personal Claude Code notes
 CLAUDE.local.md
+.claude/worktrees/
 
 # Preprocessed outputs of the large test mechanisms (14 MB and 35 MB): rerun
 # the OpenSMOKE++ preprocessor in the mechanism folder (input.dic) to get them.

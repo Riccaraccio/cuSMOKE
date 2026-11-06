@@ -48,10 +48,10 @@ std::vector<double> eval_jacobian(const MechanismView& m, const ThermoView& th,
   CUDA_CHECK(cudaMemset(d_Je, 0xFF, nJ * sizeof(double)));
   CUDA_CHECK(cudaMemset(d_Jt, 0xFF, nJ * sizeof(double)));
 
-  batch_jacobian(n, d_y, d_P, d_rho, d_cp, m, th, d_ptr, d_idx, d_J, nnz, 1);   // J[s*nnz + e]
+  batch_jacobian(n, d_y, d_P, d_rho, d_cp, m, th, d_ptr, d_idx, d_J, nnz, 1);  // J[s*nnz + e]
   batch_jacobian(n, d_y, d_P, d_rho, d_cp, m, th, d_ptr, d_idx, d_Je, 1, n);   // J[e*n + s]
-  entry_to_state_major(n, nnz, d_Je, n, d_Jt);                                   // J[s*nnz + e]
-  CUDA_CHECK(cudaDeviceSynchronize());   // reports execution errors here
+  entry_to_state_major(n, nnz, d_Je, n, d_Jt);                                 // J[s*nnz + e]
+  CUDA_CHECK(cudaDeviceSynchronize());  // reports execution errors here
 
   std::vector<double> J(nJ), Je(nJ), Jt(nJ);
   CUDA_CHECK(cudaMemcpy(J.data(), d_J, nJ * sizeof(double), cudaMemcpyDeviceToHost));

@@ -7,6 +7,8 @@
 //      against a dense LU without pivoting of the same permuted matrix, every
 //      dense nonzero inside the symbolic pattern, and a solve.
 //   3. symbolic_lu rejects a non-permutation.
+#include "JacobianPattern.h"
+#include "lu_reference.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -14,8 +16,6 @@
 #include <set>
 #include <stdexcept>
 #include <vector>
-#include "JacobianPattern.h"
-#include "lu_reference.h"
 
 namespace {
 
@@ -68,18 +68,21 @@ MechanismTables hand_mechanism() {
 
 std::vector<std::set<int>> rows_of(const SparsePattern& p) {
   std::vector<std::set<int>> r(p.n);
-  for (int i = 0; i < p.n; ++i) r[i].insert(p.idx.begin() + p.ptr[i], p.idx.begin() + p.ptr[i + 1]);
+  for (int i = 0; i < p.n; ++i)
+    r[i].insert(p.idx.begin() + p.ptr[i], p.idx.begin() + p.ptr[i + 1]);
   return r;
 }
 
 void test_hand_mechanism() {
   const MechanismTables mt = hand_mechanism();
-  const std::vector<std::set<int>> exact = {
-      {0, 1, 2, 3, 4, 5}, {0, 1, 5}, {0, 1, 2, 3, 5}, {0, 1, 2, 3, 4, 5}, {4}, {0, 1, 2, 3, 4, 5}};
-  const std::vector<std::set<int>> dropped = {
-      {0, 1, 2, 3, 5}, {0, 1, 5}, {0, 1, 2, 3, 5}, {0, 1, 2, 3, 5}, {4}, {0, 1, 2, 3, 5}};
-  check(rows_of(jacobian_pattern(mt, ThirdBody::Exact)) == exact, "hand mechanism, third body exact");
-  check(rows_of(jacobian_pattern(mt, ThirdBody::Dropped)) == dropped, "hand mechanism, third body dropped");
+  const std::vector<std::set<int>> exact = {{0, 1, 2, 3, 4, 5}, {0, 1, 5}, {0, 1, 2, 3, 5},
+                                            {0, 1, 2, 3, 4, 5}, {4},       {0, 1, 2, 3, 4, 5}};
+  const std::vector<std::set<int>> dropped = {{0, 1, 2, 3, 5}, {0, 1, 5}, {0, 1, 2, 3, 5},
+                                              {0, 1, 2, 3, 5}, {4},       {0, 1, 2, 3, 5}};
+  check(rows_of(jacobian_pattern(mt, ThirdBody::Exact)) == exact,
+        "hand mechanism, third body exact");
+  check(rows_of(jacobian_pattern(mt, ThirdBody::Dropped)) == dropped,
+        "hand mechanism, third body dropped");
 }
 
 // Random n x n pattern: diagonal, off-diagonal entries with probability
@@ -91,7 +94,8 @@ SparsePattern random_pattern(int n, double density, int dense, std::mt19937_64& 
   p.ptr.push_back(0);
   for (int i = 0; i < n; ++i) {
     for (int j = 0; j < n; ++j)
-      if (i == j || i == dense || j == dense || u(rng) < density) p.idx.push_back(j);
+      if (i == j || i == dense || j == dense || u(rng) < density)
+        p.idx.push_back(j);
     p.ptr.push_back(static_cast<int>(p.idx.size()));
   }
   return p;
@@ -103,7 +107,8 @@ void dense_lu(std::vector<double>& m, int n) {
     for (int i = k + 1; i < n; ++i) {
       const double l = m[i * n + k] / m[k * n + k];
       m[i * n + k] = l;
-      for (int j = k + 1; j < n; ++j) m[i * n + j] -= l * m[k * n + j];
+      for (int j = k + 1; j < n; ++j)
+        m[i * n + j] -= l * m[k * n + j];
     }
 }
 
@@ -117,7 +122,8 @@ void test_random(int n, double density, std::uint64_t seed) {
   for (int r = 0; r < n; ++r) {
     double off = 0.;
     for (int e = a.ptr[r]; e < a.ptr[r + 1]; ++e)
-      if (a.idx[e] != r) off += std::abs(vals[e] = u(rng));
+      if (a.idx[e] != r)
+        off += std::abs(vals[e] = u(rng));
     vals[a.find(r, r)] = 1. + off;
   }
 
@@ -143,19 +149,24 @@ void test_random(int n, double density, std::uint64_t seed) {
         const int p = s.lu.find(i, j);
         const double d = dense[i * n + j];
         scale = std::max(scale, std::abs(d));
-        if (p < 0) outside += (d != 0.);
-        else err = std::max(err, std::abs(lu[p] - d));
+        if (p < 0)
+          outside += (d != 0.);
+        else
+          err = std::max(err, std::abs(lu[p] - d));
       }
     check(outside == 0, "dense LU nonzero outside the symbolic pattern");
     check(err <= 1e-13 * scale, "schedule LU differs from dense LU");
 
     std::vector<double> x(n), b(n, 0.);
-    for (double& v : x) v = u(rng);
+    for (double& v : x)
+      v = u(rng);
     for (int r = 0; r < n; ++r)
-      for (int e = a.ptr[r]; e < a.ptr[r + 1]; ++e) b[r] += vals[e] * x[a.idx[e]];
+      for (int e = a.ptr[r]; e < a.ptr[r + 1]; ++e)
+        b[r] += vals[e] * x[a.idx[e]];
     const std::vector<double> xs = lu_solve_reference(s, lu, b);
     double xerr = 0.;
-    for (int i = 0; i < n; ++i) xerr = std::max(xerr, std::abs(xs[i] - x[i]));
+    for (int i = 0; i < n; ++i)
+      xerr = std::max(xerr, std::abs(xs[i] - x[i]));
     check(xerr <= 1e-12, "solve");
     if (err > 1e-13 * scale || xerr > 1e-12)
       std::printf("  n %d seed %llu %s: LU err %.2e (scale %.2e), solve err %.2e\n", n,
@@ -184,7 +195,8 @@ void test_bad_perm() {
 
 int main() {
   test_hand_mechanism();
-  for (std::uint64_t seed = 1; seed <= 4; ++seed) test_random(40, 0.08, seed);
+  for (std::uint64_t seed = 1; seed <= 4; ++seed)
+    test_random(40, 0.08, seed);
   test_random(120, 0.03, 5);
   test_bad_perm();
   if (failures) {

@@ -25,12 +25,12 @@
 #include <vector>
 
 // SUNDIALS functions return 0 on success. Throws, as CvodeBatch.h promises.
-#define SUN_CHECK(call)                                                                  \
-  do {                                                                                   \
-    const int r_ = (call);                                                               \
-    if (r_ != 0)                                                                         \
-      throw std::runtime_error(std::string(#call) + " failed with " + std::to_string(r_) + \
-                               " at " + __FILE__ + ":" + std::to_string(__LINE__));      \
+#define SUN_CHECK(call)                                                                           \
+  do {                                                                                            \
+    const int r_ = (call);                                                                        \
+    if (r_ != 0)                                                                                  \
+      throw std::runtime_error(std::string(#call) + " failed with " + std::to_string(r_) + " at " \
+                               + __FILE__ + ":" + std::to_string(__LINE__));                      \
   } while (0)
 
 namespace {
@@ -46,21 +46,20 @@ T not_null(T p, const char* what) {
 // What the RHS callback needs, handed to CVODE with CVodeSetUserData.
 struct UserData {
   int n;
-  const double* P;     // device, [n]
-  const double* rho;   // device, [n]
-  const double* cp;    // device, [n]
+  const double* P;    // device, [n]
+  const double* rho;  // device, [n]
+  const double* cp;   // device, [n]
   MechanismView m;
   ThermoView th;
-  double* J_entry = nullptr;   // device, [nnz * n], direct LU only: J entry-major
+  double* J_entry = nullptr;  // device, [nnz * n], direct LU only: J entry-major
 };
 
 // f(t, y) for CVODE.
 // TODO(M3.3):
 int rhs(sunrealtype t, N_Vector y, N_Vector ydot, void* user) {
-
   //  - device pointers of y and ydot (N_VGetDeviceArrayPointer_Cuda)
   double* ydot_d = N_VGetDeviceArrayPointer_Cuda(ydot);
-  double * y_d = N_VGetDeviceArrayPointer_Cuda(y);
+  double* y_d = N_VGetDeviceArrayPointer_Cuda(y);
   UserData* ud = (UserData*)user;
 
   //  - batch_rhs (Reactor.cuh) on the stream the vectors use, or the default
@@ -94,7 +93,7 @@ int jac(sunrealtype, N_Vector y, N_Vector, SUNMatrix Jac, void* user, N_Vector, 
 CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, double dt, double* y,
                        const double* P, const double* rho, const double* cp,
                        const CvodeTolerances& tol, const CvodeDirectLu* direct) {
-  const int len = n*(m.ns + 1);
+  const int len = n * (m.ns + 1);
 
   // TODO(M3.3), in order:
   //  1. SUNContext.
@@ -103,21 +102,21 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
 
   //  2. P, rho, cp to the device; fill a UserData.
   double *P_d, *rho_d, *cp_d;
-  CUDA_CHECK(cudaMalloc(&P_d, sizeof(double)*n));
-  CUDA_CHECK(cudaMalloc(&rho_d, sizeof(double)*n));
-  CUDA_CHECK(cudaMalloc(&cp_d, sizeof(double)*n));
+  CUDA_CHECK(cudaMalloc(&P_d, sizeof(double) * n));
+  CUDA_CHECK(cudaMalloc(&rho_d, sizeof(double) * n));
+  CUDA_CHECK(cudaMalloc(&cp_d, sizeof(double) * n));
 
-  CUDA_CHECK(cudaMemcpy(P_d,     P, sizeof(double)*n, cudaMemcpyHostToDevice));
-  CUDA_CHECK(cudaMemcpy(rho_d, rho, sizeof(double)*n, cudaMemcpyHostToDevice));
-  CUDA_CHECK(cudaMemcpy(cp_d,   cp, sizeof(double)*n, cudaMemcpyHostToDevice));
+  CUDA_CHECK(cudaMemcpy(P_d, P, sizeof(double) * n, cudaMemcpyHostToDevice));
+  CUDA_CHECK(cudaMemcpy(rho_d, rho, sizeof(double) * n, cudaMemcpyHostToDevice));
+  CUDA_CHECK(cudaMemcpy(cp_d, cp, sizeof(double) * n, cudaMemcpyHostToDevice));
 
   UserData ud;
-  ud.n   = n;
-  ud.P   = P_d;
+  ud.n = n;
+  ud.P = P_d;
   ud.rho = rho_d;
-  ud.cp  = cp_d;
-  ud.m   = m;
-  ud.th  = th;
+  ud.cp = cp_d;
+  ud.m = m;
+  ud.th = th;
 
   //  3. N_Vector y of n*(ns+1) with N_VNew_Cuda; initial states in (host
   //     array, then N_VCopyToDevice_Cuda).
@@ -131,8 +130,8 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
   //     on T (per-component atol: CVodeSVtolerances).
   N_Vector atol = not_null(N_VNew_Cuda(len, ctx), "N_VNew_Cuda");
   double* atolh = N_VGetHostArrayPointer_Cuda(atol);
-  for (int i=0; i<len; i++) {
-    if (i % (m.ns+1) == m.ns) {
+  for (int i = 0; i < len; i++) {
+    if (i % (m.ns + 1) == m.ns) {
       atolh[i] = tol.atol_T;
     } else {
       atolh[i] = tol.atol_Y;
@@ -163,8 +162,8 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
 
   //  6. Linear solver.
   SUNLinearSolver ls = nullptr;
-  SUNMatrix A = nullptr;             // direct LU only
-  cusparseHandle_t cusp = nullptr;   // direct LU only
+  SUNMatrix A = nullptr;            // direct LU only
+  cusparseHandle_t cusp = nullptr;  // direct LU only
   if (direct == nullptr) {
     // SUNLinSol_SPGMR, no preconditioner; CVodeSetLinearSolver(cv, ls, nullptr).
     ls = not_null(SUNLinSol_SPGMR(y_d, SUN_PREC_NONE, 0, ctx), "SUNLinSol_SPGMR");
@@ -180,9 +179,9 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
     A = not_null(SUNMatrix_cuSparse_NewBlockCSR(n, m.ns + 1, m.ns + 1, pat.nnz(), cusp, ctx),
                  "SUNMatrix_cuSparse_NewBlockCSR");
     SUN_CHECK(SUNMatrix_cuSparse_SetFixedPattern(A, SUNTRUE));
-    std::vector<int> ptr = pat.ptr, idx = pat.idx;   // CopyToDevice takes non-const int*
+    std::vector<int> ptr = pat.ptr, idx = pat.idx;  // CopyToDevice takes non-const int*
     SUN_CHECK(SUNMatrix_cuSparse_CopyToDevice(A, nullptr, ptr.data(), idx.data()));
-    CUDA_CHECK(cudaMalloc(&ud.J_entry, sizeof(double)*pat.nnz()*n));
+    CUDA_CHECK(cudaMalloc(&ud.J_entry, sizeof(double) * pat.nnz() * n));
     ls = not_null(SUNLinSol_cuSmokeLU(n, *direct->lu, ctx), "SUNLinSol_cuSmokeLU");
     SUN_CHECK(CVodeSetLinearSolver(cv, ls, A));
     SUN_CHECK(CVodeSetJacFn(cv, jac));
@@ -192,10 +191,10 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
   //     step past dt and interpolate? (the CPU reference stops exactly at dt)
   SUN_CHECK(CVodeSetStopTime(cv, dt));
   sunrealtype t;
-  int status = CVode(cv, dt, y_d, &t,CV_NORMAL);
+  int status = CVode(cv, dt, y_d, &t, CV_NORMAL);
   if (status < 0)
-    throw std::runtime_error("CVode failed with flag " + std::to_string(status) + " at t = " +
-                             std::to_string(t) + " s");
+    throw std::runtime_error("CVode failed with flag " + std::to_string(status)
+                             + " at t = " + std::to_string(t) + " s");
 
   //  8. States back to y (N_VCopyFromDevice_Cuda), counters into CvodeStats.
   N_VCopyFromDevice_Cuda(y_d);
@@ -205,7 +204,7 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
   SUN_CHECK(CVodeGetNumLinRhsEvals(cv, &stats.lin_rhs_evals));
   SUN_CHECK(CVodeGetNumRhsEvals(cv, &stats.rhs_evals));
   SUN_CHECK(CVodeGetNumSteps(cv, &stats.steps));
-  SUN_CHECK(CVodeGetNumErrTestFails(cv,&stats.error_test_fails));
+  SUN_CHECK(CVodeGetNumErrTestFails(cv, &stats.error_test_fails));
   SUN_CHECK(CVodeGetNumNonlinSolvIters(cv, &stats.newton_iters));
   SUN_CHECK(CVodeGetNumNonlinSolvConvFails(cv, &stats.newton_fails));
   SUN_CHECK(CVodeGetNumLinIters(cv, &stats.linear_iters));

@@ -68,8 +68,8 @@ static void validate(const MechanismTables& t) {
   check_size("fo_par", t.fo_par, 5 * nfo);
   for (std::size_t i = 0; i < nfo; ++i) {
     const double* p = &t.fo_par[5 * i];
-    const std::string which = "falloff " + std::to_string(i) + " (reaction "
-                              + std::to_string(t.fo_rxn[i]) + ")";
+    const std::string which =
+        "falloff " + std::to_string(i) + " (reaction " + std::to_string(t.fo_rxn[i]) + ")";
     switch (t.fo_type[i]) {
       case kFalloffLindemann:
         break;
@@ -78,7 +78,7 @@ static void validate(const MechanismTables& t) {
         if (p[1] == 0. || p[2] == 0.)
           fail(which + ": Troe T*** and T* must be non-zero");
         break;
-      case kFalloffSRI:   // exp(-T/c)
+      case kFalloffSRI:  // exp(-T/c)
         if (p[2] == 0.)
           fail(which + ": SRI c must be non-zero");
         break;
@@ -102,20 +102,20 @@ static void validate(const MechanismTables& t) {
   check_size("plog_beta", t.plog_beta, nset);
   check_size("plog_EoverR", t.plog_EoverR, nset);
 
-  check_finite("lnA",         t.lnA);
-  check_finite("beta",        t.beta);
-  check_finite("EoverR",      t.EoverR);
-  check_finite("reac_nu",     t.reac_nu);
-  check_finite("prod_nu",     t.prod_nu);
-  check_finite("tb_eff",      t.tb_eff);
-  check_finite("fo_lnA",      t.fo_lnA);
-  check_finite("fo_beta",     t.fo_beta);
-  check_finite("fo_EoverR",   t.fo_EoverR);
-  check_finite("fo_par",      t.fo_par);
-  check_finite("fo_eff",      t.fo_eff);
-  check_finite("plog_lnP",    t.plog_lnP);
-  check_finite("plog_lnA",    t.plog_lnA);
-  check_finite("plog_beta",   t.plog_beta);
+  check_finite("lnA", t.lnA);
+  check_finite("beta", t.beta);
+  check_finite("EoverR", t.EoverR);
+  check_finite("reac_nu", t.reac_nu);
+  check_finite("prod_nu", t.prod_nu);
+  check_finite("tb_eff", t.tb_eff);
+  check_finite("fo_lnA", t.fo_lnA);
+  check_finite("fo_beta", t.fo_beta);
+  check_finite("fo_EoverR", t.fo_EoverR);
+  check_finite("fo_par", t.fo_par);
+  check_finite("fo_eff", t.fo_eff);
+  check_finite("plog_lnP", t.plog_lnP);
+  check_finite("plog_lnA", t.plog_lnA);
+  check_finite("plog_beta", t.plog_beta);
   check_finite("plog_EoverR", t.plog_EoverR);
 }
 
@@ -129,36 +129,36 @@ Mechanism::Mechanism(const MechanismTables& t) {
 
   // 2. Pack every table into one host buffer, recording its offset.
   std::vector<char> h;
-  const std::size_t o_lnA          = append(h, t.lnA);
-  const std::size_t o_beta         = append(h, t.beta);
-  const std::size_t o_EoverR       = append(h, t.EoverR);
-  const std::size_t o_reac_ptr     = append(h, t.reac_ptr);
-  const std::size_t o_reac_idx     = append(h, t.reac_idx);
-  const std::size_t o_reac_nu      = append(h, t.reac_nu);
-  const std::size_t o_prod_ptr     = append(h, t.prod_ptr);
-  const std::size_t o_prod_idx     = append(h, t.prod_idx);
-  const std::size_t o_prod_nu      = append(h, t.prod_nu);
-  const std::size_t o_reversible   = append(h, t.reversible);
-  const std::size_t o_tb_rxn       = append(h, t.tb_rxn);
-  const std::size_t o_tb_ptr       = append(h, t.tb_ptr);
-  const std::size_t o_tb_idx       = append(h, t.tb_idx);
-  const std::size_t o_tb_eff       = append(h, t.tb_eff);
-  const std::size_t o_fo_rxn       = append(h, t.fo_rxn);
-  const std::size_t o_fo_type      = append(h, t.fo_type);
-  const std::size_t o_fo_lnA       = append(h, t.fo_lnA);
-  const std::size_t o_fo_beta      = append(h, t.fo_beta);
-  const std::size_t o_fo_EoverR    = append(h, t.fo_EoverR);
-  const std::size_t o_fo_par       = append(h, t.fo_par);
-  const std::size_t o_fo_ptr       = append(h, t.fo_ptr);
-  const std::size_t o_fo_idx       = append(h, t.fo_idx);
-  const std::size_t o_fo_eff       = append(h, t.fo_eff);
-  const std::size_t o_plog_rxn     = append(h, t.plog_rxn);
-  const std::size_t o_plog_ptr     = append(h, t.plog_ptr);
-  const std::size_t o_plog_lnP     = append(h, t.plog_lnP);
+  const std::size_t o_lnA = append(h, t.lnA);
+  const std::size_t o_beta = append(h, t.beta);
+  const std::size_t o_EoverR = append(h, t.EoverR);
+  const std::size_t o_reac_ptr = append(h, t.reac_ptr);
+  const std::size_t o_reac_idx = append(h, t.reac_idx);
+  const std::size_t o_reac_nu = append(h, t.reac_nu);
+  const std::size_t o_prod_ptr = append(h, t.prod_ptr);
+  const std::size_t o_prod_idx = append(h, t.prod_idx);
+  const std::size_t o_prod_nu = append(h, t.prod_nu);
+  const std::size_t o_reversible = append(h, t.reversible);
+  const std::size_t o_tb_rxn = append(h, t.tb_rxn);
+  const std::size_t o_tb_ptr = append(h, t.tb_ptr);
+  const std::size_t o_tb_idx = append(h, t.tb_idx);
+  const std::size_t o_tb_eff = append(h, t.tb_eff);
+  const std::size_t o_fo_rxn = append(h, t.fo_rxn);
+  const std::size_t o_fo_type = append(h, t.fo_type);
+  const std::size_t o_fo_lnA = append(h, t.fo_lnA);
+  const std::size_t o_fo_beta = append(h, t.fo_beta);
+  const std::size_t o_fo_EoverR = append(h, t.fo_EoverR);
+  const std::size_t o_fo_par = append(h, t.fo_par);
+  const std::size_t o_fo_ptr = append(h, t.fo_ptr);
+  const std::size_t o_fo_idx = append(h, t.fo_idx);
+  const std::size_t o_fo_eff = append(h, t.fo_eff);
+  const std::size_t o_plog_rxn = append(h, t.plog_rxn);
+  const std::size_t o_plog_ptr = append(h, t.plog_ptr);
+  const std::size_t o_plog_lnP = append(h, t.plog_lnP);
   const std::size_t o_plog_lev_ptr = append(h, t.plog_lev_ptr);
-  const std::size_t o_plog_lnA     = append(h, t.plog_lnA);
-  const std::size_t o_plog_beta    = append(h, t.plog_beta);
-  const std::size_t o_plog_EoverR  = append(h, t.plog_EoverR);
+  const std::size_t o_plog_lnA = append(h, t.plog_lnA);
+  const std::size_t o_plog_beta = append(h, t.plog_beta);
+  const std::size_t o_plog_EoverR = append(h, t.plog_EoverR);
   bytes_ = h.size();
 
   // 3. One cudaMalloc, one cudaMemcpy.
@@ -166,48 +166,48 @@ Mechanism::Mechanism(const MechanismTables& t) {
   CUDA_CHECK(cudaMemcpy(d_base_, h.data(), bytes_, cudaMemcpyHostToDevice));
 
   // 4. Sizes and typed pointers into the device buffer.
-  v_.ns        = t.ns;
-  v_.nr        = t.nr;
-  v_.reac_nnz  = t.reac_ptr[t.nr];
-  v_.prod_nnz  = t.prod_ptr[t.nr];
-  v_.ntb       = static_cast<int>(t.tb_rxn.size());
-  v_.tb_nnz    = t.tb_ptr[v_.ntb];
-  v_.nfo       = static_cast<int>(t.fo_rxn.size());
-  v_.fo_nnz    = t.fo_ptr[v_.nfo];
-  v_.nplog     = static_cast<int>(t.plog_rxn.size());
+  v_.ns = t.ns;
+  v_.nr = t.nr;
+  v_.reac_nnz = t.reac_ptr[t.nr];
+  v_.prod_nnz = t.prod_ptr[t.nr];
+  v_.ntb = static_cast<int>(t.tb_rxn.size());
+  v_.tb_nnz = t.tb_ptr[v_.ntb];
+  v_.nfo = static_cast<int>(t.fo_rxn.size());
+  v_.fo_nnz = t.fo_ptr[v_.nfo];
+  v_.nplog = static_cast<int>(t.plog_rxn.size());
   v_.plog_nlev = t.plog_ptr[v_.nplog];
   v_.plog_nset = t.plog_lev_ptr[v_.plog_nlev];
 
-  v_.lnA          = at<double>(d_base_, o_lnA);
-  v_.beta         = at<double>(d_base_, o_beta);
-  v_.EoverR       = at<double>(d_base_, o_EoverR);
-  v_.reac_ptr     = at<int>(d_base_, o_reac_ptr);
-  v_.reac_idx     = at<int>(d_base_, o_reac_idx);
-  v_.reac_nu      = at<double>(d_base_, o_reac_nu);
-  v_.prod_ptr     = at<int>(d_base_, o_prod_ptr);
-  v_.prod_idx     = at<int>(d_base_, o_prod_idx);
-  v_.prod_nu      = at<double>(d_base_, o_prod_nu);
-  v_.reversible   = at<int>(d_base_, o_reversible);
-  v_.tb_rxn       = at<int>(d_base_, o_tb_rxn);
-  v_.tb_ptr       = at<int>(d_base_, o_tb_ptr);
-  v_.tb_idx       = at<int>(d_base_, o_tb_idx);
-  v_.tb_eff       = at<double>(d_base_, o_tb_eff);
-  v_.fo_rxn       = at<int>(d_base_, o_fo_rxn);
-  v_.fo_type      = at<int>(d_base_, o_fo_type);
-  v_.fo_lnA       = at<double>(d_base_, o_fo_lnA);
-  v_.fo_beta      = at<double>(d_base_, o_fo_beta);
-  v_.fo_EoverR    = at<double>(d_base_, o_fo_EoverR);
-  v_.fo_par       = at<double>(d_base_, o_fo_par);
-  v_.fo_ptr       = at<int>(d_base_, o_fo_ptr);
-  v_.fo_idx       = at<int>(d_base_, o_fo_idx);
-  v_.fo_eff       = at<double>(d_base_, o_fo_eff);
-  v_.plog_rxn     = at<int>(d_base_, o_plog_rxn);
-  v_.plog_ptr     = at<int>(d_base_, o_plog_ptr);
-  v_.plog_lnP     = at<double>(d_base_, o_plog_lnP);
+  v_.lnA = at<double>(d_base_, o_lnA);
+  v_.beta = at<double>(d_base_, o_beta);
+  v_.EoverR = at<double>(d_base_, o_EoverR);
+  v_.reac_ptr = at<int>(d_base_, o_reac_ptr);
+  v_.reac_idx = at<int>(d_base_, o_reac_idx);
+  v_.reac_nu = at<double>(d_base_, o_reac_nu);
+  v_.prod_ptr = at<int>(d_base_, o_prod_ptr);
+  v_.prod_idx = at<int>(d_base_, o_prod_idx);
+  v_.prod_nu = at<double>(d_base_, o_prod_nu);
+  v_.reversible = at<int>(d_base_, o_reversible);
+  v_.tb_rxn = at<int>(d_base_, o_tb_rxn);
+  v_.tb_ptr = at<int>(d_base_, o_tb_ptr);
+  v_.tb_idx = at<int>(d_base_, o_tb_idx);
+  v_.tb_eff = at<double>(d_base_, o_tb_eff);
+  v_.fo_rxn = at<int>(d_base_, o_fo_rxn);
+  v_.fo_type = at<int>(d_base_, o_fo_type);
+  v_.fo_lnA = at<double>(d_base_, o_fo_lnA);
+  v_.fo_beta = at<double>(d_base_, o_fo_beta);
+  v_.fo_EoverR = at<double>(d_base_, o_fo_EoverR);
+  v_.fo_par = at<double>(d_base_, o_fo_par);
+  v_.fo_ptr = at<int>(d_base_, o_fo_ptr);
+  v_.fo_idx = at<int>(d_base_, o_fo_idx);
+  v_.fo_eff = at<double>(d_base_, o_fo_eff);
+  v_.plog_rxn = at<int>(d_base_, o_plog_rxn);
+  v_.plog_ptr = at<int>(d_base_, o_plog_ptr);
+  v_.plog_lnP = at<double>(d_base_, o_plog_lnP);
   v_.plog_lev_ptr = at<int>(d_base_, o_plog_lev_ptr);
-  v_.plog_lnA     = at<double>(d_base_, o_plog_lnA);
-  v_.plog_beta    = at<double>(d_base_, o_plog_beta);
-  v_.plog_EoverR  = at<double>(d_base_, o_plog_EoverR);
+  v_.plog_lnA = at<double>(d_base_, o_plog_lnA);
+  v_.plog_beta = at<double>(d_base_, o_plog_beta);
+  v_.plog_EoverR = at<double>(d_base_, o_plog_EoverR);
 }
 
 Mechanism::~Mechanism() {

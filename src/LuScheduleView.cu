@@ -53,8 +53,9 @@ static void validate(const LuSymbolic& s) {
       // (i, k) with k < i updates row i along U row k past its diagonal.
       const int expected = (p < s.diag[i]) ? s.lu.ptr[k + 1] - s.diag[k] - 1 : 0;
       if (s.upd_ptr[p + 1] - s.upd_ptr[p] != expected)
-        fail("position " + std::to_string(p) + " has " + std::to_string(s.upd_ptr[p + 1] - s.upd_ptr[p])
-             + " updates, expected " + std::to_string(expected));
+        fail("position " + std::to_string(p) + " has "
+             + std::to_string(s.upd_ptr[p + 1] - s.upd_ptr[p]) + " updates, expected "
+             + std::to_string(expected));
     }
 }
 
@@ -66,12 +67,12 @@ LuSchedule::LuSchedule(const LuSymbolic& s) {
   }
 
   std::vector<char> h;
-  const std::size_t o_perm    = append(h, s.perm);
-  const std::size_t o_iperm   = append(h, s.iperm);
-  const std::size_t o_lu_ptr  = append(h, s.lu.ptr);
-  const std::size_t o_lu_idx  = append(h, s.lu.idx);
-  const std::size_t o_diag    = append(h, s.diag);
-  const std::size_t o_from_a  = append(h, s.from_a);
+  const std::size_t o_perm = append(h, s.perm);
+  const std::size_t o_iperm = append(h, s.iperm);
+  const std::size_t o_lu_ptr = append(h, s.lu.ptr);
+  const std::size_t o_lu_idx = append(h, s.lu.idx);
+  const std::size_t o_diag = append(h, s.diag);
+  const std::size_t o_from_a = append(h, s.from_a);
   const std::size_t o_upd_ptr = append(h, s.upd_ptr);
   const std::size_t o_upd_dst = append(h, s.upd_dst);
   bytes_ = h.size();
@@ -79,17 +80,17 @@ LuSchedule::LuSchedule(const LuSymbolic& s) {
   CUDA_CHECK(cudaMalloc(&d_base_, bytes_));
   CUDA_CHECK(cudaMemcpy(d_base_, h.data(), bytes_, cudaMemcpyHostToDevice));
 
-  v_.n      = s.n;
-  v_.nnz_a  = static_cast<int>(s.from_a.size());
+  v_.n = s.n;
+  v_.nnz_a = static_cast<int>(s.from_a.size());
   v_.nnz_lu = s.lu.nnz();
-  v_.n_upd  = static_cast<int>(s.upd_dst.size());
+  v_.n_upd = static_cast<int>(s.upd_dst.size());
 
-  v_.perm    = at<int>(d_base_, o_perm);
-  v_.iperm   = at<int>(d_base_, o_iperm);
-  v_.lu_ptr  = at<int>(d_base_, o_lu_ptr);
-  v_.lu_idx  = at<int>(d_base_, o_lu_idx);
-  v_.diag    = at<int>(d_base_, o_diag);
-  v_.from_a  = at<int>(d_base_, o_from_a);
+  v_.perm = at<int>(d_base_, o_perm);
+  v_.iperm = at<int>(d_base_, o_iperm);
+  v_.lu_ptr = at<int>(d_base_, o_lu_ptr);
+  v_.lu_idx = at<int>(d_base_, o_lu_idx);
+  v_.diag = at<int>(d_base_, o_diag);
+  v_.from_a = at<int>(d_base_, o_from_a);
   v_.upd_ptr = at<int>(d_base_, o_upd_ptr);
   v_.upd_dst = at<int>(d_base_, o_upd_dst);
 }

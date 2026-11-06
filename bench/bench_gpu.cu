@@ -15,7 +15,9 @@ double median(std::vector<double> v) {
   return (v.size() % 2) ? v[h] : 0.5 * (v[h - 1] + v[h]);
 }
 
-double minimum(const std::vector<double>& v) { return *std::min_element(v.begin(), v.end()); }
+double minimum(const std::vector<double>& v) {
+  return *std::min_element(v.begin(), v.end());
+}
 
 }  // namespace
 
@@ -35,9 +37,9 @@ GpuTiming time_gpu(const MechanismView& m, const ThermoView& th, const std::vect
   auto end_to_end = [&]() {
     bs.upload(T.data(), P.data(), Y.data());
     formation_rates(bs.view(), m, th);
-    bs.download(wdot.data(), Q.data());   // synchronous: waits for the kernel
+    bs.download(wdot.data(), Q.data());  // synchronous: waits for the kernel
   };
-  end_to_end();   // warm-up: first launch of each kernel instance loads it
+  end_to_end();  // warm-up: first launch of each kernel instance loads it
 
   std::vector<double> e2e, kernel;
   for (int i = 0; i < reps; ++i) {

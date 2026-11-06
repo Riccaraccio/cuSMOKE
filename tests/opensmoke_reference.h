@@ -12,19 +12,19 @@
 //   wdot_k: |wdot - wdot_ref| / sum_r |nu_kr| (|forward_r| + |backward_r|)
 //   Q:      |Q - Q_ref| / sum_k scale(wdot_k) |h_k|
 // with the forward/backward rates from OpenSMOKE++.
+#include "opensmoke/MechanismFromOpenSMOKE.h"
+#include "opensmoke/ThermoFromOpenSMOKE.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <limits>
 #include <vector>
-#include "opensmoke/ThermoFromOpenSMOKE.h"
-#include "opensmoke/MechanismFromOpenSMOKE.h"
 
 // OpenSMOKE++'s values for one state, plus the gross rates the errors are scaled by.
 struct Reference {
-  std::vector<double> q, fwd, bwd;  // [nr]
-  std::vector<double> wdot, h, c;   // [ns]; h = h_k/RT; c [kmol/m^3]
-  std::vector<double> x;            // [ns] mole fractions
+  std::vector<double> q, fwd, bwd;    // [nr]
+  std::vector<double> wdot, h, c;     // [ns]; h = h_k/RT; c [kmol/m^3]
+  std::vector<double> x;              // [ns] mole fractions
   double Q = 0., cTot = 0., MW = 0.;  // MW: mixture [kg/kmol]
 
   Reference(int ns, int nr) : fwd(nr), bwd(nr), wdot(ns), x(ns) {}
@@ -91,7 +91,7 @@ inline double heat_release_scale(const std::vector<double>& wscale, const Refere
 //   dY_k/dt = MW_k wdot_k / rho,  dT/dt = Q / (rho cp)
 // with rho and cp frozen inputs. test_reactor_rhs checks the GPU against this
 // function, and make_reference integrates it.
-const double T_min = 200., T_max = 5000.;   // clamp of ReactorDevice.cuh
+const double T_min = 200., T_max = 5000.;  // clamp of ReactorDevice.cuh
 
 struct RhsScratch {
   std::vector<double> yc, x, c, wdot;
@@ -105,7 +105,7 @@ inline void reactor_rhs(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
   const std::size_t ns = thermo.NumberOfSpecies();
   const double T = std::clamp(y[ns], T_min, T_max);
   for (std::size_t k = 0; k < ns; ++k)
-    w.yc[k] = std::min(y[k], 1.);   // no lower bound, as ReactorDevice.cuh
+    w.yc[k] = std::min(y[k], 1.);  // no lower bound, as ReactorDevice.cuh
 
   // The call sequence of reference() above.
   thermo.SetTemperature(T);

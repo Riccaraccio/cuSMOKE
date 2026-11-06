@@ -54,10 +54,10 @@ inline std::size_t check_ptr(const char* name, const std::vector<int>& ptr, std:
     throw std::invalid_argument(std::string(name) + "[0] must be 0");
   for (std::size_t r = 0; r < n; ++r)
     if (ptr[r + 1] < ptr[r] + (nonempty ? 1 : 0))
-      throw std::invalid_argument(std::string(name)
-                                  + (nonempty ? " must be strictly increasing"
-                                              : " must be non-decreasing")
-                                  + " (row " + std::to_string(r) + ")");
+      throw std::invalid_argument(
+          std::string(name)
+          + (nonempty ? " must be strictly increasing" : " must be non-decreasing") + " (row "
+          + std::to_string(r) + ")");
   // ptr[0] == 0 and non-decreasing, so ptr[n] >= 0 and the cast is safe.
   return static_cast<std::size_t>(ptr[n]);
 }
@@ -66,8 +66,8 @@ inline std::size_t check_ptr(const char* name, const std::vector<int>& ptr, std:
 inline void check_index(const char* name, const std::vector<int>& idx, int n) {
   for (std::size_t j = 0; j < idx.size(); ++j)
     if (idx[j] < 0 || idx[j] >= n)
-      throw std::invalid_argument(std::string(name) + "[" + std::to_string(j) + "] = "
-                                  + std::to_string(idx[j]) + " is outside [0, "
+      throw std::invalid_argument(std::string(name) + "[" + std::to_string(j)
+                                  + "] = " + std::to_string(idx[j]) + " is outside [0, "
                                   + std::to_string(n) + ")");
 }
 
@@ -75,6 +75,5 @@ inline void check_index(const char* name, const std::vector<int>& idx, int n) {
 inline void check_finite(const char* name, const std::vector<double>& v) {
   for (std::size_t j = 0; j < v.size(); ++j)
     if (!std::isfinite(v[j]))
-      throw std::invalid_argument(std::string(name) + "[" + std::to_string(j)
-                                  + "] is not finite");
+      throw std::invalid_argument(std::string(name) + "[" + std::to_string(j) + "] is not finite");
 }

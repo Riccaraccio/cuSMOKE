@@ -3,8 +3,8 @@
 // No device code here, so host-only tests (.cpp, e.g. the translation unit
 // that includes OpenSMOKE++) can call it; implemented in thermo_eval.cu.
 
-#include <vector>
 #include "ThermoView.cuh"
+#include <vector>
 
 // Dimensionless cp/R, h/RT, s/R, g/RT, each [ns * nT], species-major: species
 // k at T[i] is at k*nT + i.

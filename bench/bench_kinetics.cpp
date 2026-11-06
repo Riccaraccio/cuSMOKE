@@ -27,6 +27,7 @@
 // relative to the state's largest |wdot|); a warning is printed above 1e-8.
 // Host-only translation unit: OpenSMOKE++ may be included in only one per
 // executable; the GPU side lives in bench_gpu.cu.
+#include <unistd.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -39,15 +40,14 @@
 #include <sstream>
 #include <string>
 #include <vector>
-#include <unistd.h>
 #if defined(_OPENMP)
 #include <omp.h>
 #endif
 #include "MechanismView.cuh"
 #include "ThermoView.cuh"
 #include "bench_gpu.h"
-#include "opensmoke/ThermoFromOpenSMOKE.h"
 #include "opensmoke/MechanismFromOpenSMOKE.h"  // the only OpenSMOKE++ include in this executable
+#include "opensmoke/ThermoFromOpenSMOKE.h"
 
 #ifndef CUSMOKE_BUILD_TYPE
 #define CUSMOKE_BUILD_TYPE "unknown"
@@ -109,13 +109,14 @@ void cpu_state(CpuWorker& w, const States& st, int ns, int s, double* wdot) {
   w.kin->SetTemperature(T);
   w.kin->SetPressure(P);
   double MW = 0.;
-  w.thermo->MoleFractions_From_MassFractions(w.x.data(), MW, &st.Y[static_cast<std::size_t>(s) * ns]);
+  w.thermo->MoleFractions_From_MassFractions(w.x.data(), MW,
+                                             &st.Y[static_cast<std::size_t>(s) * ns]);
   const double cTot = P / (PhysicalConstants::R_J_kmol * T);
   for (int k = 0; k < ns; ++k)
     w.c[k] = cTot * w.x[k];
   w.kin->ReactionRates(w.c.data(), cTot);
   w.kin->FormationRates(w.R.data());
-  volatile double Q = w.kin->HeatRelease(w.R.data());   // keep the call
+  volatile double Q = w.kin->HeatRelease(w.R.data());  // keep the call
   (void)Q;
   std::copy(w.R.begin(), w.R.end(), wdot);
 }
@@ -151,7 +152,7 @@ double median(std::vector<double> v) {
 double cpu_time(std::vector<CpuWorker>& workers, int threads, const States& st, int ns, int n,
                 int reps, std::vector<double>& wdot) {
   const double min_ms = 100.;
-  const double first = cpu_run(workers, threads, st, ns, n, wdot);   // also a warm-up
+  const double first = cpu_run(workers, threads, st, ns, n, wdot);  // also a warm-up
   const int passes = std::max(1, static_cast<int>(std::ceil(min_ms / std::max(first, 1e-3))));
   std::vector<double> t;
   for (int i = 0; i < reps; ++i) {
@@ -196,16 +197,24 @@ bool parse(int argc, char** argv, Options& o) {
     if (i + 1 >= argc)
       return false;
     const std::string v = argv[++i];
-    if (a == "--n") o.n = parse_list(v);
-    else if (a == "--reps") o.reps = std::atoi(v.c_str());
-    else if (a == "--cpu-reps") o.cpu_reps = std::atoi(v.c_str());
-    else if (a == "--threads") o.threads = std::atoi(v.c_str());
-    else if (a == "--cpu-budget") o.cpu_budget = std::atof(v.c_str());
-    else if (a == "--label") o.label = v;
-    else if (a == "--csv") o.csv = v;
-    else return false;
+    if (a == "--n")
+      o.n = parse_list(v);
+    else if (a == "--reps")
+      o.reps = std::atoi(v.c_str());
+    else if (a == "--cpu-reps")
+      o.cpu_reps = std::atoi(v.c_str());
+    else if (a == "--threads")
+      o.threads = std::atoi(v.c_str());
+    else if (a == "--cpu-budget")
+      o.cpu_budget = std::atof(v.c_str());
+    else if (a == "--label")
+      o.label = v;
+    else if (a == "--csv")
+      o.csv = v;
+    else
+      return false;
   }
-  if (o.label.empty()) {   // the mechanism folder's name, not "kinetics-compiled"
+  if (o.label.empty()) {  // the mechanism folder's name, not "kinetics-compiled"
     boost::filesystem::path p(o.folder);
     if (p.filename() == "kinetics-compiled" || p.filename() == ".")
       p = p.parent_path();
@@ -219,8 +228,10 @@ bool parse(int argc, char** argv, Options& o) {
 int main(int argc, char** argv) {
   Options opt;
   if (!parse(argc, argv, opt)) {
-    std::fprintf(stderr, "usage: %s <kinetics-folder> [--n 64,256,...] [--reps R] [--cpu-reps R] "
-                 "[--threads T] [--cpu-budget S] [--label NAME] [--csv FILE]\n", argv[0]);
+    std::fprintf(stderr,
+                 "usage: %s <kinetics-folder> [--n 64,256,...] [--reps R] [--cpu-reps R] "
+                 "[--threads T] [--cpu-budget S] [--label NAME] [--csv FILE]\n",
+                 argv[0]);
     return 2;
   }
 #if !defined(_OPENMP)
@@ -236,7 +247,7 @@ int main(int argc, char** argv) {
   MechanismTables mt;
   ThermoTables tt;
   {
-    boost::property_tree::ptree ptree;   // large for big mechanisms: freed after setup
+    boost::property_tree::ptree ptree;  // large for big mechanisms: freed after setup
     boost::property_tree::read_xml((folder / "kinetics.xml").string(), ptree);
     for (CpuWorker& w : workers) {
       w.thermo.reset(new OpenSMOKE::ThermodynamicsMap_CHEMKIN(ptree, false));
@@ -256,11 +267,11 @@ int main(int argc, char** argv) {
 
   const std::string gpu = gpu_description(), cpu = cpu_model(), host = host_name();
   std::printf("bench_kinetics: %s (ns = %d, nr = %d)\n", opt.label.c_str(), ns, nr);
-  std::printf("  host %s\n  GPU  %s\n  CPU  %s, %d OpenMP threads\n  build %s, OpenSMOKE++ "
-              "%s MKL, GPU reps %d, CPU reps %d, CPU budget %.1f s\n", host.c_str(),
-              gpu.c_str(), cpu.c_str(), opt.threads, CUSMOKE_BUILD_TYPE,
-              (OPENSMOKE_USE_MKL == 1) ? "with" : "without", opt.reps, opt.cpu_reps,
-              opt.cpu_budget);
+  std::printf(
+      "  host %s\n  GPU  %s\n  CPU  %s, %d OpenMP threads\n  build %s, OpenSMOKE++ "
+      "%s MKL, GPU reps %d, CPU reps %d, CPU budget %.1f s\n",
+      host.c_str(), gpu.c_str(), cpu.c_str(), opt.threads, CUSMOKE_BUILD_TYPE,
+      (OPENSMOKE_USE_MKL == 1) ? "with" : "without", opt.reps, opt.cpu_reps, opt.cpu_budget);
 
   const int n_max = *std::max_element(opt.n.begin(), opt.n.end());
   const States st = random_states(n_max, ns, 20261020);
@@ -281,14 +292,14 @@ int main(int argc, char** argv) {
       return 1;
     }
     if (fresh)
-      std::fprintf(csv, "host,gpu,cpu,threads,build,label,ns,nr,n,gpu_kernel_ms,gpu_e2e_ms,"
+      std::fprintf(csv,
+                   "host,gpu,cpu,threads,build,label,ns,nr,n,gpu_kernel_ms,gpu_e2e_ms,"
                    "gpu_kernel_states_s,gpu_e2e_states_s,cpu1_n,cpu1_states_s,cpuT_n,"
                    "cpuT_states_s,speedup_kernel,speedup_e2e,max_rel_diff\n");
   }
 
-  std::printf("\n%8s %11s %11s | %12s %12s %12s %12s | %8s %8s | %8s\n", "N", "kernel ms",
-              "e2e ms", "kernel st/s", "e2e st/s", "CPU1 st/s", "CPUT st/s", "x kernel",
-              "x e2e", "diff");
+  std::printf("\n%8s %11s %11s | %12s %12s %12s %12s | %8s %8s | %8s\n", "N", "kernel ms", "e2e ms",
+              "kernel st/s", "e2e st/s", "CPU1 st/s", "CPUT st/s", "x kernel", "x e2e", "diff");
   for (const int n : opt.n) {
     if (n <= 0)
       continue;
@@ -322,10 +333,12 @@ int main(int argc, char** argv) {
                 g.kernel_ms, g.e2e_ms, gk, ge, c1, cT, gk / cT, ge / cT, diff,
                 (diff > 1e-8) ? "  WARNING: GPU and CPU disagree" : "");
     if (csv)
-      std::fprintf(csv, "\"%s\",\"%s\",\"%s\",%d,%s,%s,%d,%d,%d,%.6g,%.6g,%.6g,%.6g,%d,%.6g,%d,"
-                   "%.6g,%.4g,%.4g,%.2e\n", host.c_str(), gpu.c_str(), cpu.c_str(), opt.threads,
-                   BUILD_INFO, opt.label.c_str(), ns, nr, n, g.kernel_ms, g.e2e_ms, gk, ge,
-                   n1, c1, nT, cT, gk / cT, ge / cT, diff);
+      std::fprintf(csv,
+                   "\"%s\",\"%s\",\"%s\",%d,%s,%s,%d,%d,%d,%.6g,%.6g,%.6g,%.6g,%d,%.6g,%d,"
+                   "%.6g,%.4g,%.4g,%.2e\n",
+                   host.c_str(), gpu.c_str(), cpu.c_str(), opt.threads, BUILD_INFO,
+                   opt.label.c_str(), ns, nr, n, g.kernel_ms, g.e2e_ms, gk, ge, n1, c1, nT, cT,
+                   gk / cT, ge / cT, diff);
   }
   if (csv)
     std::fclose(csv);

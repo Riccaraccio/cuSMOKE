@@ -7,14 +7,14 @@
 //   2. the view's sizes match the tables;
 //   3. the adapter agrees with OpenSMOKE++'s public interface (lists,
 //      efficiencies, k_inf, and the PLOG rate constant at every pressure level).
+#include "MechanismView.cuh"
+#include "opensmoke/MechanismFromOpenSMOKE.h"  // the only OpenSMOKE++ include in this executable
+#include "table_check.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
-#include "MechanismView.cuh"
-#include "table_check.h"
-#include "opensmoke/MechanismFromOpenSMOKE.h"  // the only OpenSMOKE++ include in this executable
 
 // --- Cross-checks against OpenSMOKE++ ---------------------------------------------
 
@@ -54,8 +54,9 @@ static bool cross_check(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
   ok &= same_list("tb_rxn", t.tb_rxn, kin.IndicesOfThirdbodyReactions());
   for (std::size_t i = 0; i < t.tb_rxn.size(); ++i) {
     const std::vector<unsigned int>& sp = kin.IndicesOfThirdbodySpecies()[i];
-    ok &= same_list("tb_idx", std::vector<int>(t.tb_idx.begin() + t.tb_ptr[i],
-                                               t.tb_idx.begin() + t.tb_ptr[i + 1]), sp);
+    ok &= same_list(
+        "tb_idx",
+        std::vector<int>(t.tb_idx.begin() + t.tb_ptr[i], t.tb_idx.begin() + t.tb_ptr[i + 1]), sp);
     for (int j = t.tb_ptr[i]; j < t.tb_ptr[i + 1]; ++j)
       ok &= agrees("tb_eff", j, t.tb_eff[j] + 1., kin.ThirdBody(t.tb_rxn[i], t.tb_idx[j]), 1e-15);
   }
@@ -64,8 +65,9 @@ static bool cross_check(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
   ok &= same_list("fo_rxn", t.fo_rxn, kin.IndicesOfFalloffReactions());
   for (std::size_t i = 0; i < t.fo_rxn.size(); ++i) {
     const std::vector<unsigned int>& sp = kin.FallOffIndicesOfThirdbodySpecies()[i];
-    ok &= same_list("fo_idx", std::vector<int>(t.fo_idx.begin() + t.fo_ptr[i],
-                                               t.fo_idx.begin() + t.fo_ptr[i + 1]), sp);
+    ok &= same_list(
+        "fo_idx",
+        std::vector<int>(t.fo_idx.begin() + t.fo_ptr[i], t.fo_idx.begin() + t.fo_ptr[i + 1]), sp);
     for (int j = t.fo_ptr[i]; j < t.fo_ptr[i + 1]; ++j)
       ok &= agrees("fo_eff", j, t.fo_eff[j] + 1., kin.ThirdBody(t.fo_rxn[i], t.fo_idx[j]), 1e-15);
     ok &= agrees("fo_lnA", i, t.fo_lnA[i], std::log(kin.A_falloff_inf(i)), 1e-14);
@@ -111,10 +113,11 @@ int main(int argc, char** argv) {
   const MechanismTables mt = tables_from_opensmoke(kineticsMap, ptree);
   Mechanism mech(mt);
   const MechanismView mv = mech.view();
-  std::printf("mechload: ns = %d, nr = %d, reac/prod entries = %d/%d, third body = %d, "
-              "falloff = %d, PLOG = %d (%d levels, %d sets), device tables %zu bytes\n",
-              mv.ns, mv.nr, mv.reac_nnz, mv.prod_nnz, mv.ntb, mv.nfo, mv.nplog,
-              mv.plog_nlev, mv.plog_nset, mech.bytes());
+  std::printf(
+      "mechload: ns = %d, nr = %d, reac/prod entries = %d/%d, third body = %d, "
+      "falloff = %d, PLOG = %d (%d levels, %d sets), device tables %zu bytes\n",
+      mv.ns, mv.nr, mv.reac_nnz, mv.prod_nnz, mv.ntb, mv.nfo, mv.nplog, mv.plog_nlev, mv.plog_nset,
+      mech.bytes());
 
   bool ok = true;
 
@@ -122,15 +125,15 @@ int main(int argc, char** argv) {
   ok &= round_trip_all(mv, mt);
 
   // 2. Sizes the kernels will loop over.
-  ok &= same_count("ns",        mv.ns,        static_cast<std::size_t>(mt.ns));
-  ok &= same_count("nr",        mv.nr,        mt.lnA.size());
-  ok &= same_count("reac_nnz",  mv.reac_nnz,  mt.reac_idx.size());
-  ok &= same_count("prod_nnz",  mv.prod_nnz,  mt.prod_idx.size());
-  ok &= same_count("ntb",       mv.ntb,       mt.tb_rxn.size());
-  ok &= same_count("tb_nnz",    mv.tb_nnz,    mt.tb_idx.size());
-  ok &= same_count("nfo",       mv.nfo,       mt.fo_rxn.size());
-  ok &= same_count("fo_nnz",    mv.fo_nnz,    mt.fo_idx.size());
-  ok &= same_count("nplog",     mv.nplog,     mt.plog_rxn.size());
+  ok &= same_count("ns", mv.ns, static_cast<std::size_t>(mt.ns));
+  ok &= same_count("nr", mv.nr, mt.lnA.size());
+  ok &= same_count("reac_nnz", mv.reac_nnz, mt.reac_idx.size());
+  ok &= same_count("prod_nnz", mv.prod_nnz, mt.prod_idx.size());
+  ok &= same_count("ntb", mv.ntb, mt.tb_rxn.size());
+  ok &= same_count("tb_nnz", mv.tb_nnz, mt.tb_idx.size());
+  ok &= same_count("nfo", mv.nfo, mt.fo_rxn.size());
+  ok &= same_count("fo_nnz", mv.fo_nnz, mt.fo_idx.size());
+  ok &= same_count("nplog", mv.nplog, mt.plog_rxn.size());
   ok &= same_count("plog_nlev", mv.plog_nlev, mt.plog_lnP.size());
   ok &= same_count("plog_nset", mv.plog_nset, mt.plog_lnA.size());
 

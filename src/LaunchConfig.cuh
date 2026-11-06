@@ -3,7 +3,7 @@
 // the reactor RHS). Nsight findings behind block_size_for: docs/profiling.md.
 #include "cuCommon.cuh"
 #include <cstddef>
-#include <cstdint>   // SIZE_MAX
+#include <cstdint>  // SIZE_MAX
 #include <map>
 #include <mutex>
 #include <shared_mutex>
@@ -15,10 +15,10 @@ namespace launch_detail {
 // What block_size_for needs from the occupancy API for one kernel on one
 // device. None of it depends on n.
 struct KernelOccupancy {
-  int sms;                   // SM count
-  int b0;                    // block with the most resident threads per SM
-  std::vector<int> blocks;   // candidates that keep b0's resident threads per SM,
-                             // from b0 down in steps of the warp size
+  int sms;                  // SM count
+  int b0;                   // block with the most resident threads per SM
+  std::vector<int> blocks;  // candidates that keep b0's resident threads per SM,
+                            // from b0 down in steps of the warp size
 };
 
 // Queries the device: about 25 occupancy and attribute calls.
@@ -28,16 +28,17 @@ KernelOccupancy query_occupancy(Kernel kernel, int dev) {
   CUDA_CHECK(cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, dev));
   CUDA_CHECK(cudaDeviceGetAttribute(&warp, cudaDevAttrWarpSize, dev));
 
-  int min_grid, b0, per_sm0;   // min_grid (grid that fills the GPU once) is not used
+  int min_grid, b0, per_sm0;  // min_grid (grid that fills the GPU once) is not used
   CUDA_CHECK(cudaOccupancyMaxPotentialBlockSize(&min_grid, &b0, kernel, 0, 0));
   CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&per_sm0, kernel, b0, 0));
-  const int resident = per_sm0*b0;   // threads per SM at full occupancy
+  const int resident = per_sm0 * b0;  // threads per SM at full occupancy
 
   KernelOccupancy o{sms, b0, {}};
   for (int block = b0; block >= warp; block -= warp) {
     int per_sm;
     CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&per_sm, kernel, block, 0));
-    if (per_sm*block < resident) continue;   // would lower occupancy
+    if (per_sm * block < resident)
+      continue;  // would lower occupancy
     o.blocks.push_back(block);
   }
   return o;
@@ -49,9 +50,12 @@ inline int pick_block(const KernelOccupancy& o, std::size_t n) {
   int best = o.b0;
   std::size_t best_load = SIZE_MAX;
   for (const int block : o.blocks) {
-    const std::size_t grid = (n + block - 1)/block;
-    const std::size_t load = (grid + o.sms - 1)/o.sms*block;   // threads on the busiest SM
-    if (load < best_load) { best_load = load; best = block; }
+    const std::size_t grid = (n + block - 1) / block;
+    const std::size_t load = (grid + o.sms - 1) / o.sms * block;  // threads on the busiest SM
+    if (load < best_load) {
+      best_load = load;
+      best = block;
+    }
   }
   return best;
 }
@@ -79,10 +83,11 @@ const KernelOccupancy& cached_occupancy(Kernel kernel, int dev) {
   {
     std::shared_lock<std::shared_mutex> read(cache.mutex);
     const auto it = cache.entries.find(key);
-    if (it != cache.entries.end()) return it->second;
+    if (it != cache.entries.end())
+      return it->second;
   }
   std::unique_lock<std::shared_mutex> write(cache.mutex);
-  auto it = cache.entries.find(key);   // another thread may have filled it meanwhile
+  auto it = cache.entries.find(key);  // another thread may have filled it meanwhile
   if (it == cache.entries.end())
     it = cache.entries.emplace(key, query_occupancy(kernel, dev)).first;
   return it->second;

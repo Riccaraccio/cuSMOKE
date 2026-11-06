@@ -14,7 +14,7 @@
 #include <vector>
 
 struct ThermoTables {
-  int ns = 0;   // number of species
+  int ns = 0;  // number of species
 
   std::vector<double> nasa_low;   // [7 * ns] a1..a7 of species k at 7*k .. 7*k+6, T <= T_mid
   std::vector<double> nasa_high;  // [7 * ns] same layout, T > T_mid

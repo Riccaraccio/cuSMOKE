@@ -21,6 +21,9 @@
 // row, and the size of the entries that ThirdBody::Dropped leaves out.
 // --mtx DIR writes I - 1e-6 J of state 0 in Matrix Market format and the
 // minimum-degree order, for tests/check_lu_fill.py (SciPy/SuperLU).
+#include "JacobianPattern.h"
+#include "fd_jacobian.h"  // the only OpenSMOKE++ include in this executable
+#include "lu_reference.h"
 #include <Eigen/Dense>
 #include <algorithm>
 #include <cmath>
@@ -31,28 +34,28 @@
 #include <random>
 #include <string>
 #include <vector>
-#include "JacobianPattern.h"
-#include "fd_jacobian.h"  // the only OpenSMOKE++ include in this executable
-#include "lu_reference.h"
 
 namespace {
 
 void print_lu_stats(const char* label, const SparsePattern& p) {
   const LuSymbolic nat = symbolic_lu(p, natural_order(p.n));
   const LuSymbolic md = symbolic_lu(p, minimum_degree_order(p));
-  std::printf("  %-8s nnz(J) %7d (%5.1f%%) | natural: nnz(LU) %7d, factor %10lld flops | "
-              "min degree: nnz(LU) %7d, factor %10lld, solve %8lld flops\n",
-              label, p.nnz(), 100. * p.nnz() / (double(p.n) * p.n), nat.lu.nnz(),
-              static_cast<long long>(nat.factor_flops()), md.lu.nnz(),
-              static_cast<long long>(md.factor_flops()), static_cast<long long>(md.solve_flops()));
+  std::printf(
+      "  %-8s nnz(J) %7d (%5.1f%%) | natural: nnz(LU) %7d, factor %10lld flops | "
+      "min degree: nnz(LU) %7d, factor %10lld, solve %8lld flops\n",
+      label, p.nnz(), 100. * p.nnz() / (double(p.n) * p.n), nat.lu.nnz(),
+      static_cast<long long>(nat.factor_flops()), md.lu.nnz(),
+      static_cast<long long>(md.factor_flops()), static_cast<long long>(md.solve_flops()));
 }
 
 void write_mtx(const std::string& path, const SparsePattern& p, const std::vector<double>& vals) {
   std::ofstream f(path);
-  f << "%%MatrixMarket matrix coordinate real general\n" << p.n << ' ' << p.n << ' ' << p.nnz() << '\n';
+  f << "%%MatrixMarket matrix coordinate real general\n"
+    << p.n << ' ' << p.n << ' ' << p.nnz() << '\n';
   f.precision(17);
   for (int r = 0; r < p.n; ++r)
-    for (int e = p.ptr[r]; e < p.ptr[r + 1]; ++e) f << r + 1 << ' ' << p.idx[e] + 1 << ' ' << vals[e] << '\n';
+    for (int e = p.ptr[r]; e < p.ptr[r + 1]; ++e)
+      f << r + 1 << ' ' << p.idx[e] + 1 << ' ' << vals[e] << '\n';
 }
 
 }  // namespace
@@ -65,8 +68,10 @@ int main(int argc, char** argv) {
   int nstates = 4;
   std::string mtx_dir;
   for (int i = 2; i < argc; ++i) {
-    if (!std::strcmp(argv[i], "--states") && i + 1 < argc) nstates = std::atoi(argv[++i]);
-    else if (!std::strcmp(argv[i], "--mtx") && i + 1 < argc) mtx_dir = argv[++i];
+    if (!std::strcmp(argv[i], "--states") && i + 1 < argc)
+      nstates = std::atoi(argv[++i]);
+    else if (!std::strcmp(argv[i], "--mtx") && i + 1 < argc)
+      mtx_dir = argv[++i];
     else {
       std::fprintf(stderr, "unknown argument %s\n", argv[i]);
       return 2;
@@ -84,8 +89,8 @@ int main(int argc, char** argv) {
 
   const SparsePattern exact = jacobian_pattern(mt, ThirdBody::Exact);
   const SparsePattern dropped = jacobian_pattern(mt, ThirdBody::Dropped);
-  std::printf("jacobian_fd: %s, ns %d, nr %d, n %d\n", folder.parent_path().filename().string().c_str(),
-              ns, mt.nr, n);
+  std::printf("jacobian_fd: %s, ns %d, nr %d, n %d\n",
+              folder.parent_path().filename().string().c_str(), ns, mt.nr, n);
   print_lu_stats("exact", exact);
   print_lu_stats("dropped", dropped);
 
@@ -110,21 +115,27 @@ int main(int argc, char** argv) {
 
     for (int k = 0; k < n; ++k) {
       double rowmax = 0.;
-      for (int m = 0; m < ns; ++m) rowmax = std::max(rowmax, std::abs(J[k * n + m]));
+      for (int m = 0; m < ns; ++m)
+        rowmax = std::max(rowmax, std::abs(J[k * n + m]));
       for (int m = 0; m < n; ++m) {
         const double v = J[k * n + m];
         const int e = exact.find(k, m);
         const double d = dep[k * n + m];
-        if (e < 0) probe_worst = std::max(probe_worst, d);
+        if (e < 0)
+          probe_worst = std::max(probe_worst, d);
         if (e < 0 && d > probe_tol && ++probe_outside <= 5)
-          std::printf("  dependence outside the pattern: state %d, row %d, column %d: %.2e\n", st, k, m, d);
-        if (e >= 0) probe_seen += (d > probe_tol);
+          std::printf("  dependence outside the pattern: state %d, row %d, column %d: %.2e\n", st,
+                      k, m, d);
+        if (e >= 0)
+          probe_seen += (d > probe_tol);
         if (e < 0) {
-          if (rowmax > 0.) fd_outside = std::max(fd_outside, std::abs(v) / rowmax);
+          if (rowmax > 0.)
+            fd_outside = std::max(fd_outside, std::abs(v) / rowmax);
           continue;
         }
         Jp[e] = v;
-        if (m < ns && rowmax > 0. && dropped.find(k, m) < 0) tb_only = std::max(tb_only, std::abs(v) / rowmax);
+        if (m < ns && rowmax > 0. && dropped.find(k, m) < 0)
+          tb_only = std::max(tb_only, std::abs(v) / rowmax);
       }
     }
 
@@ -134,15 +145,18 @@ int main(int argc, char** argv) {
       worst_pivot = std::min(worst_pivot, lu_factor_reference(s, a));
       Eigen::MatrixXd M = Eigen::MatrixXd::Identity(n, n);
       for (int r = 0; r < n; ++r)
-        for (int e = exact.ptr[r]; e < exact.ptr[r + 1]; ++e) M(r, exact.idx[e]) -= gamma * Jp[e];
+        for (int e = exact.ptr[r]; e < exact.ptr[r + 1]; ++e)
+          M(r, exact.idx[e]) -= gamma * Jp[e];
       Eigen::VectorXd b = Eigen::VectorXd::LinSpaced(n, 1., 2.);
       std::vector<double> bv(b.data(), b.data() + n);
       const std::vector<double> xv = lu_solve_reference(s, a, bv);
       const Eigen::VectorXd x = Eigen::Map<const Eigen::VectorXd>(xv.data(), n);
       const Eigen::VectorXd xe = M.partialPivLu().solve(b);
       const double norm = M.lpNorm<Eigen::Infinity>();
-      const double resid = (M * x - b).lpNorm<Eigen::Infinity>() / (norm * x.lpNorm<Eigen::Infinity>());
-      const double resid_e = (M * xe - b).lpNorm<Eigen::Infinity>() / (norm * xe.lpNorm<Eigen::Infinity>());
+      const double resid =
+          (M * x - b).lpNorm<Eigen::Infinity>() / (norm * x.lpNorm<Eigen::Infinity>());
+      const double resid_e =
+          (M * xe - b).lpNorm<Eigen::Infinity>() / (norm * xe.lpNorm<Eigen::Infinity>());
       worst_resid = std::max(worst_resid, resid);
       if (!(resid <= 1e-10)) {
         std::printf("  FAIL state %d gamma %.0e: residual %.2e without pivoting, %.2e with Eigen\n",
@@ -151,17 +165,21 @@ int main(int argc, char** argv) {
       }
     }
   }
-  if (probe_outside) ++failures;
-  std::printf("  %d states: %lld dependences outside the pattern (must be 0; largest change outside "
-              "%.1e of its scale); probe sees %.1f%% of the pattern entries\n",
-              nstates, probe_outside, probe_worst,
-              100. * probe_seen / (static_cast<double>(exact.nnz()) * nstates));
+  if (probe_outside)
+    ++failures;
+  std::printf(
+      "  %d states: %lld dependences outside the pattern (must be 0; largest change outside "
+      "%.1e of its scale); probe sees %.1f%% of the pattern entries\n",
+      nstates, probe_outside, probe_worst,
+      100. * probe_seen / (static_cast<double>(exact.nnz()) * nstates));
   std::printf("  largest FD entry outside the pattern / largest species entry of its row: %.1e\n",
               fd_outside);
-  std::printf("  largest third-body-only entry / largest species entry of its row: %.2e\n", tb_only);
-  std::printf("  I - gamma J, gamma %.0e..%.0e s, no pivoting: smallest |u_ii| / row max %.2e, "
-              "worst relative residual %.2e\n",
-              gammas[0], gammas[2], worst_pivot, worst_resid);
+  std::printf("  largest third-body-only entry / largest species entry of its row: %.2e\n",
+              tb_only);
+  std::printf(
+      "  I - gamma J, gamma %.0e..%.0e s, no pivoting: smallest |u_ii| / row max %.2e, "
+      "worst relative residual %.2e\n",
+      gammas[0], gammas[2], worst_pivot, worst_resid);
 
   if (!mtx_dir.empty()) {
     const double* ys = &y[0];
@@ -176,7 +194,8 @@ int main(int argc, char** argv) {
     write_mtx(base + ".mtx", exact, m);
     std::ofstream f(base + ".order");
     f << s.lu.nnz() << '\n' << s.factor_flops() << '\n';
-    for (int v : s.perm) f << v << '\n';
+    for (int v : s.perm)
+      f << v << '\n';
     std::printf("  wrote %s.mtx and %s.order\n", base.c_str(), base.c_str());
   }
 

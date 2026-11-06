@@ -18,35 +18,40 @@ template <int MaxNs>
 __global__ void formation_rates_kernel(BatchView b, MechanismView m, ThermoView th, double* q_out) {
   const std::size_t s = blockIdx.x * blockDim.x + threadIdx.x;
 
-  if (s >= b.n) return;
+  if (s >= b.n)
+    return;
 
-  b.Q[s] = state_formation_rates<MaxNs>(b.T[s], b.P[s], b.Y + s, b.ld, m, th, b.wdot + s,
-                                        b.ld, q_out != nullptr ? q_out + s : nullptr, b.ld);
+  b.Q[s] = state_formation_rates<MaxNs>(b.T[s], b.P[s], b.Y + s, b.ld, m, th, b.wdot + s, b.ld,
+                                        q_out != nullptr ? q_out + s : nullptr, b.ld);
 }
 
 // Launches one instance (each has its own stack size, hence its own block).
-template<int MaxNs>
-void launch_rates (const BatchView&b, const MechanismView&m, const ThermoView& th, double* q_out,
-                   cudaStream_t stream) {
+template <int MaxNs>
+void launch_rates(const BatchView& b, const MechanismView& m, const ThermoView& th, double* q_out,
+                  cudaStream_t stream) {
   const int block = block_size_for(formation_rates_kernel<MaxNs>, b.n);
-  const int grid = (b.n + block - 1)/block;   // one thread per state
+  const int grid = (b.n + block - 1) / block;  // one thread per state
   formation_rates_kernel<MaxNs><<<grid, block, 0, stream>>>(b, m, th, q_out);
   CUDA_CHECK(cudaGetLastError());
 }
 
 // Picks the smallest compiled MaxNs >= ns: template arguments are fixed at
 // compile time, ns is known only at run time.
-void formation_rates (const BatchView& b, const MechanismView& m, const ThermoView& th,
-                      double* q_out, cudaStream_t stream)
-{
+void formation_rates(const BatchView& b, const MechanismView& m, const ThermoView& th,
+                     double* q_out, cudaStream_t stream) {
   if (b.n == 0)
     return;
 
-  if      (b.ns <=   32) launch_rates<32> (b, m, th, q_out, stream);
-  else if (b.ns <=   64) launch_rates<64> (b, m, th, q_out, stream);
-  else if (b.ns <=  128) launch_rates<128>(b, m, th, q_out, stream);
-  else if (b.ns <=  256) launch_rates<256>(b, m, th, q_out, stream);
-  else if (b.ns <=  640) launch_rates<640>(b, m, th, q_out, stream);
-  else throw std::invalid_argument("too many species");
-
+  if (b.ns <= 32)
+    launch_rates<32>(b, m, th, q_out, stream);
+  else if (b.ns <= 64)
+    launch_rates<64>(b, m, th, q_out, stream);
+  else if (b.ns <= 128)
+    launch_rates<128>(b, m, th, q_out, stream);
+  else if (b.ns <= 256)
+    launch_rates<256>(b, m, th, q_out, stream);
+  else if (b.ns <= 640)
+    launch_rates<640>(b, m, th, q_out, stream);
+  else
+    throw std::invalid_argument("too many species");
 }

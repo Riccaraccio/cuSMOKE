@@ -12,10 +12,10 @@ struct SparsePattern;
 struct LuScheduleView;
 
 struct LuEval {
-  std::vector<double> J;    // [n * nnz(jp)] J[s*nnz + e], the Jacobian the LU factored
-  std::vector<double> lu;   // [n * nnz_lu]  factors, a[s*nnz_lu + p] in lu order
-  std::vector<double> x;    // [n * (ns+1)]  x[s*(ns+1) + i], unpermuted (batch_rhs layout)
-  std::vector<int> pivot_ok; // [n] 1 if every pivot of state s is finite and non-zero
+  std::vector<double> J;      // [n * nnz(jp)] J[s*nnz + e], the Jacobian the LU factored
+  std::vector<double> lu;     // [n * nnz_lu]  factors, a[s*nnz_lu + p] in lu order
+  std::vector<double> x;      // [n * (ns+1)]  x[s*(ns+1) + i], unpermuted (batch_rhs layout)
+  std::vector<int> pivot_ok;  // [n] 1 if every pivot of state s is finite and non-zero
 };
 
 // y[n * (ns+1)], P, rho, cp [n] as batch_rhs; b[n * (ns+1)] like y. jp: the
@@ -23,6 +23,6 @@ struct LuEval {
 // symbolic_lu(jp, perm) on the device. Entries the kernels do not write come
 // back as NaN.
 LuEval eval_lu(const MechanismView& m, const ThermoView& th, const SparsePattern& jp,
-               const LuScheduleView& lu, const std::vector<double>& y,
-               const std::vector<double>& P, const std::vector<double>& rho,
-               const std::vector<double>& cp, double gamma, const std::vector<double>& b);
+               const LuScheduleView& lu, const std::vector<double>& y, const std::vector<double>& P,
+               const std::vector<double>& rho, const std::vector<double>& cp, double gamma,
+               const std::vector<double>& b);

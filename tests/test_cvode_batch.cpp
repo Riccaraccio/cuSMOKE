@@ -20,25 +20,27 @@
 //
 // Host-only translation unit: OpenSMOKE++ may be included in only one per
 // executable (CLAUDE.md).
-#include <chrono>
-#include <cstdio>
-#include <cstdlib>
-#include <memory>
-#include <string>
-#include <vector>
 #include "CvodeBatch.h"
 #include "JacobianPattern.h"
 #include "LuScheduleView.cuh"
 #include "MechanismView.cuh"
 #include "ThermoView.cuh"
 #include "batch_dataset.h"
-#include "opensmoke/MechanismFromOpenSMOKE.h"   // the only OpenSMOKE++ include in this executable
+#include "opensmoke/MechanismFromOpenSMOKE.h"  // the only OpenSMOKE++ include in this executable
 #include "opensmoke/ThermoFromOpenSMOKE.h"
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <string>
+#include <vector>
 
 int main(int argc, char** argv) {
   if (argc < 3 || argc % 2 == 0) {
-    std::fprintf(stderr, "usage: %s <kinetics-folder> <reference> [--rtol R] [--atol-Y A] "
-                 "[--atol-T A] [--max E] [--out FILE] [--solver lu|spgmr] [--nonnegative 1]\n", argv[0]);
+    std::fprintf(stderr,
+                 "usage: %s <kinetics-folder> <reference> [--rtol R] [--atol-Y A] "
+                 "[--atol-T A] [--max E] [--out FILE] [--solver lu|spgmr] [--nonnegative 1]\n",
+                 argv[0]);
     return 2;
   }
   CvodeTolerances tol;
@@ -46,13 +48,20 @@ int main(int argc, char** argv) {
   std::string out, solver = "lu";
   for (int i = 3; i + 1 < argc; i += 2) {
     const std::string a = argv[i], v = argv[i + 1];
-    if (a == "--rtol") tol.rtol = std::atof(v.c_str());
-    else if (a == "--atol-Y") tol.atol_Y = std::atof(v.c_str());
-    else if (a == "--atol-T") tol.atol_T = std::atof(v.c_str());
-    else if (a == "--max") max_units = std::atof(v.c_str());
-    else if (a == "--out") out = v;
-    else if (a == "--solver" && (v == "spgmr" || v == "lu")) solver = v;
-    else if (a == "--nonnegative") tol.nonnegative = (v == "1");
+    if (a == "--rtol")
+      tol.rtol = std::atof(v.c_str());
+    else if (a == "--atol-Y")
+      tol.atol_Y = std::atof(v.c_str());
+    else if (a == "--atol-T")
+      tol.atol_T = std::atof(v.c_str());
+    else if (a == "--max")
+      max_units = std::atof(v.c_str());
+    else if (a == "--out")
+      out = v;
+    else if (a == "--solver" && (v == "spgmr" || v == "lu"))
+      solver = v;
+    else if (a == "--nonnegative")
+      tol.nonnegative = (v == "1");
     else {
       std::fprintf(stderr, "unknown option %s\n", a.c_str());
       return 2;
@@ -71,11 +80,11 @@ int main(int argc, char** argv) {
     Thermo thermo(thermo_tables_from_opensmoke(ptree));
 
     const BatchDataset ref = read_dataset(argv[2]);
-    if (ref.ns != static_cast<int>(thermodynamicsMap.NumberOfSpecies()) ||
-        ref.species != thermodynamicsMap.NamesOfSpecies())
+    if (ref.ns != static_cast<int>(thermodynamicsMap.NumberOfSpecies())
+        || ref.species != thermodynamicsMap.NamesOfSpecies())
       throw std::runtime_error(std::string(argv[2]) + ": species differ from the mechanism's");
-    std::printf("cvode_batch: %s, batch %s, %d states, ns = %d, dt = %g s\n",
-                ref.mechanism.c_str(), ref.batch.c_str(), ref.n, ref.ns, ref.dt);
+    std::printf("cvode_batch: %s, batch %s, %d states, ns = %d, dt = %g s\n", ref.mechanism.c_str(),
+                ref.batch.c_str(), ref.n, ref.ns, ref.dt);
 
     // The direct LU's pattern and schedule, once per mechanism (--solver lu).
     SparsePattern pattern;
@@ -94,22 +103,22 @@ int main(int argc, char** argv) {
 
     std::vector<double> y = ref.y0;
     const auto t0 = std::chrono::steady_clock::now();
-    const CvodeStats st = cvode_batch(mech.view(), thermo.view(), ref.n, ref.dt, y.data(),
-                                      ref.P.data(), ref.rho.data(), ref.cp.data(), tol,
-                                      solver == "lu" ? &direct : nullptr);
+    const CvodeStats st =
+        cvode_batch(mech.view(), thermo.view(), ref.n, ref.dt, y.data(), ref.P.data(),
+                    ref.rho.data(), ref.cp.data(), tol, solver == "lu" ? &direct : nullptr);
     const auto t1 = std::chrono::steady_clock::now();
-    std::printf("cvode_batch: %.3f s wall (setup, transfers and integration)\n"
-                "  steps %ld, RHS evals %ld (+ %ld for Jacobian-vector products = %ld "
-                "batch_rhs launches)\n"
-                "  Newton iters %ld, linear iters %ld, error test fails %ld, Newton fails %ld, "
-                "linear fails %ld\n"
-                "  Jacobian evals %ld, linear solver setups %ld, constraint fails %ld, "
-                "constraint corrections %ld\n",
-                std::chrono::duration<double>(t1 - t0).count(), st.steps,
-                st.rhs_evals, st.lin_rhs_evals, st.rhs_evals + st.lin_rhs_evals,
-                st.newton_iters, st.linear_iters, st.error_test_fails, st.newton_fails,
-                st.linear_fails, st.jac_evals, st.lin_setups, st.constraint_fails,
-                st.constraint_corrections);
+    std::printf(
+        "cvode_batch: %.3f s wall (setup, transfers and integration)\n"
+        "  steps %ld, RHS evals %ld (+ %ld for Jacobian-vector products = %ld "
+        "batch_rhs launches)\n"
+        "  Newton iters %ld, linear iters %ld, error test fails %ld, Newton fails %ld, "
+        "linear fails %ld\n"
+        "  Jacobian evals %ld, linear solver setups %ld, constraint fails %ld, "
+        "constraint corrections %ld\n",
+        std::chrono::duration<double>(t1 - t0).count(), st.steps, st.rhs_evals, st.lin_rhs_evals,
+        st.rhs_evals + st.lin_rhs_evals, st.newton_iters, st.linear_iters, st.error_test_fails,
+        st.newton_fails, st.linear_fails, st.jac_evals, st.lin_setups, st.constraint_fails,
+        st.constraint_corrections);
 
     const Tolerances t{tol.rtol, tol.atol_Y, tol.atol_T};
     const double emax = print_comparison(ref, y, t);
@@ -118,10 +127,10 @@ int main(int argc, char** argv) {
       BatchDataset res = ref;
       res.y1 = y;
       res.tol = t;
-      res.integrator = std::string("cuSMOKE cvode_batch (option A, GPU, ") +
-                       (solver == "lu" ? "sparse LU" : "SPGMR") +
-                       (tol.nonnegative ? ", Y >= 0 constraint)" : ")");
-      res.steps.assign(res.n, st.steps);   // one step sequence for the whole batch
+      res.integrator = std::string("cuSMOKE cvode_batch (option A, GPU, ")
+                       + (solver == "lu" ? "sparse LU" : "SPGMR")
+                       + (tol.nonnegative ? ", Y >= 0 constraint)" : ")");
+      res.steps.assign(res.n, st.steps);  // one step sequence for the whole batch
       write_dataset(out, res);
       std::printf("cvode_batch: wrote %s\n", out.c_str());
     }

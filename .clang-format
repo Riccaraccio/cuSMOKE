@@ -1,0 +1,52 @@
+# Formatting for cuSMOKE C++/CUDA sources (.cpp, .h, .cu, .cuh).
+# Usage: clang-format -i <file>   (or let the editor/clangd format on save).
+# Not enforced by the build or ctest. Hand-aligned tables can be fenced with
+# // clang-format off / // clang-format on.
+---
+Language: Cpp
+BasedOnStyle: Google
+Standard: c++17
+
+ColumnLimit: 100
+IndentWidth: 2
+ContinuationIndentWidth: 4
+AccessModifierOffset: -2
+
+DerivePointerAlignment: false
+PointerAlignment: Left
+
+AlignConsecutiveDeclarations: false
+AlignConsecutiveAssignments: false
+AlignTrailingComments:
+  Kind: Always
+  OverEmptyLines: 0
+SpacesBeforeTrailingComments: 2
+
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Empty
+
+BinPackArguments: true
+BinPackParameters: true
+AlignAfterOpenBracket: Align
+BreakBeforeBinaryOperators: NonAssignment
+
+# Includes: the file's own header first, then project headers ("..."),
+# then third-party/C headers (<x.h>, <dir/x.h>), then the C++ standard library.
+# Sorted within each block; existing blank lines between blocks are kept.
+SortIncludes: CaseSensitive
+IncludeBlocks: Preserve
+IncludeIsMainRegex: '$'
+IncludeIsMainSourceRegex: '\.cu$'
+IncludeCategories:
+  - Regex: '^"'
+    Priority: 1
+  - Regex: '^<.*\.(h|hpp|cuh)>$'
+    Priority: 2
+  - Regex: '^<'
+    Priority: 3
+
+# No space before call parentheses: f(x), not f (x).
+SpaceBeforeParens: ControlStatements
+Cpp11BracedListStyle: true

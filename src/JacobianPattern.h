@@ -20,9 +20,9 @@
 // mass-fraction Jacobian adds a dense rank-one term through MW_mix
 // (docs/jacobian.md, "Formulation"). The efficiency list counts as
 // (eff - 1) because c_tot does not depend on Y at constant P.
+#include "MechanismTables.h"
 #include <cstdint>
 #include <vector>
-#include "MechanismTables.h"
 
 // Sparsity pattern of a square n x n matrix, CSR, column indices strictly
 // increasing within a row.
@@ -72,16 +72,16 @@ std::vector<int> natural_order(int n);
 // solve A x = b as b'_i = b[perm[i]], then x[perm[i]] = x'_i.
 struct LuSymbolic {
   int n = 0;
-  std::vector<int> perm, iperm;   // [n] perm[new] = old, iperm[old] = new
-  SparsePattern lu;               // L + U of B
-  std::vector<int> diag;          // [n]
-  std::vector<int> from_a;        // [nnz(A)] position in lu of each entry of A, in A's order
-  std::vector<int> upd_ptr;       // [nnz(lu) + 1]
-  std::vector<int> upd_dst;       // [upd_ptr[nnz(lu)]]
+  std::vector<int> perm, iperm;  // [n] perm[new] = old, iperm[old] = new
+  SparsePattern lu;              // L + U of B
+  std::vector<int> diag;         // [n]
+  std::vector<int> from_a;       // [nnz(A)] position in lu of each entry of A, in A's order
+  std::vector<int> upd_ptr;      // [nnz(lu) + 1]
+  std::vector<int> upd_dst;      // [upd_ptr[nnz(lu)]]
 
-  int fill() const;                       // nnz(lu) - nnz(A)
-  std::int64_t factor_flops() const;      // divisions + 2 per update
-  std::int64_t solve_flops() const;       // one forward + one back solve
+  int fill() const;                   // nnz(lu) - nnz(A)
+  std::int64_t factor_flops() const;  // divisions + 2 per update
+  std::int64_t solve_flops() const;   // one forward + one back solve
 };
 
 LuSymbolic symbolic_lu(const SparsePattern& a, const std::vector<int>& perm);
