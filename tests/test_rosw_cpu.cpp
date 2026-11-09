@@ -12,6 +12,8 @@
 //                  option A's CvodeTolerances, so the two compare like for like)
 //   --jacobian fixedmw|dropped|full  the J the stepper gets (default fixedmw,
 //                  the GPU kernel's; rosw_reactor.h)
+//   --jacobian-age K  accepted steps one J may serve (default 1: a fresh J
+//                  every step; RoswOptions::jacobian_age)
 //   --max E        largest error accepted, in tolerance units (default 10)
 //   --states N     only the first N states of the batch
 //   --threads T    OpenMP threads (default: all)
@@ -49,7 +51,7 @@ struct Options {
   Tolerances tol{1e-7, 1e-12, 1e-6};
   RoswJacobian jac = RoswJacobian::FixedMW;
   double max_units = 10.;
-  int states = -1, threads = 1;
+  int states = -1, threads = 1, jacobian_age = 1;
   bool cvode = true, verbose = false;
 };
 
@@ -72,7 +74,9 @@ bool parse(int argc, char** argv, Options& o) {
     else if (a == "--jacobian") {
       if (!parse_rosw_jacobian(v, o.jac))
         return false;
-    } else if (a == "--max")
+    } else if (a == "--jacobian-age")
+      o.jacobian_age = std::atoi(v.c_str());
+    else if (a == "--max")
       o.max_units = std::atof(v.c_str());
     else if (a == "--states")
       o.states = std::atoi(v.c_str());
@@ -87,7 +91,8 @@ bool parse(int argc, char** argv, Options& o) {
     else
       return false;
   }
-  return o.tol.rtol > 0. && o.tol.atol_Y > 0. && o.tol.atol_T > 0. && o.threads > 0;
+  return o.tol.rtol > 0. && o.tol.atol_Y > 0. && o.tol.atol_T > 0. && o.threads > 0
+         && o.jacobian_age >= 1;
 }
 
 // One OpenSMOKE++ map pair per thread: the maps keep state (make_reference.cpp
@@ -189,8 +194,9 @@ int main(int argc, char** argv) {
   if (!parse(argc, argv, o)) {
     std::fprintf(stderr,
                  "usage: %s <kinetics-folder> <reference> [--rtol R] [--atol-Y A] [--atol-T A]\n"
-                 "       [--jacobian fixedmw|dropped|full] [--max E] [--states N] [--threads T]\n"
-                 "       [--cvode 0|1] [--out FILE] [--verbose 1]   (docs/rosenbrock.md)\n",
+                 "       [--jacobian fixedmw|dropped|full] [--jacobian-age K] [--max E]\n"
+                 "       [--states N] [--threads T] [--cvode 0|1] [--out FILE] [--verbose 1]\n"
+                 "       (docs/rosenbrock.md)\n",
                  argv[0]);
     return 2;
   }
@@ -227,8 +233,8 @@ int main(int argc, char** argv) {
                 ref.mechanism.c_str(), ref.batch.c_str(), ref.n, ns, ref.dt, o.threads);
     std::printf(
         "rosw_cpu: jacobian %s (finite differences, 2n = %zu RHS evaluations each), "
-        "nnz(J) %d, nnz(L+U) %d\n",
-        rosw_jacobian_name(o.jac), 2 * nv, la->pattern.nnz(), la->lu.lu.nnz());
+        "nnz(J) %d, nnz(L+U) %d, jacobian age %d\n",
+        rosw_jacobian_name(o.jac), 2 * nv, la->pattern.nnz(), la->lu.lu.nnz(), o.jacobian_age);
     std::printf("rosw_cpu: rtol %.1e, atol_Y %.1e, atol_T %.1e K; reference: %s at rtol %.1e\n",
                 o.tol.rtol, o.tol.atol_Y, o.tol.atol_T, ref.integrator.c_str(), ref.tol.rtol);
 
@@ -237,6 +243,7 @@ int main(int argc, char** argv) {
     RoswOptions ro;
     ro.rtol = o.tol.rtol;
     ro.atol = atol.data();
+    ro.jacobian_age = o.jacobian_age;
 
     std::vector<double> y = ref.y0;
     std::vector<Result> res(ref.n);
