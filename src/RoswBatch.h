@@ -1,0 +1,77 @@
+#pragma once
+// Option C (M3.6): every state of a batch of constant-pressure reactors
+// integrated over dt on the GPU with its own step size and error norm, by a
+// Rosenbrock-W method on the fixed-pattern sparse LU. The GPU counterpart of
+// rosw_integrate (tests/rosw_method.h), state by state. The kernel is the
+// user's, in RoswBatch.cu; this header fixes only what tests/test_rosw_batch.cpp
+// calls. Change it together with that test. docs/rosenbrock.md, "GPU test".
+#include <vector>
+
+struct MechanismView;
+struct ThermoView;
+struct SparsePattern;
+struct LuScheduleView;
+
+// Outcome of one state. The values of RoswStatus (tests/rosw_method.h), in
+// the same order, as plain ints for a device array.
+enum RoswBatchStatus : int {
+  rosw_success = 0,
+  rosw_not_implemented = 1,
+  rosw_singular_matrix = 2,  // every retry of a step hit a zero or non-finite pivot
+  rosw_non_finite = 3,       // NaN or inf in a stage or in the error estimate
+  rosw_step_too_small = 4,   // h fell below the integrator's floor
+  rosw_too_many_steps = 5,   // max_steps reached before dt
+};
+
+inline const char* rosw_batch_status_name(int s) {
+  switch (s) {
+    case rosw_success:
+      return "success";
+    case rosw_not_implemented:
+      return "not implemented";
+    case rosw_singular_matrix:
+      return "singular matrix";
+    case rosw_non_finite:
+      return "non-finite value";
+    case rosw_step_too_small:
+      return "step too small";
+    case rosw_too_many_steps:
+      return "too many steps";
+  }
+  return "?";
+}
+
+// Tolerances as CvodeTolerances (CvodeBatch.h): rtol |y_i| + atol_i per
+// component, atol_Y for every Y_k, atol_T [K] for T, so that options A and C
+// compare like for like. The rest as RoswOptions (tests/rosw_method.h).
+struct RoswBatchOptions {
+  double rtol = 1e-7, atol_Y = 1e-12, atol_T = 1e-6;
+  int max_steps = 100000;  // per state, accepted + rejected
+  int jacobian_age = 1;    // accepted steps one J may serve; 1: a fresh J every step
+  double h_min = 0;
+  double h_max = 0;
+  double h0 = 0;
+};
+
+// Per state, [n] each.
+struct RoswBatchStats {
+  std::vector<int> status;     // RoswBatchStatus
+  std::vector<int> steps;      // accepted steps
+  std::vector<int> rejected;   // attempts rejected: error test, failed factorization, non-finite
+  std::vector<int> jacobians;  // Jacobian evaluations
+};
+
+// Advances n reactors over dt, each with its own steps.
+//   pattern    host: jacobian_pattern(mt, ThirdBody::Exact), the pattern of J
+//   lu         device: LuSchedule(symbolic_lu(pattern, perm)).view()
+//   y          host, [n * (ns+1)], state-major, T last (the batch_rhs layout):
+//              the initial states in, the states at dt out. A state that
+//              fails keeps the last y it accepted.
+//   P, rho, cp host, [n]: Pa, kg/m^3, J/(kg K); rho and cp frozen over dt
+// A state's failure is reported in its status, not thrown. Throws
+// std::invalid_argument if the sizes of m, pattern and lu disagree or an
+// option is out of range.
+RoswBatchStats rosw_batch(const MechanismView& m, const ThermoView& th,
+                          const SparsePattern& pattern, const LuScheduleView& lu, int n, double dt,
+                          double* y, const double* P, const double* rho, const double* cp,
+                          const RoswBatchOptions& opt);

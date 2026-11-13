@@ -399,3 +399,49 @@ doubles, allocated with the direct LU) and `entry_to_state_major` copies it
 into CVODE's state-major matrix (`J[s*nnz(J) + e]`) through 32 × 32
 shared-memory tiles, coalesced on both sides. Since 2026-11-05; GRI at
 16,000 states, 25.0 → 3.8 µs per state for the kernel, 0.24 µs for the copy.
+
+# Per-state work of option C (M3.6)
+
+`rosw_batch` (`src/RoswBatch.cu`) runs one thread per state for the whole
+integration over `dt`. The kernel's work splits by size:
+
+| Array | Size per state | Where | Layout |
+|---|---|---|---|
+| `y`, `P`, `rho`, `cp` | `ns+1`, 1, 1, 1 | global | the `batch_rhs` layout (`y[s*(ns+1) + k]`, state-major) |
+| `J` | `nnz(J)` | global, `n × nnz(J)` doubles | **entry-major**: `J[e*n + s]` |
+| `a` (factors of `I - gamma h J`) | `nnz(L+U)` | global, `n × nnz(L+U)` doubles | **entry-major**: `a[p*n + s]` |
+| `f0`, `rhs`, `y_new`, `err`, `z` | `ns+1` each | local arrays of the thread, `MaxNs+1` | the compiler's (interleaved by lane) |
+| `u` (four stages) | `4(ns+1)` | local, `4(MaxNs+1)` | `u[k*(ns+1) + j]` |
+| status, steps, rejected, Jacobians | 4 ints | global, `RoswBatchDeviceStats[n]`, written once at the end | array of structs |
+
+`J` and `a` have run-time sizes, so they live in global memory. They are
+entry-major for the reason given in "LU factors of option A": the lanes of a
+warp follow the same schedule, so they touch the same entry at the same time,
+and entry-major makes that one contiguous access. `device_batch_reactor_jacobian`,
+`assemble_lu`, `factor_lu` and `solve_lu` receive the state's base pointer
+(`J + s`, `a + s`) and stride `n`. `y` keeps the `batch_rhs` layout, so the
+host copies it in and out unchanged; the kernel reads and writes it once per
+accepted step.
+
+The vectors of length `ns+1` are local arrays: CUDA interleaves local memory
+by lane, which gives the same coalescing as entry-major without managing it.
+`y_new` doubles as the stage vector `Y_i` (it is written as the step's
+solution only after the four stages), and `rhs` as both the RHS of stages
+2–4 and the right-hand side of the solve. `f0` is read-only inside a step:
+it survives a rejection, as in the CPU method.
+
+Per-thread footprint, ptxas, sm_75, Release (2026-11-13):
+
+| `MaxNs` | Registers | Stack frame | Spills |
+|---|---|---|---|
+| 32 | 131 | 3,424 B | 0 |
+| 64 | 131 | 6,752 B | 0 |
+| 128 | 131 | 13,408 B | 0 |
+| 256 | 131 | 26,720 B | 0 |
+| 640 | 131 | 66,656 B | 0 |
+
+The stack frame includes the local arrays of the RHS and the Jacobian. The
+driver reserves it for every thread that can be resident at once, which is
+why block-per-state with a fixed pool of states is the plan for CRECK
+368/621 (M3.8). Not yet measured: whether `u` in local memory costs more than
+an entry-major global array.

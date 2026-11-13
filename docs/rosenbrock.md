@@ -6,8 +6,8 @@ W-method, and the literature: `docs/literature-phase3.md`; the guide, ch. 16
 §2.7.
 
 The method is written by hand (the user's milestone), first on the CPU, then
-as the GPU kernel. This page describes the CPU method and the harness around
-it.
+as the GPU kernel. This page describes the CPU method, the harness around it
+and the test waiting for the GPU kernel.
 
 | File | What | Whose |
 |---|---|---|
@@ -15,7 +15,11 @@ it.
 | `tests/rosw_method.h` | `rosw_step`, `rosw_integrate`: the method | **the user's**; workspace, reuse, starting step and `jacobian_age` added at the user's request (2026-11-09) |
 | `tests/test_rosw_order.cpp` | ctest `rosw_order`: order of the step on the Kaps problem | plumbing |
 | `tests/rosw_reactor.h` | `ReactorProblem`: the batch reactor as a `RoswProblem`, three Jacobians | plumbing |
+| `tests/rosw_twin.h` | `RoswTwin`: the CPU method over a whole dataset, OpenMP over states | plumbing |
 | `tests/test_rosw_cpu.cpp` | ctest `rosw_cpu_<batch>_<mech>`: the reference batches, step counts against CVODE | plumbing |
+| `src/RoswBatch.h` | `rosw_batch`: the signature of the GPU integrator, per-state status and counters | plumbing |
+| `src/RoswBatch.cu` | the kernel and its launch, thread-per-state | **the user's** (2026-11-13); host allocation and copies finished at the user's request |
+| `tests/test_rosw_batch.cpp` | ctest `rosw_batch_<batch>_<mech>`: the GPU integrator against the reference and the CPU method, state by state | plumbing |
 
 While `rosw_step` or `rosw_integrate` returns `NotImplemented`, the tests that
 call it exit with 77 and ctest lists them as skipped.
@@ -155,9 +159,99 @@ the approximate Jacobian costs.
 Timings are printed but are not a speed comparison: the finite-difference
 Jacobian dominates.
 
-The ctest limits (`rosw_max_<batch>` in `CMakeLists.txt`) start from option
-A's `cvode_max_<batch>`. They are to be tightened once measured: with
-per-state step control no state can hide behind a batch norm.
+The ctest limits (`rosw_max_<batch>` in `CMakeLists.txt`) are 10 times the
+largest error measured on the ctest batches (200 states, 2026-11-10, default
+tolerances, `fixedmw`), and the tolerance itself on the cold ones:
+
+| Batch | Largest error, H2/CO | GRI 3.0 | Option A, H2/CO | GRI 3.0 | `rosw_max` | `cvode_max` |
+|---|---|---|---|---|---|---|
+| cold | 8.6e-3 | 2.2e-4 | 1.4e-2 | 1.7e-3 | 1 | 100 |
+| ignition | 6.7e2 | 55 | 1.5e2 | 1.7e2 | 7e3 | 6e5 |
+| burning | 2.3 | 27 | 12 | 64 | 3e2 | 3e3 |
+| mixed | 63 | 1.8 | 6.0e2 | 9.4e2 | 7e2 | 6e4 |
+
+In tolerance units against the M3.2 reference; option A is `test_cvode_batch`
+on the same datasets the same day (GTX 1650 Ti, Release). On the mixed
+batches, where one CVODE gives every state the steps of the stiffest, the
+per-state method is 10 and 500 times closer to the reference. Near ignition
+both are far above 1: there the global error of any integrator is
+(`docs/reference.md`, "How accurate an integrator can be").
+
+## GPU test (`rosw_batch_<batch>_<mech>`)
+
+`rosw_batch` (`src/RoswBatch.h`) is the GPU counterpart of `rosw_integrate`
+for a whole batch: host arrays in the `batch_rhs` layout in and out, as
+`cvode_batch`, and per state a status and three counters (accepted steps,
+rejected attempts, Jacobian evaluations). The header fixes only what the test
+calls; how the kernel stores its per-state work, maps threads to states and
+handles states that finish early is the user's design (the layout:
+`docs/layout.md`, "Per-state work of option C"). A `rosw_batch` that reports
+`rosw_not_implemented` makes the test exit with 77 (ctest: skipped).
+
+`test_rosw_batch <kinetics-folder> <reference> [options]` integrates a
+reference dataset with `rosw_batch` and checks three things:
+
+1. no state failed (the failed ones are listed with their status);
+2. the end states against the reference, in tolerance units, within `--max`
+   (`rosw_max_<batch>` in ctest, as for the CPU method);
+3. the work against the CPU twin: `RoswTwin` (`tests/rosw_twin.h`) integrates
+   the same states with `rosw_integrate` at the same tolerances and
+   `--jacobian-age`, on the `fixedmw` Jacobian. The batch's accepted steps
+   and its attempts (accepted + rejected) must each be within `--work-tol`
+   (default 2%) of the twin's. Per state kind it prints the median and
+   maximum of steps, rejections and Jacobians for both, the number of states
+   that took exactly the twin's steps, and the state that differs most.
+
+The third check is the one that catches a wrong kernel. A W-method converges
+with any Jacobian, so a kernel with a wrong or stale `J` still reaches the
+reference accuracy: it only takes more steps.
+
+`--check-the-check` validates the test without the GPU, as `lu_check_<mech>`
+does for the LU: two CPU stand-ins take the device's place, and the first
+must pass, the second fail (ctest `rosw_batch_check_<batch>_hydrogen`, on the
+ignition and burning batches, 50 states).
+
+| Stand-in | What it is | Measured against the twin (200 states, 2026-11-10) |
+|---|---|---|
+| perturbed `J` | the twin with every entry of `J` multiplied by `1 + 1e-6 u`, `u` random in [-1, 1] (`--noise`): a correct kernel, whose analytic `J` differs from the twin's difference quotient | H2/CO ignition and GRI mixed: every state takes the twin's steps. H2/CO burning: 199 of 200, 30,832 steps against 30,833 |
+| stale `J` | the twin with a `J` re-evaluated only after a rejection: a kernel that forgets to refresh it | steps +1181% (H2/CO ignition), +345% (H2/CO burning), +8% and attempts +24% (GRI mixed); largest error 6.7e2, 3.1 and 3.3, inside every limit |
+
+With `--noise 1e-3` the perturbed stand-in stays within 0.05% of the twin's
+steps on these three batches; with `--noise 1e-1` it takes 1.9 to 4.7 times
+the steps and fails. The 2% of `--work-tol` sits between the two groups.
+Expect the device to differ from the twin by a step on a few states: its
+`exp`, `log` and `pow` are not the CPU's to the last bit, and an error norm
+that lands on the other side of 1 changes one decision.
+
+Other options: `--rtol`, `--atol-Y`, `--atol-T`, `--states N`, `--threads T`
+(the twin's), `--twin 0` (skip the third check), `--out FILE`, `--verbose 1`
+(one line per state, device and twin side by side).
+
+### First results (2026-11-13)
+
+The thread-per-state kernel (`src/RoswBatch.cu`) passes on the eight H2/CO
+and GRI batches, 200 states each, at rtol 1e-7, atol_Y 1e-12, atol_T 1e-6 K,
+jacobian age 1. On every batch every state takes exactly the twin's accepted
+steps, rejections and Jacobians (totals +0.00%); the device's `exp`, `log`
+and `pow` did not move a single decision. Wall time includes the transfers
+(GTX 1650 Ti Max-Q, Release, one run):
+
+| Batch | Mech | Largest error (tol. units) | Limit | Accepted steps | Wall |
+|---|---|---|---|---|---|
+| cold | H2/CO | 8.6e-3 | 1 | 200 | 0.016 s |
+| ignition | H2/CO | 6.7e2 | 7e3 | 146,854 | 3.2 s |
+| burning | H2/CO | 2.3 | 3e2 | 30,833 | 1.2 s |
+| mixed | H2/CO | 63 | 7e2 | 2,112 | 2.6 s |
+| cold | GRI | 2.2e-4 | 1 | 200 | 0.030 s |
+| ignition | GRI | 55 | 7e3 | 42,300 | 14.7 s |
+| burning | GRI | 27 | 3e2 | 60,133 | 14.1 s |
+| mixed | GRI | 1.8 | 7e2 | 361 | 1.7 s |
+
+These are not performance results: 200 states fill 7 warps, and nothing is
+compared with the CPU yet (M3.7). They show where the next item of M3.6
+stands: the H2/CO mixed batch takes 2.6 s for 2,112 steps in all, the burning
+batch 1.2 s for 30,833, because a warp runs until its slowest state is done
+(states that finish early: active-set compaction or a work queue).
 
 ## Running
 
@@ -167,8 +261,11 @@ cmake --build build -j
 ctest --test-dir build -R rosw_ --output-on-failure        # needs the reference fixtures
 ./build/test_rosw_cpu tests/kinetics/gri30/kinetics-compiled build/reference/gri30_ignition.bin \
     --jacobian full --verbose 1
+./build/test_rosw_batch tests/kinetics/hydrogen/kinetics-compiled build/reference/hydrogen_ignition.bin \
+    --max 7e3 --verbose 1
 ```
 
 `test_rosw_cpu` and its ctests need `-DCUSMOKE_USE_SUNDIALS=ON` (the
-reference datasets and the CVODE comparison). `test_rosw_order` needs neither
-OpenSMOKE++ nor SUNDIALS.
+reference datasets and the CVODE comparison). `test_rosw_batch` needs
+SUNDIALS only for the datasets its ctests read. `test_rosw_order` needs
+neither OpenSMOKE++ nor SUNDIALS.

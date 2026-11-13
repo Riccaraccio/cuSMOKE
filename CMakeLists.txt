@@ -50,7 +50,7 @@ target_link_libraries(cusmoke_flags INTERFACE CUDA::cudart_static)
 add_library(cusmoke STATIC src/BatchState.cu src/MechanismView.cu src/ThermoView.cu
                            src/Kinetics.cu src/Reactor.cu src/Jacobian.cu
                            src/JacobianPattern.cpp src/LuScheduleView.cu
-                           src/LUFactor.cu)
+                           src/LUFactor.cu src/RoswBatch.cu)
 target_link_libraries(cusmoke PUBLIC cusmoke_flags)
 # Internal headers (BatchState.cuh, ...). PRIVATE: they include CUDA headers and
 # are not part of the CUDA-free public interface in include/cusmoke/.
@@ -204,7 +204,7 @@ add_test(NAME jacobian_pattern COMMAND test_jacobian_pattern)
 # M3.6 plumbing: the order of the user's CPU Rosenbrock-W step
 # (tests/rosw_method.h) on the Kaps problem, with exact, perturbed, frozen and
 # zero Jacobians, and one adaptive run (docs/rosenbrock.md). Needs neither
-# OpenSMOKE++ nor a GPU. Exit 77 (skipped) until rosw_method.h is written.
+# OpenSMOKE++ nor a GPU. Exit 77 (skipped) if rosw_method.h is not implemented.
 add_executable(test_rosw_order tests/test_rosw_order.cpp)
 target_link_libraries(test_rosw_order PRIVATE cusmoke)
 target_include_directories(test_rosw_order PRIVATE ${PROJECT_SOURCE_DIR}/src
@@ -237,6 +237,7 @@ add_test(NAME thermo COMMAND test_thermo)
 #   M3.3 test_cvode_batch  option A (one CVODE over the batch, GPU) against them
 #   M3.6 test_rosw_cpu     the user's CPU Rosenbrock-W (tests/rosw_method.h)
 #        against them, step counts against serial CVODE (docs/rosenbrock.md)
+#   M3.6 test_rosw_batch   option C on the GPU against them and the CPU twin
 if(CUSMOKE_WITH_OPENSMOKE)
   find_package(OpenMP COMPONENTS CXX)
   foreach(t mechload thermoload kineticsload)
@@ -261,6 +262,17 @@ if(CUSMOKE_WITH_OPENSMOKE)
   target_link_libraries(test_lu PRIVATE cusmoke_opensmoke cusmoke_testutil)
   add_executable(test_reactor_rhs tests/test_reactor_rhs.cpp tests/rhs_eval.cu)
   target_link_libraries(test_reactor_rhs PRIVATE cusmoke_opensmoke cusmoke_testutil)
+  # M3.6 test_rosw_batch    option C on the GPU (rosw_batch, src/RoswBatch.h,
+  #      the user's kernel) against a reference dataset and, state by state,
+  #      against the CPU twin (tests/rosw_twin.h). Needs no SUNDIALS itself;
+  #      its ctests need the reference datasets (docs/rosenbrock.md, "GPU test")
+  add_executable(test_rosw_batch tests/test_rosw_batch.cpp)
+  target_link_libraries(test_rosw_batch PRIVATE cusmoke_opensmoke)
+  target_include_directories(test_rosw_batch PRIVATE ${PROJECT_SOURCE_DIR}/src
+                                                     ${PROJECT_SOURCE_DIR}/tests)
+  if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_rosw_batch PRIVATE OpenMP::OpenMP_CXX)
+  endif()
   if(CUSMOKE_USE_SUNDIALS)
     file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/reference)
     add_executable(make_reference tests/make_reference.cpp)
@@ -304,12 +316,15 @@ if(CUSMOKE_WITH_OPENSMOKE)
   set(cvode_max_ignition 6e5)
   set(cvode_max_burning 3e3)
   set(cvode_max_mixed 6e4)
-  # test_rosw_cpu starts from option A's limits, at the same tolerances.
-  # Per-state step control has no batch norm to hide a state in, so cold at
-  # least should come out far lower: tighten these once measured.
-  foreach(batch cold ignition burning mixed)
-    set(rosw_max_${batch} ${cvode_max_${batch}})
-  endforeach()
+  # test_rosw_cpu and test_rosw_batch, at the same tolerances: 10x the largest
+  # error of the CPU Rosenbrock-W on these batches (2026-11-10, FixedMW
+  # Jacobian; H2/CO and GRI: ignition 6.7e2 and 55, burning 2.3 and 27, mixed
+  # 63 and 1.8). Cold is the tolerance itself: per-state step control has no
+  # batch norm to hide a state in (measured 8.6e-3 and 2.2e-4).
+  set(rosw_max_cold 1)
+  set(rosw_max_ignition 7e3)
+  set(rosw_max_burning 3e2)
+  set(rosw_max_mixed 7e2)
   foreach(mech ${CUSMOKE_TEST_MECHANISMS})
     set(dir ${PROJECT_SOURCE_DIR}/tests/kinetics/${mech}/kinetics-compiled)
     if(EXISTS ${dir}/kinetics.xml)
@@ -338,12 +353,29 @@ if(CUSMOKE_WITH_OPENSMOKE)
           set_tests_properties(cvode_batch_${batch}_${mech} PROPERTIES
                                FIXTURES_REQUIRED reference_${batch}_${mech})
           # M3.6 CPU twin of option C, FixedMW Jacobian (the GPU kernel's).
-          # Skipped (exit 77) until tests/rosw_method.h is written.
           add_test(NAME rosw_cpu_${batch}_${mech}
                    COMMAND test_rosw_cpu ${dir} ${ref} --max ${rosw_max_${batch}})
           set_tests_properties(rosw_cpu_${batch}_${mech} PROPERTIES
                                FIXTURES_REQUIRED reference_${batch}_${mech}
                                SKIP_RETURN_CODE 77)
+          # M3.6 option C on the GPU against the reference and the CPU twin.
+          # Exits 77 (skipped) if rosw_batch reports rosw_not_implemented.
+          add_test(NAME rosw_batch_${batch}_${mech}
+                   COMMAND test_rosw_batch ${dir} ${ref} --max ${rosw_max_${batch}})
+          set_tests_properties(rosw_batch_${batch}_${mech} PROPERTIES
+                               FIXTURES_REQUIRED reference_${batch}_${mech}
+                               SKIP_RETURN_CODE 77)
+          # The same test with CPU stand-ins in place of the GPU: a correct
+          # one must pass, one with a stale Jacobian fail. H2/CO batches with
+          # chemistry, 50 states (the stale J takes up to 12x the steps).
+          if(mech STREQUAL "hydrogen" AND (batch STREQUAL "ignition" OR batch STREQUAL "burning"))
+            add_test(NAME rosw_batch_check_${batch}_${mech}
+                     COMMAND test_rosw_batch ${dir} ${ref} --max ${rosw_max_${batch}}
+                             --states 50 --check-the-check)
+            set_tests_properties(rosw_batch_check_${batch}_${mech} PROPERTIES
+                                 FIXTURES_REQUIRED reference_${batch}_${mech}
+                                 SKIP_RETURN_CODE 77)
+          endif()
         endforeach()
       endif()
     else()

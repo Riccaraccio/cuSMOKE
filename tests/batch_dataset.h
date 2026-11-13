@@ -193,6 +193,23 @@ inline BatchDataset read_dataset(const std::string& path) {
   return d;
 }
 
+// The first n states of d (all of them for n < 0 or n >= d.n).
+inline BatchDataset first_states(const BatchDataset& d, int n) {
+  if (n < 0 || n >= d.n)
+    return d;
+  BatchDataset s = d;
+  const std::size_t nv = d.nv();
+  s.n = n;
+  s.kind.resize(n);
+  s.steps.resize(n);
+  s.P.resize(n);
+  s.rho.resize(n);
+  s.cp.resize(n);
+  s.y0.resize(n * nv);
+  s.y1.resize(n * nv);
+  return s;
+}
+
 // --- Comparison ---------------------------------------------------------------
 // Error of y against ref.y1 in units of the tolerance `tol`, per state:
 //   e_s = max_k |y_k - yref_k| / (rtol |yref_k| + atol_k)

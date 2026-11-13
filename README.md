@@ -2,9 +2,10 @@
 
 GPU batch chemistry for the OpenSMOKE++ suite. Given many states `(T, P, Y[Ns])`,
 cuSMOKE computes species formation rates and heat release on the GPU (Phase 1).
-It then integrates many stiff batch reactors over a time step with SUNDIALS
-CVODE (Phase 3). Results are validated against OpenSMOKE++ and benchmarked
-against the CPU OpenMP sweep.
+It then integrates many stiff batch reactors over a time step (Phase 3): with
+one SUNDIALS CVODE over the batch, and with a Rosenbrock-W integrator per
+state. Results are validated against OpenSMOKE++ and benchmarked against the
+CPU OpenMP sweep.
 
 Consumers, in planned order:
 - the premixed laminar flame 1D, with GPU chemistry in its RHS (Phase 2) and later its Jacobian;
@@ -13,7 +14,20 @@ Consumers, in planned order:
 
 The roadmap is `~/CUDA_SUMMER_PROJECT_PLAN.md`.
 
-Status: Phase 1, milestone M1.1 (data contract and layout).
+Status (2026-11-13): Phase 3, milestone M3.6.
+
+- Phase 1 (M1.1-M1.7) is done: formation rates and heat release, validated on
+  five mechanisms (H2/CO, GRI-Mech 3.0, CRECK 114, 368 and 621 species).
+- Phase 3, M3.0-M3.5 are done: the batch-reactor RHS, the CPU reference
+  datasets, one CVODE over the batch (option A), the analytic Jacobian and the
+  fixed-pattern sparse LU. Option A is behind CPU CVODE on most batches with
+  chemistry, because the whole batch takes the steps of its stiffest state
+  (`bench/README.md`).
+- M3.6, the per-state Rosenbrock-W integrator (option C): the CPU method is
+  written and tested (`docs/rosenbrock.md`), and the thread-per-state GPU
+  kernel (`src/RoswBatch.cu`) matches it step for step on the H2/CO and GRI
+  batches. Next: states that finish early, then the comparison of options.
+- Phases 2 (flame) and 4 (Basilisk) have not started.
 
 ## Build
 
@@ -29,6 +43,9 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
+Phase 3 also needs SUNDIALS built with CUDA (`docs/sundials.md`): add
+`-DCUSMOKE_USE_SUNDIALS=ON -DSUNDIALS_ROOT=<prefix>`.
+
 Check the `cuSMOKE: nvcc ...` line in the configure output to confirm the
 toolkit that was picked up. The default architecture is `75` (Turing). For other
 GPUs, pass a list, for example
@@ -37,8 +54,9 @@ GPUs, pass a list, for example
 ## Layout
 
 ```
-include/cusmoke/   public headers
-src/               library sources (.cu / .cpp)
-tests/             CTest executables
+include/cusmoke/   public headers (still empty)
+src/               library sources (.cu / .cpp) and internal headers
+tests/             CTest executables, CPU references, test mechanisms
+bench/             benchmarks against the CPU, results and plots (README.md)
 docs/              design notes (layout.md: data layout and kernel conventions)
 ```

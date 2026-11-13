@@ -382,3 +382,72 @@ What it shows:
 - **Still behind the CPU on most batches with chemistry**, by 1.4-3.3 on
   ignition and burning and 6.6-16 on the mixed ones, where one CVODE for
   the whole batch takes the steps of the stiffest state (options B and C).
+
+## A30 against 16 EPYC threads (2026-11-05)
+
+The same benchmark on the cluster (`bench/sge_ode_bench.sh`, commit 7b12252:
+entry-major LU factors and Jacobian): NVIDIA A30 (24 GB, driver 565.57.01)
+against an AMD EPYC 9684X on the job's 16 threads (`OMP_PROC_BIND=close`,
+`OMP_PLACES=cores`), Release. Three jobs on node-c-2: H2/CO, GRI 3.0 and
+CRECK 114 at 1000, 4000 and 16,000 states (`ode_node-c-2_20261105-1802.csv`);
+CRECK 368 and 621 at 1000 and 4000 (`...-1826.csv`); CRECK 368 at 16,000
+(`...-2030.csv`). The table has the largest batch of each mechanism; the CSVs
+have the rest, and `plots_ode_node-c-2_20261105_all/` the plots of all three.
+"GPU / best CPU" as above (below 1: the GPU is faster).
+
+| Mechanism | Batch | n | CPU | CPU `Y >= 0` | GPU LU (steps) | GPU ms per step | GPU / best CPU |
+|---|---|---|---|---|---|---|---|
+| H2/CO | cold | 16,000 | 0.045 s | 0.046 s | 0.035 s (4) | 8.75 | 0.78 |
+| H2/CO | ignition | 16,000 | 3.50 s | 2.64 s | 2.95 s (2,196) | 1.35 | 1.1 |
+| H2/CO | burning | 16,000 | 1.38 s | 0.982 s | 0.805 s (555) | 1.45 | 0.82 |
+| H2/CO | mixed | 16,000 | 0.077 s | 0.071 s | 1.63 s (1,245) | 1.31 | 23 |
+| GRI 3.0 | cold | 16,000 | 0.311 s | 0.316 s | 0.107 s (3) | 35.7 | 0.34 |
+| GRI 3.0 | ignition | 16,000 | 3.54 s | 3.55 s | 9.03 s (1,502) | 6.01 | 2.6 |
+| GRI 3.0 | burning | 16,000 | 5.98 s | 6.02 s | 11.5 s (1,975) | 5.80 | 1.9 |
+| GRI 3.0 | mixed | 16,000 | 0.338 s | 0.342 s | 6.07 s (943) | 6.43 | 18 |
+| CRECK 114 | cold | 16,000 | 4.84 s | 4.85 s | 0.366 s (3) | 122 | 0.076 |
+| CRECK 114 | ignition | 16,000 | 34.7 s | 33.2 s | 48.2 s (2,069) | 23.3 | 1.5 |
+| CRECK 114 | burning | 16,000 | 55.8 s | 51.2 s | 71.8 s (2,991) | 24.0 | 1.4 |
+| CRECK 114 | mixed | 16,000 | 5.11 s | 5.12 s | 31.8 s (1,323) | 24.1 | 6.2 |
+| CRECK 368 | cold | 16,000 | 58.2 s | 58.1 s | 3.16 s (3) | 1,050 | 0.054 |
+| CRECK 368 | ignition | 16,000 | 334 s | 301 s | 426 s (1,979) | 215 | 1.4 |
+| CRECK 368 | burning | 16,000 | 538 s | 463 s | 595 s (2,858) | 208 | 1.3 |
+| CRECK 368 | mixed | 16,000 | 60.4 s | 60.3 s | 286 s (1,219) | 235 | 4.7 |
+| CRECK 621 | cold | 4,000 | 44.4 s | 44.4 s | 4.57 s (3) | 1,520 | 0.10 |
+| CRECK 621 | ignition | 4,000 | 263 s | 235 s | 553 s (1,849) | 299 | 2.4 |
+| CRECK 621 | burning | 4,000 | 422 s | 356 s | 800 s (2,562) | 312 | 2.2 |
+| CRECK 621 | mixed | 4,000 | 47.8 s | 47.2 s | 162 s (512) | 316 | 3.4 |
+
+GPU time per batch step on the ignition batches, in ms:
+
+| Mechanism | n = 1000 | 4000 | 16,000 |
+|---|---|---|---|
+| H2/CO | 0.66 | 0.87 | 1.35 |
+| GRI 3.0 | 3.33 | 3.95 | 6.01 |
+| CRECK 114 | 14.8 | 17.2 | 23.3 |
+| CRECK 368 | 137 | 136 | 215 |
+| CRECK 621 | 282 | 299 | not run |
+
+What it shows:
+
+- **The same picture as on the laptop.** The GPU wins the cold batches
+  (H2/CO at 16,000 states, GRI from 4000, every CRECK batch; CRECK 368 at
+  16,000: 18x) and H2/CO burning at 16,000 (0.82). The other ignition and
+  burning batches are 1.1 to 2.6 times slower than the CPU at the largest n,
+  the mixed ones 3.4 to 23.
+- **Both sides gained about the same over the laptop.** GRI ignition at
+  16,000: the GPU went from 62.5 to 9.03 s, the best CPU from 24.4 to 3.54 s
+  (6.9x each), so the ratio is 2.6 on both machines.
+- **The A30 is not full at 16,000 states.** For 16 times the states a batch
+  step costs 1.6 to 2.0 times more (second table), and from 4000 to 16,000
+  1.4 to 1.6 times, where the laptop's step cost grew 2.4 (H2/CO) and 3.7
+  times (GRI). The CPU stays linear, so larger batches would move the ratios
+  towards the GPU; they were not run. The split of a step between kernels
+  and launch or synchronization overhead was not measured there
+  (`qsub -v CUSMOKE_NCU=1`).
+- **The step count is what option A cannot fix.** GRI ignition at 16,000:
+  1,502 batch steps, where serial CVODE takes a median of 56 and at most 595
+  per state; CRECK 368: 1,979 against 45 and 943; H2/CO: 2,196 against 530
+  and 812. Every state pays the batch's steps, which are also 2.1 to 2.7
+  times the worst state's. A per-state integrator (option C, M3.6) takes
+  each state's own.

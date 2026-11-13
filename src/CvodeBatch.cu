@@ -1,10 +1,10 @@
 // M3.3, option A: one CVODE over the whole batch (CvodeBatch.h).
 //
-// SKELETON: the TODOs are yours. The pattern of every SUNDIALS call is in
-// tests/test_sundials.cu (the SPGMR branch); guide ch. 16 for the CVODE glue.
-// M3.5 adds the direct sparse LU (CvodeDirectLu): a block-CSR SUNMatrix
-// (as test_sundials.cu's direct branch), batch_jacobian as CVODE's Jacobian
-// function, and the solver of SunLinSolLu.h.
+// The pattern of every SUNDIALS call is in tests/test_sundials.cu (the SPGMR
+// branch); guide ch. 16 for the CVODE glue. M3.5 adds the direct sparse LU
+// (CvodeDirectLu): a block-CSR SUNMatrix (as test_sundials.cu's direct
+// branch), batch_jacobian as CVODE's Jacobian function, and the solver of
+// SunLinSolLu.h.
 #include "CvodeBatch.h"
 #include "Jacobian.cuh"
 #include "JacobianPattern.h"
@@ -55,16 +55,14 @@ struct UserData {
 };
 
 // f(t, y) for CVODE.
-// TODO(M3.3):
 int rhs(sunrealtype t, N_Vector y, N_Vector ydot, void* user) {
   //  - device pointers of y and ydot (N_VGetDeviceArrayPointer_Cuda)
   double* ydot_d = N_VGetDeviceArrayPointer_Cuda(ydot);
   double* y_d = N_VGetDeviceArrayPointer_Cuda(y);
   UserData* ud = (UserData*)user;
 
-  //  - batch_rhs (Reactor.cuh) on the stream the vectors use, or the default
-  //    stream if you leave NVECTOR_CUDA's default (then no sync is needed: same
-  //    stream, in order)
+  //  - batch_rhs (Reactor.cuh) on the default stream, which NVECTOR_CUDA's
+  //    vectors use too (no sync is needed: same stream, in order)
   batch_rhs(t, ud->n, y_d, ydot_d, ud->P, ud->rho, ud->cp, ud->m, ud->th);
 
   return 0;
@@ -95,7 +93,6 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
                        const CvodeTolerances& tol, const CvodeDirectLu* direct) {
   const int len = n * (m.ns + 1);
 
-  // TODO(M3.3), in order:
   //  1. SUNContext.
   SUNContext ctx;
   SUN_CHECK(SUNContext_Create(SUN_COMM_NULL, &ctx));
@@ -187,8 +184,8 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
     SUN_CHECK(CVodeSetJacFn(cv, jac));
   }
 
-  //  7. CVode to dt. Decide: CV_NORMAL with CVodeSetStopTime(dt), or let CVODE
-  //     step past dt and interpolate? (the CPU reference stops exactly at dt)
+  //  7. CVode to dt, stopping exactly on it (CVodeSetStopTime) as the CPU
+  //     reference does, instead of stepping past dt and interpolating.
   SUN_CHECK(CVodeSetStopTime(cv, dt));
   sunrealtype t;
   int status = CVode(cv, dt, y_d, &t, CV_NORMAL);

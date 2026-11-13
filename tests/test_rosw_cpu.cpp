@@ -41,8 +41,7 @@
 #endif
 #include "batch_dataset.h"
 #include "cpu_integrator.h"
-#include "rosw_method.h"
-#include "rosw_reactor.h"  // the only OpenSMOKE++ include (with cpu_integrator.h, same headers)
+#include "rosw_twin.h"  // the only OpenSMOKE++ include (with cpu_integrator.h, same headers)
 
 namespace {
 
@@ -95,51 +94,13 @@ bool parse(int argc, char** argv, Options& o) {
          && o.jacobian_age >= 1;
 }
 
-// One OpenSMOKE++ map pair per thread: the maps keep state (make_reference.cpp
-// does the same).
-struct Worker {
-  std::unique_ptr<OpenSMOKE::ThermodynamicsMap_CHEMKIN> thermo;
-  std::unique_ptr<OpenSMOKE::KineticsMap_CHEMKIN> kin;
-  std::unique_ptr<ReactorProblem> problem;
-  std::unique_ptr<CpuIntegrator> cvode;
-};
-
+// One state: the twin's integration (rosw_twin.h) and serial CVODE's.
 struct Result {
   RoswStats st;
   RoswCounters c;
   long cvode_steps = -1;  // -1: not run or failed
   double seconds = 0., cvode_seconds = 0.;
 };
-
-// The first n states of d.
-BatchDataset first_states(const BatchDataset& d, int n) {
-  if (n < 0 || n >= d.n)
-    return d;
-  BatchDataset s = d;
-  const std::size_t nv = d.nv();
-  s.n = n;
-  s.kind.resize(n);
-  s.steps.resize(n);
-  s.P.resize(n);
-  s.rho.resize(n);
-  s.cp.resize(n);
-  s.y0.resize(n * nv);
-  s.y1.resize(n * nv);
-  return s;
-}
-
-template <class T>
-T median_of(std::vector<T> v) {
-  if (v.empty())
-    return T{};
-  std::sort(v.begin(), v.end());
-  return v[v.size() / 2];
-}
-
-template <class T>
-T max_of(const std::vector<T>& v) {
-  return v.empty() ? T{} : *std::max_element(v.begin(), v.end());
-}
 
 // Counters per state kind: median and max over the states of the kind.
 void print_counters(const BatchDataset& d, const std::vector<Result>& r, bool cvode) {
@@ -200,41 +161,24 @@ int main(int argc, char** argv) {
                  argv[0]);
     return 2;
   }
-#ifndef _OPENMP
-  o.threads = 1;
-#endif
   try {
-    boost::filesystem::path folder = o.folder;
-    OpenSMOKE::CheckKineticsFolder(folder);
-    std::vector<Worker> workers(o.threads);
-    std::unique_ptr<RoswLinearAlgebra> la;
-    {
-      boost::property_tree::ptree ptree;  // large for big mechanisms: freed after setup
-      boost::property_tree::read_xml((folder / "kinetics.xml").string(), ptree);
-      for (Worker& w : workers) {
-        w.thermo.reset(new OpenSMOKE::ThermodynamicsMap_CHEMKIN(ptree, false));
-        w.kin.reset(new OpenSMOKE::KineticsMap_CHEMKIN(*w.thermo, ptree, false));
-      }
-      la.reset(new RoswLinearAlgebra(tables_from_opensmoke(*workers[0].kin, ptree), o.jac));
-    }
-    for (Worker& w : workers) {
-      w.problem.reset(new ReactorProblem(*w.thermo, *w.kin, *la, o.jac));
-      if (o.cvode)
-        w.cvode.reset(new CpuIntegrator(*w.thermo, *w.kin, o.tol, false));
-    }
+    RoswTwin twin(o.folder, o.jac, o.threads);
+    const RoswLinearAlgebra& la = twin.linear_algebra();
+    std::vector<std::unique_ptr<CpuIntegrator>> cvode(twin.threads());
+    if (o.cvode)
+      for (int j = 0; j < twin.threads(); ++j)
+        cvode[j].reset(new CpuIntegrator(twin.thermo(j), twin.kinetics(j), o.tol, false));
 
     const BatchDataset ref = first_states(read_dataset(o.reference), o.states);
+    twin.check_species(ref, o.reference);
     const int ns = ref.ns;
-    if (ns != static_cast<int>(workers[0].thermo->NumberOfSpecies())
-        || ref.species != workers[0].thermo->NamesOfSpecies())
-      throw std::runtime_error(o.reference + ": species differ from the mechanism's");
     const std::size_t nv = ref.nv();
     std::printf("rosw_cpu: %s, batch %s, %d states, ns = %d, dt = %g s, %d threads\n",
-                ref.mechanism.c_str(), ref.batch.c_str(), ref.n, ns, ref.dt, o.threads);
+                ref.mechanism.c_str(), ref.batch.c_str(), ref.n, ns, ref.dt, twin.threads());
     std::printf(
         "rosw_cpu: jacobian %s (finite differences, 2n = %zu RHS evaluations each), "
         "nnz(J) %d, nnz(L+U) %d, jacobian age %d\n",
-        rosw_jacobian_name(o.jac), 2 * nv, la->pattern.nnz(), la->lu.lu.nnz(), o.jacobian_age);
+        rosw_jacobian_name(o.jac), 2 * nv, la.pattern.nnz(), la.lu.lu.nnz(), o.jacobian_age);
     std::printf("rosw_cpu: rtol %.1e, atol_Y %.1e, atol_T %.1e K; reference: %s at rtol %.1e\n",
                 o.tol.rtol, o.tol.atol_Y, o.tol.atol_T, ref.integrator.c_str(), ref.tol.rtol);
 
@@ -245,49 +189,41 @@ int main(int argc, char** argv) {
     ro.atol = atol.data();
     ro.jacobian_age = o.jacobian_age;
 
-    std::vector<double> y = ref.y0;
+    std::vector<double> y;
     std::vector<Result> res(ref.n);
-    std::string thrown;  // the first exception from a state
     const auto t0 = std::chrono::steady_clock::now();
-#pragma omp parallel for num_threads(o.threads) schedule(dynamic, 1)
-    for (int s = 0; s < ref.n; ++s) {
-      int j = 0;
-#ifdef _OPENMP
-      j = omp_get_thread_num();
-#endif
-      Worker& w = workers[j];
-      Result& r = res[s];
-      double* ys = &y[s * nv];
-      w.problem->set_state(ref.P[s], ref.rho[s], ref.cp[s]);
-      const auto a = std::chrono::steady_clock::now();
-      try {
-        r.st = rosw_integrate(*w.problem, 0., ref.dt, ys, ro);
-      } catch (const std::exception& e) {  // not across the OpenMP region: rethrown below
-#pragma omp critical
-        if (thrown.empty())
-          thrown = "state " + std::to_string(s) + ": " + e.what();
+    {
+      const std::vector<TwinResult> tw = twin.integrate(ref, ro, y);
+      for (int s = 0; s < ref.n; ++s) {
+        res[s].st = tw[s].st;
+        res[s].c = tw[s].c;
+        res[s].seconds = tw[s].seconds;
       }
-      const auto b = std::chrono::steady_clock::now();
-      r.c = w.problem->counters;
-      r.seconds = std::chrono::duration<double>(b - a).count();
-      if (w.cvode && r.st.status != RoswStatus::NotImplemented) {
+    }
+    if (o.cvode && ref.n > 0 && res[0].st.status != RoswStatus::NotImplemented) {
+#pragma omp parallel for num_threads(twin.threads()) schedule(dynamic, 1)
+      for (int s = 0; s < ref.n; ++s) {
+        int j = 0;
+#ifdef _OPENMP
+        j = omp_get_thread_num();
+#endif
+        Result& r = res[s];
         std::vector<double> y1(nv);
+        const auto a = std::chrono::steady_clock::now();
         try {
           r.cvode_steps =
-              w.cvode
+              cvode[j]
                   ->integrate(&ref.y0[s * nv], ref.P[s], ref.rho[s], ref.cp[s], ref.dt, y1.data())
                   .steps;
         } catch (const std::exception&) {
           r.cvode_steps = -1;
         }
         r.cvode_seconds =
-            std::chrono::duration<double>(std::chrono::steady_clock::now() - b).count();
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - a).count();
       }
     }
     const double wall =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    if (!thrown.empty())
-      throw std::runtime_error(thrown);
 
     if (ref.n > 0 && res[0].st.status == RoswStatus::NotImplemented) {
       std::printf(

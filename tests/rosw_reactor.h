@@ -21,6 +21,8 @@
 // OpenSMOKE++ maps, per thread.
 #include "fd_jacobian.h"
 #include "rosw_problem.h"
+#include <cstdint>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -87,6 +89,15 @@ public:
     counters = RoswCounters{};
   }
 
+  // Every entry of the Jacobians that follow is multiplied by 1 + rel u, u
+  // uniform in [-1, 1] from `seed`: a J that differs from this one by rel, as
+  // an analytic J differs from a difference quotient. rel = 0 (default): off.
+  // For the stand-ins of test_rosw_batch --check-the-check.
+  void set_jacobian_noise(double rel, std::uint64_t seed) {
+    noise_ = rel;
+    rng_.seed(seed);
+  }
+
 protected:
   void eval_rhs(double, const double* y, double* f) override {
     reactor_rhs(thermo_, kin_, P_, rho_, cp_, y, f, scratch_);
@@ -101,6 +112,11 @@ protected:
     for (int r = 0; r < n; ++r)
       for (int e = jp.ptr[r]; e < jp.ptr[r + 1]; ++e)
         J[e] = dense_[static_cast<std::size_t>(r) * n + jp.idx[e]];
+    if (noise_ > 0.) {
+      std::uniform_real_distribution<double> u(-1., 1.);
+      for (int e = 0; e < jp.nnz(); ++e)
+        J[e] *= 1. + noise_ * u(rng_);
+    }
   }
 
 private:
@@ -110,4 +126,6 @@ private:
   RhsScratch scratch_;
   std::vector<double> dense_;  // [n * n] fd_jacobian's output
   double P_ = 0., rho_ = 0., cp_ = 0.;
+  double noise_ = 0.;
+  std::mt19937_64 rng_;
 };
