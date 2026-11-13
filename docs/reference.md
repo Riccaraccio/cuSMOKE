@@ -105,6 +105,31 @@ other tolerances. A Basilisk snapshot written in the dataset format goes the
 same way (initial states with `Y_k < 0` need `--unconstrained 1`, or
 clipping first).
 
+`--cells <cells.bin> --dt S [--P PA]` takes the initial states from the gas
+cells of a Basilisk snapshot, in the format that the sandbox's `export.py`
+writes (`test/binning-snapshot.c` in the sandbox reads the same file): the
+species are matched to the mechanism's by name, `Y_k < 0` is clipped to 0
+(the sandbox's reactor clamps it in its right-hand side), `P` is `--P` for
+every cell (the snapshot has no pressure; default 101325 Pa), `rho` and
+`cp` are frozen from each state, the kind is `unknown` and the batch label
+`snapshot`. `--dt` is the interval of one chemistry call of the run: `dt/2`
+with the Strang split. The tolerances of the run's stiff solver
+(OpenSMOKE++ `ODE_Parameters` defaults) are rtol `100 FLT_EPSILON` =
+1.19e-5 and atol 1e-10. Example, the Fatehi case at t = 15.2 s (run
+`fatehi-11std3`, 8195 gas cells of `biomass/Solid-gas-88`, 87 species):
+
+```bash
+make_reference ~/basilisk/OpenSMOKEppInterface/kinetics/biomass/Solid-gas-88/kinetics \
+    --cells ~/binning-report/snapshot-test/cells-std3-15.2.bin fatehi_15.2_half.bin \
+    --dt 2.8037e-5 --rtol 1.1920929e-5 --atol-Y 1e-10 --atol-T 1e-10
+```
+
+Differences from the run that stay: the physics is cuSMOKE's (`rho` and
+`cp` frozen over the call, no radiation), while the sandbox's reactor under
+`VARPROP` recomputes `rho` and `cp` at each evaluation and adds the
+optically thin radiation; and the states are those of the snapshot, after
+the step, not the states that entered a chemistry call.
+
 **Check.** Each run checks element conservation. The ODE conserves every
 element exactly (`sum_k a_ke wdot_k = 0` for any state, clamped or not), and
 BDF with Newton keeps linear invariants close to roundoff. The drift of each

@@ -6,6 +6,7 @@
 //
 //   make_reference <kinetics-folder> <batch> <out-file> [options]
 //   make_reference <kinetics-folder> --from <dataset> <out-file> [options]
+//   make_reference <kinetics-folder> --cells <cells.bin> <out-file> --dt S [options]
 //
 // <batch>:
 //   cold      unburnt fuel/air, T 300-800 K, phi 0.5-2: nothing happens over dt
@@ -15,6 +16,12 @@
 //   mixed     99% cold + 1% ignition, shuffled
 // --from re-integrates the initial states of an existing dataset (other
 // tolerances, or a Basilisk snapshot written in the same format).
+// --cells takes the initial states from the gas cells of a Basilisk snapshot
+// in the format of the sandbox's export.py (little endian: int64 ncells,
+// int32 nsp, nsp names of 32 bytes, then per cell the doubles x, y, w, T,
+// Y[nsp]), every state at --P (the snapshot has no pressure), kind unknown,
+// rho and cp frozen from the state as for the generated batches. --dt is the
+// interval of one chemistry call of the run (dt/2 with the Strang split).
 //
 // Options:
 //   --n N          states (default 200)
@@ -23,6 +30,7 @@
 //                  (default 1e-12, 1e-16, 1e-10 K; docs/reference.md)
 //   --fuel NAME    fuel species (default CH4 if the mechanism has it, else H2)
 //   --seed S       random seed (default 20261028)
+//   --P PA         pressure of the --cells states [Pa] (default 101325)
 //   --threads T    OpenMP threads (default: all)
 //   --max-trajectories M  ignition trajectories at most (default 32)
 //   --unconstrained 1     reference without CVODE's Y_k >= 0 constraint (the
@@ -52,10 +60,10 @@ namespace {
 const double P_atm = 101325.;  // Pa
 
 struct Options {
-  std::string folder, batch, from, out, fuel;
+  std::string folder, batch, from, cells, out, fuel;
   int n = 200, threads = 1, max_trajectories = 32;
   bool unconstrained = false;
-  double dt = 1e-5;
+  double dt = 1e-5, P = P_atm;
   Tolerances tol{1e-12, 1e-16, 1e-10};
   std::uint64_t seed = 20261028;
 };
@@ -65,10 +73,10 @@ bool parse(int argc, char** argv, Options& o) {
     return false;
   o.folder = argv[1];
   int i = 2;
-  if (std::string(argv[2]) == "--from") {
+  if (std::string(argv[2]) == "--from" || std::string(argv[2]) == "--cells") {
     if (argc < 5)
       return false;
-    o.from = argv[3];
+    (std::string(argv[2]) == "--from" ? o.from : o.cells) = argv[3];
     o.out = argv[4];
     i = 5;
   } else {
@@ -97,6 +105,8 @@ bool parse(int argc, char** argv, Options& o) {
       o.fuel = v;
     else if (a == "--seed")
       o.seed = std::strtoull(v.c_str(), nullptr, 10);
+    else if (a == "--P")
+      o.P = std::atof(v.c_str());
     else if (a == "--threads")
       o.threads = std::atoi(v.c_str());
     else if (a == "--max-trajectories")
@@ -106,7 +116,7 @@ bool parse(int argc, char** argv, Options& o) {
     else
       return false;
   }
-  return i == argc && o.n > 0 && o.dt > 0. && o.threads > 0 && o.max_trajectories > 0
+  return i == argc && o.n > 0 && o.dt > 0. && o.P > 0. && o.threads > 0 && o.max_trajectories > 0
          && o.tol.rtol > 0. && o.tol.atol_Y > 0. && o.tol.atol_T > 0.;
 }
 
@@ -354,9 +364,54 @@ std::string mechanism_label(const std::string& folder) {
   boost::filesystem::path p = boost::filesystem::absolute(folder).lexically_normal();
   if (p.filename() == "." || p.filename().empty())
     p = p.parent_path();
-  if (p.filename() == "kinetics-compiled")
+  if (p.filename() == "kinetics-compiled" || p.filename() == "kinetics")
     p = p.parent_path();
   return p.filename().string();
+}
+
+// The initial states of --cells: the gas cells of a Basilisk snapshot (format
+// in the header of this file). The species of the file are matched to the
+// mechanism's by name; a species of the mechanism that the file lacks is 0.
+void read_cells(const Options& o, Worker& w0, BatchDataset& d) {
+  std::ifstream f(o.cells, std::ios::binary);
+  if (!f)
+    throw std::runtime_error("cannot open " + o.cells);
+  std::int64_t ncells = 0;
+  std::int32_t nsp = 0;
+  f.read(reinterpret_cast<char*>(&ncells), sizeof ncells);
+  f.read(reinterpret_cast<char*>(&nsp), sizeof nsp);
+  if (!f || ncells <= 0 || nsp <= 0 || ncells > std::numeric_limits<int>::max())
+    throw std::runtime_error(o.cells + ": bad header");
+  const int ns = w0.thermo->NumberOfSpecies();
+  std::vector<int> map(nsp);
+  for (int k = 0; k < nsp; ++k) {
+    char name[33] = {0};
+    f.read(name, 32);
+    const int j = w0.thermo->IndexOfSpeciesWithoutError(name);  // 1-based, 0 if absent
+    if (!f || j <= 0)
+      throw std::runtime_error(o.cells + ": species '" + name + "' is not in the mechanism");
+    map[k] = j - 1;
+  }
+  d.resize(static_cast<int>(ncells), ns);
+  d.species = w0.thermo->NamesOfSpecies();
+  std::vector<double> row(4 + nsp);
+  for (int s = 0; s < d.n; ++s) {
+    f.read(reinterpret_cast<char*>(row.data()), static_cast<std::streamsize>(row.size() * sizeof(double)));
+    if (!f)
+      throw std::runtime_error(o.cells + ": file ends before the cells do");
+    double* y = &d.y0[s * d.nv()];
+    // Y_k < 0 after the transport of the run (25 of 8195 cells, down to -3e-4,
+    // in the Fatehi snapshot at 15.2 s) to 0: the sandbox's reactor clamps
+    // them in its right-hand side, and the constrained reference needs Y >= 0.
+    for (int k = 0; k < nsp; ++k)
+      y[map[k]] = std::max(row[4 + k], 0.);
+    y[ns] = row[3];
+    d.P[s] = o.P;
+    d.kind[s] = kind_unknown;
+    frozen_properties(w0, y, d.P[s], d.rho[s], d.cp[s]);
+  }
+  if (f.peek() != std::char_traits<char>::eof())
+    throw std::runtime_error(o.cells + ": extra bytes after the cells");
 }
 
 double median(std::vector<double> v) {
@@ -374,9 +429,10 @@ int main(int argc, char** argv) {
     std::fprintf(stderr,
                  "usage: %s <kinetics-folder> <cold|ignition|burning|mixed> <out-file> [options]\n"
                  "       %s <kinetics-folder> --from <dataset> <out-file> [options]\n"
+                 "       %s <kinetics-folder> --cells <cells.bin> <out-file> --dt S [options]\n"
                  "options: --n N --dt S --rtol R --atol-Y A --atol-T A --fuel NAME --seed S\n"
-                 "         --threads T --max-trajectories M   (docs/reference.md)\n",
-                 argv[0], argv[0]);
+                 "         --P PA --threads T --max-trajectories M   (docs/reference.md)\n",
+                 argv[0], argv[0], argv[0]);
     return 2;
   }
 #ifndef _OPENMP
@@ -406,6 +462,13 @@ int main(int argc, char** argv) {
       if (d.ns != ns || d.species != thermo.NamesOfSpecies())
         throw std::runtime_error(o.from + ": species differ from the mechanism's");
       d.integrator.clear();
+    } else if (!o.cells.empty()) {
+      read_cells(o, workers[0], d);
+      d.mechanism = mechanism_label(o.folder);
+      d.batch = "snapshot";
+      d.dt = o.dt;
+      std::printf("make_reference: %s, ns = %d, %d cells of %s, P = %g Pa, dt = %g s, %d threads\n",
+                  d.mechanism.c_str(), ns, d.n, o.cells.c_str(), o.P, d.dt, o.threads);
     } else {
       if (o.fuel.empty())
         o.fuel = thermo.IndexOfSpeciesWithoutError("CH4") > 0 ? "CH4" : "H2";
