@@ -183,6 +183,12 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
     SUN_CHECK(CVodeSetLinearSolver(cv, ls, A));
     SUN_CHECK(CVodeSetJacFn(cv, jac));
   }
+  // When to redo the setup (a new factorization with the direct LU); 0 keeps
+  // CVODE's defaults (CvodeTolerances).
+  if (tol.dgmax_lsetup > 0.)
+    SUN_CHECK(CVodeSetDeltaGammaMaxLSetup(cv, tol.dgmax_lsetup));
+  if (tol.lsetup_frequency > 0)
+    SUN_CHECK(CVodeSetLSetupFrequency(cv, tol.lsetup_frequency));
 
   //  7. CVode to dt, stopping exactly on it (CVodeSetStopTime) as the CPU
   //     reference does, instead of stepping past dt and interpolating.

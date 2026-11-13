@@ -129,6 +129,79 @@ throughput of about 40 EPYC cores; option C 5.95 s.
    few igniting ones takes the stiff states' steps); the real batch is
    uniformly hot and moderately stiff.
 
+## Where option A's time goes
+
+Per state over the hard half (step 134065, half 2), option A does 2 Jacobian
+evaluations, 18 LU setups (assemble + factor), 96 RHS evaluations and 93
+triangular solves for the whole batch: BDF with modified Newton keeps `J`
+and the factors across steps, and CVODE re-evaluated `J` twice in 81 steps.
+Option C, for comparison, makes 19.6 Jacobians and 21.2 factorizations per
+state (Rosenbrock needs `J` at every step). That is the main reason option A
+is ahead on this workload.
+
+**Fixed cost per call.** The hard half with dt = 1e-12 s (3 steps, 1
+Jacobian, 2 setups) takes 0.134-0.167 s on the A30 (three runs, job
+650662). Under Nsight Systems its kernels take about 0.145 s of 0.177 s, so
+setup, teardown and copies cost about 0.03 s per call: a persistent handle
+(M4.3) would save about 3% per call. On the laptop the same call takes
+0.52-0.57 s, mostly its kernels.
+
+**Kernels.** Laptop: Nsight Compute durations, base clocks
+(`bench/ncu_budget.py`, `ncu_A_half2.csv`). A30: Nsight Systems, CUDA trace
+only (the node refuses GPU performance counters to users,
+`ERR_NVGPUCTRPERM`; job 650663, `nsys_650663.out`). Hard half:
+
+| Kernel | Launches | Laptop, ms per launch | Laptop share | A30, ms per launch | A30 share | A30 speedup |
+|---|---|---|---|---|---|---|
+| `lu_factor` (assemble + factor) | 18 | 94.0 | 31.6% | 20.0 | 35.9% | 4.7× |
+| `batch_rhs` | 96 | 22.3 | 40.0% | 2.86 | 27.4% | 7.8× |
+| `lu_solve` | 93 | 4.37 | 7.6% | 1.71 | 15.8% | 2.6× |
+| `batch_jacobian` | 2 | 100 | 3.7% | 42.2 | 8.4% | 2.4× |
+| `scaleAddIKernelBCSR` (SUNDIALS, `I - gamma J`) | 18 | 34.7 | 11.7% | 4.67 | 8.4% | 7.4× |
+| CVODE vector operations | about 2300 | | about 5% | | about 4% | |
+
+On the A30 the kernels fill 1.00 s of the 1.06 s call (0.66 of 0.71 s on
+the easy half); copies total 27 ms. The FP64-heavy RHS gains most from the
+A30, the memory- and latency-bound LU least, so on the A30 the sparse linear
+algebra (factor, solve, `I - gamma J`) is 60% of option A's time.
+
+**Fewer LU setups.** CVODE refactors when gamma has changed by more than 30%
+(`CVodeSetDeltaGammaMaxLSetup`) or every 20 steps
+(`CVodeSetLSetupFrequency`); `test_cvode_batch --dgmax G --msbp K` sets
+them (`CvodeTolerances`). Laptop, hard half:
+
+| Setting | Wall | Steps | Newton iterations | Jacobians | LU setups | Error p99 / max (tolerance units) |
+|---|---|---|---|---|---|---|
+| default (0.3, 20) | 4.68 s | 81 | 93 | 2 | 18 | 10.6 / 34.1 |
+| `--dgmax 0.5` | **4.28 s** | 88 | 100 | 2 | 14 | 9.9 / 34.2 |
+| `--dgmax 1` | 6.93 s | 127 | 170 | 3 | 22 | 9.9 / 33.3 |
+| `--dgmax 2` | 4.63 s | 116 | 135 | 3 | 10 | 18.6 / 64.0 |
+| `--msbp 50` | 4.68 s | 81 | 93 | 2 | 18 | 10.6 / 34.1 |
+| `--dgmax 1 --msbp 50` | 4.79 s | 126 | 158 | 2 | 8 | 11.4 / 33.3 |
+| `--dgmax 2 --msbp 100` | 7.19 s | 170 | 251 | 3 | 11 | 32.7 / 155 |
+
+A30, step 134065, the experiment build `gpu/cuSMOKE-exp` (job 650666, two
+runs each, identical to 0.001 s):
+
+| `--dgmax` | Half 1 wall | Steps | LU setups | Error max | Half 2 wall | Steps | LU setups | Error max | Both halves |
+|---|---|---|---|---|---|---|---|---|---|
+| default (0.3) | 0.636 s | 38 | 14 | 120 | 1.020 s | 81 | 18 | 34 | 1.656 s |
+| 0.4 | 0.637 s | 40 | 14 | 121 | 0.957 s | 81 | 16 | 43 | 1.594 s |
+| 0.5 | 0.618 s | 42 | 13 | 124 | 0.956 s | 88 | 14 | 34 | **1.574 s** (−5%) |
+| 0.6 | 0.581 s | 41 | 11 | 188 | 0.976 s | 95 | 12 | 33 | 1.557 s |
+| 0.8 | 0.597 s | 52 | 9 | 125 | 1.051 s | 100 | 14 | 33 | 1.648 s |
+
+0.6 is marginally faster in total but raises the largest error of half 1
+from 120 to 188 tolerance units; 0.5 keeps the errors and saves 5%.
+
+Every setup here comes from gamma (`--msbp` changes nothing alone). Keeping
+the factors longer costs Newton iterations and steps, which cost RHS
+evaluations and solves: the best setting, 0.5, saves 9% of the hard half
+on the laptop and 5% of a whole chemistry step on the A30. Fewer
+factorizations are not a large lever; making each one, and the `I - gamma J`
+step before it, cheaper is (`CVodeSetLinSysFn` with `assemble_lu(gamma, J)`
+directly into the factors would remove the SUNDIALS kernel).
+
 ## Limits
 
 - One snapshot, late in the burn with a steady flame. The ignition of the

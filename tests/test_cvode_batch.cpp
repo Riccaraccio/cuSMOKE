@@ -5,12 +5,14 @@
 //
 //   test_cvode_batch <kinetics-folder> <reference> [--rtol R] [--atol-Y A]
 //                    [--atol-T A] [--max E] [--out FILE] [--solver lu|spgmr]
-//                    [--nonnegative 1]
+//                    [--nonnegative 1] [--dgmax G] [--msbp K]
 //
 // --solver: lu (default) the direct sparse LU of M3.5 (CvodeDirectLu), on
 // the Jacobian pattern with third bodies exact and its minimum-degree LU;
 // spgmr the matrix-free SPGMR of M3.3. --nonnegative 1: with CVODE's
-// Y_k >= 0 constraint (off by default, CvodeTolerances).
+// Y_k >= 0 constraint (off by default, CvodeTolerances). --dgmax and --msbp:
+// redo the linear-solver setup when gamma changes by more than G, or every K
+// steps (CvodeTolerances::dgmax_lsetup, lsetup_frequency; default CVODE's).
 //
 // Default tolerances: CvodeTolerances. Fails if some state's error exceeds
 // --max tolerance units (default 10; CMake passes a limit per batch, since
@@ -39,7 +41,8 @@ int main(int argc, char** argv) {
   if (argc < 3 || argc % 2 == 0) {
     std::fprintf(stderr,
                  "usage: %s <kinetics-folder> <reference> [--rtol R] [--atol-Y A] "
-                 "[--atol-T A] [--max E] [--out FILE] [--solver lu|spgmr] [--nonnegative 1]\n",
+                 "[--atol-T A] [--max E] [--out FILE] [--solver lu|spgmr] [--nonnegative 1]\n"
+                 "       [--dgmax G] [--msbp K]\n",
                  argv[0]);
     return 2;
   }
@@ -62,6 +65,10 @@ int main(int argc, char** argv) {
       solver = v;
     else if (a == "--nonnegative")
       tol.nonnegative = (v == "1");
+    else if (a == "--dgmax")
+      tol.dgmax_lsetup = std::atof(v.c_str());
+    else if (a == "--msbp")
+      tol.lsetup_frequency = std::atoi(v.c_str());
     else {
       std::fprintf(stderr, "unknown option %s\n", a.c_str());
       return 2;

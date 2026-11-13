@@ -18,9 +18,16 @@ struct LuScheduleView;
 // has no lower bound on Y_k (ReactorDevice.cuh), so a species left slightly
 // below 0 decays back, and the direct LU is more accurate without the
 // constraint, which also stalled it on some batches (docs/cvode_batch.md).
+// dgmax_lsetup and lsetup_frequency: when CVODE redoes the linear-solver
+// setup (with the direct LU, a new factorization): when gamma has changed by
+// more than dgmax_lsetup (CVodeSetDeltaGammaMaxLSetup) or every
+// lsetup_frequency steps (CVodeSetLSetupFrequency). 0: CVODE's defaults
+// (0.3 and 20). For the experiment in docs/snapshot.md.
 struct CvodeTolerances {
   double rtol = 1e-7, atol_Y = 1e-12, atol_T = 1e-6;
   bool nonnegative = false;
+  double dgmax_lsetup = 0.;
+  int lsetup_frequency = 0;
 };
 
 // Counters of the one CVODE run (the batch shares them: one step size, one
