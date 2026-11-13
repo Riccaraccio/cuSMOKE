@@ -18,6 +18,9 @@ mechanism:
   step_time.png   GPU time per batch step: flat while the GPU is not full
   steps.png       batch steps of option A: one CVODE for the whole batch
                   takes the steps of its stiffest state
+Option C (gpu_rosw rows, rosw_batch), when the CSV has it, adds a dotted line
+to speedup.png and time.png, and to steps.png the accepted steps of its
+slowest state (each state takes its own steps on its own thread).
 One run per point: step counts vary between GPU runs (docs/cvode_batch.md).
 """
 import argparse
@@ -69,7 +72,11 @@ def load(csvs, reruns):
         gpu = gpu.drop_duplicates(["mechanism", "batch", "n"], keep="last")
     m = gpu.rename(columns={"seconds": "gpu_s"}).merge(cpu.reset_index(),
                                                        on=["mechanism", "batch", "n"])
+    rosw = (df[df.integrator == "gpu_rosw"][["mechanism", "batch", "n", "seconds", "steps"]]
+            .rename(columns={"seconds": "rosw_s", "steps": "rosw_steps"}))
+    m = m.merge(rosw, on=["mechanism", "batch", "n"], how="left")
     m["speedup"] = m.cpu_s / m.gpu_s
+    m["speedup_c"] = m.cpu_s / m.rosw_s
     m["step_ms"] = 1e3 * m.gpu_s / m.steps
     m["label"] = pd.Categorical(m.mechanism, ordered=True,
                                 categories=[k for k in ORDER if k in set(m.mechanism)]
@@ -167,20 +174,28 @@ def main():
         sys.exit("no (mechanism, batch, n) with both a GPU and a CPU time")
     labels = list(m.label.cat.categories)
     gpu, cpu, threads = machine(csvs[0])
-    where = (f"GPU {gpu}: option A, direct LU, wall time with setup and copies\n"
+    has_c = bool(m.rosw_s.notna().any())
+    dot = (0, (1, 2))
+    gpu_what = ("option A, direct LU (solid), option C, Rosenbrock-W per state (dotted)"
+                if has_c else "option A, direct LU")
+    where = (f"GPU {gpu}: {gpu_what}; wall time with setup and copies\n"
              f"CPU {cpu}, {threads} threads: serial CVODE per state, OpenMP over states, "
              "best of with and without Y >= 0")
     sources = ", ".join(os.path.basename(c) for c in csvs + a.gpu_rerun)
 
+    c_speed = [("speedup_c", dot, ", C")] if has_c else []
+    c_time = [("rosw_s", dot, ", GPU C")] if has_c else []
+    c_steps = [("rosw_steps", dot, ", C slowest state")] if has_c else []
     charts = [
-        ("speedup", "Speedup of option A over CPU CVODE",
-         [("speedup", "-", "")], "best CPU time ÷ GPU time", True),
+        ("speedup", "Speedup over CPU CVODE" if has_c else "Speedup of option A over CPU CVODE",
+         [("speedup", "-", ", A" if has_c else "")] + c_speed, "best CPU time ÷ GPU time", True),
         ("time", "Integration time over dt = 1e-5 s",
-         [("gpu_s", "-", ", GPU"), ("cpu_s", (0, (4, 3)), ", CPU")], "wall time [s]", True),
-        ("step_time", "GPU time per batch step",
+         [("gpu_s", "-", ", GPU A" if has_c else ", GPU"), ("cpu_s", (0, (4, 3)), ", CPU")]
+         + c_time, "wall time [s]", True),
+        ("step_time", "GPU time per batch step (option A)",
          [("step_ms", "-", "")], "ms per batch step", True),
-        ("steps", "Batch steps of option A",
-         [("steps", "-", "")], "CVODE steps of the whole batch", True),
+        ("steps", "Batch steps of option A" + (", slowest state of option C" if has_c else ""),
+         [("steps", "-", ", A" if has_c else "")] + c_steps, "steps", True),
     ]
     for chart, head, cols, ylabel, log_y in charts:
         fig, axes = grid(m)
@@ -195,7 +210,7 @@ def main():
                 num_axis(ax)
         sub = where + "\n" + {
             "speedup": "above 1: GPU faster",
-            "time": "solid: GPU · dashed: best CPU",
+            "time": "solid: GPU · dashed: best CPU" + (" · dotted: GPU option C" if has_c else ""),
             "step_time": "flat while the GPU is not full; one run per point",
             "steps": "one CVODE for the batch takes the steps of its stiffest state",
         }[chart]

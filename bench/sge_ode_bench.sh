@@ -1,5 +1,5 @@
 #!/bin/bash
-# SGE job for bench/run_ode_bench.sh (GPU option A against CPU CVODE) on part
+# SGE job for bench/run_ode_bench.sh (GPU options A and C against CPU CVODE) on part
 # of a shared GPU node. Needs a build with SUNDIALS (docs/sundials.md, "A30")
 # and the preprocessed mechanisms. Submit from the repository root:
 #   mkdir -p bench/results && qsub bench/sge_ode_bench.sh [run_ode_bench.sh options...]
@@ -33,7 +33,7 @@ set-gcc-13.2
 set -euo pipefail
 
 # --- preflight: fail in seconds, not after the queue wait plus a long run ----
-for exe in build/make_reference build/test_cvode_batch; do
+for exe in build/make_reference build/test_cvode_batch build/test_rosw_batch; do
   if [[ ! -x "$exe" ]]; then
     echo "no $exe in $PWD: configure with -DCUSMOKE_USE_SUNDIALS=ON, build, qsub from the repository root" >&2
     exit 1

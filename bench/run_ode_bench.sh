@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Batch-reactor integration over dt, GPU vs CPU (M3.5): option A on the GPU
-# (cvode_batch with the direct sparse LU; SPGMR on request) against serial
-# CVODE per state on the CPU (make_reference, OpenMP over states), on the same
-# RHS, at the same tolerances, both without the Y_k >= 0 constraint (or both
-# with it: --nonnegative 1). One CSV per run in bench/results/.
+# Batch-reactor integration over dt, GPU vs CPU (M3.5, M3.6): option A on the
+# GPU (cvode_batch with the direct sparse LU; SPGMR on request) and option C
+# (rosw_batch, a Rosenbrock-W integrator per state) against serial CVODE per
+# state on the CPU (make_reference, OpenMP over states), on the same RHS, at
+# the same tolerances, CPU and option A both without the Y_k >= 0 constraint
+# (or both with it: --nonnegative 1; option C has no constraint). One CSV per
+# run in bench/results/.
 #
 #   bench/run_ode_bench.sh [build-dir] [--mech "hydrogen gri30"]
 #                          [--batches "cold ignition burning mixed"]
 #                          [--n "200 1000"] [--cpu1 1] [--rtol 1e-7]
-#                          [--spgmr 1] [--nonnegative 1]
+#                          [--spgmr 1] [--nonnegative 1] [--rosw 1]
 #
 # For each mechanism, batch and size:
 #   1. make_reference builds the batch (docs/reference.md) and integrates it on
@@ -21,9 +23,13 @@
 #      those states: the GPU time, and its error against the CPU end states in
 #      tolerance units (same tolerances: an agreement check, not an accuracy
 #      reference).
+#   4. With --rosw 1 (default), test_rosw_batch (option C, --twin 0) on the
+#      same states: its wall time, the slowest state's accepted steps in the
+#      steps column, and its error against the CPU end states as in 3.
 # Times: CPU = make_reference's "integration" (the integration loop only).
-# GPU = test_cvode_batch's wall time, which also includes CVODE's setup and
-# the host<->device transfers: the comparison is conservative for the GPU.
+# GPU = test_cvode_batch's and test_rosw_batch's wall time, which also
+# includes setup (CVODE's, the device allocations) and the host<->device
+# transfers: the comparison is conservative for the GPU.
 # Threads: OMP_NUM_THREADS (default: all); pinned like run_bench.sh.
 set -uo pipefail
 
@@ -37,6 +43,7 @@ cpu1=1
 rtol=1e-7
 spgmr=0
 nonneg=0
+rosw=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --mech) mechs="$2"; shift 2 ;;
@@ -46,10 +53,12 @@ while [[ $# -gt 0 ]]; do
     --rtol) rtol="$2"; shift 2 ;;
     --spgmr) spgmr="$2"; shift 2 ;;
     --nonnegative) nonneg="$2"; shift 2 ;;
+    --rosw) rosw="$2"; shift 2 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
-for exe in make_reference test_cvode_batch; do
+exes="make_reference test_cvode_batch"; [[ "$rosw" == 1 ]] && exes="$exes test_rosw_batch"
+for exe in $exes; do
   [[ -x "$build/$exe" ]] || { echo "no $build/$exe: configure with SUNDIALS and build" >&2; exit 1; }
 done
 
@@ -131,6 +140,16 @@ for mech in $mechs; do
         echo "$mech,$batch,$n,gpu_$solver,,$t,$st,$e" >> "$csv"
         echo "$mech $batch n=$n: GPU $solver ${t} s, $st steps, max err ${e} tol units vs CPU"
       done
+      if [[ "$rosw" == 1 ]]; then
+        o=$("$build/test_rosw_batch" "$dir" "$ds" --twin 0 --max 1e300 "${tols[@]}" 2>&1 < /dev/null) ||
+          { echo "$o" >> "$log"; echo "$mech $batch n=$n: GPU rosw failed" | tee -a "$log"; continue; }
+        echo "$o" >> "$log"
+        t=$(echo "$o" | grep -oE "[0-9.]+ s wall" | grep -oE "[0-9.]+")
+        st=$(echo "$o" | grep -oE "per state median [0-9]+ max [0-9]+" | awk '{print $6}')
+        e=$(echo "$o" | awk '$1 == "all" {print $5}')
+        echo "$mech,$batch,$n,gpu_rosw,,$t,$st,$e" >> "$csv"
+        echo "$mech $batch n=$n: GPU rosw ${t} s, slowest state $st steps, max err ${e} tol units vs CPU"
+      fi
     done
   done
 done

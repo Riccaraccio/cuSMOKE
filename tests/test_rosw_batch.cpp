@@ -329,6 +329,23 @@ int main(int argc, char** argv) {
         return 77;
       }
       std::printf("rosw_batch: %.3f s wall (transfers and integration)\n", wall);
+      // The device's work alone, also without the twin (bench/run_ode_bench.sh
+      // reads it): accepted steps per state, the slowest state's being the
+      // longest chain a thread runs.
+      std::vector<int> steps = dev.st.steps;
+      long tot_steps = 0, tot_att = 0, tot_jac = 0;
+      for (std::size_t s = 0; s < n; ++s) {
+        tot_steps += dev.st.steps[s];
+        tot_att += dev.st.steps[s] + dev.st.rejected[s];
+        tot_jac += dev.st.jacobians[s];
+      }
+      if (n > 0) {
+        std::sort(steps.begin(), steps.end());
+        std::printf(
+            "rosw_batch: device work: accepted steps per state median %d max %d; totals: accepted "
+            "steps %ld, attempts %ld, Jacobians %ld\n",
+            steps[n / 2], steps[n - 1], tot_steps, tot_att, tot_jac);
+      }
     }
 
     bool ok;

@@ -395,3 +395,94 @@ step, GRI ignition 16,000 55.8 → 44.8 ms, GRI burning 16,000 54.4 → 44.8,
 CRECK 114 burning 4000 50.0 → 42.4, CRECK 114 cold 4000 271 → 174; H2/CO,
 whose Jacobian is cheap, within run-to-run spread (3.5 → 4.6 to 13.2 → 12.1
 ms).
+
+## Option C kernel, H2/CO (M3.6), GTX 1650 Ti, 2026-11-13
+
+`rosw_integrate_kernel<32>` (`src/RoswBatch.cu`, commit 101433a), one launch
+on the H2/CO batches of 4000 states built with the bench recipe
+(`make_reference ... --n 4000 --rtol 1e-7 --atol-Y 1e-12 --atol-T 1e-6`).
+Nsight Compute 2024.3.2, base clocks, so durations are longer than the wall
+times of a normal run. Reports in `bench/results/ncu_20261113/` (git-ignored);
+the per-line one needs a build with `-lineinfo` (`build-prof`,
+`-DCMAKE_CUDA_FLAGS=-lineinfo`, which does not change the generated code).
+
+```bash
+ncu --set full -k regex:rosw_integrate_kernel -c 1 -o rosw_h2_burning_4000 \
+    build/test_rosw_batch tests/kinetics/hydrogen/kinetics-compiled <burning_4000.bin> --twin 0 --max 1e9
+ncu --section SourceCounters --section WarpStateStats --import-source yes \
+    -k regex:rosw_integrate_kernel -c 1 -o rosw_h2_burning_4000_src build-prof/test_rosw_batch ...
+ncu --metrics smsp__thread_inst_executed_per_inst_executed.ratio,sm__warps_active.avg.pct_of_peak_sustained_active,gpu__time_duration.sum \
+    -k regex:rosw_integrate_kernel -c 1 --csv --page raw --log-file <out.csv> build/test_rosw_batch ...
+```
+
+Launch: 32 blocks of 128 threads (`block_size_for`), 131 registers per
+thread, 3,424 B stack frame. Registers limit an SM to 3 blocks (theoretical
+occupancy 37.5%); 32 blocks on 16 SMs are 0.67 of a wave.
+
+### Active lanes: states that finish early
+
+Average threads active per executed instruction, and warps active:
+
+| Batch (4000 states) | Duration (ncu) | Active lanes of 32 | Warps active (of peak) |
+|---|---|---|---|
+| ignition | 10.0 s | 21.2 | 24.4% |
+| burning | 3.61 s | 13.5 | 22.5% |
+| mixed | 5.45 s | **1.27** | 5.6% |
+
+On burning, branch efficiency is 99.98% and the active lanes are the same
+(13.3–13.5) in every source file of the kernel (RHS, Jacobian, LU,
+integrator loop): the integrator's code paths do not diverge, the lanes are
+lost to states that have already reached `dt`. On mixed (1% igniting) the
+GPU time is almost all one lane per warp: the igniting states' hundreds of
+steps, each in a warp of otherwise finished cold states. This is the open
+M3.6 item (active-set compaction or a work queue); the lane counts bound
+what it can recover on this layout: about 32/13.5 on burning, more on mixed.
+
+### Within a warp: latency-bound, not throughput-bound
+
+Full profile, burning:
+
+| Metric | Value |
+|---|---|
+| Compute (SM) throughput | 56.7% |
+| FP64 pipe, of active cycles | 59.7% (highest pipe); 18% of the FP64 roofline peak |
+| Memory throughput (DRAM) | 19.6%, 31.5 GB/s |
+| L1 / L2 hit rate | 63.0% / 65.8% |
+| Cycles with no eligible warp | 91.6% (0.09 eligible of 1.87 active warps per scheduler) |
+| Warp cycles per issued instruction | 22.3, of which 16.3 (73%) long-scoreboard stalls |
+| Achieved occupancy | 22.6% (theoretical 37.5%, limited by registers) |
+
+Long-scoreboard stalls (waiting on a global or local load) are 74.9% of all
+stall samples. By source file of the inlined device code:
+
+| File | Stall samples | Local-memory sectors |
+|---|---|---|
+| `KineticsDevice.cuh` (rates inside RHS and Jacobian) | 47.5% | 57.5% |
+| `JacobianDevice.cuh` | 32.2% | 11.4% |
+| `LUFactorDevice.cuh` | 12.7% | 18.8% |
+| `ThermoDevice.cuh` | 3.2% | 0.0% |
+| `RoswBatch.cu` (the integrator loop) | 3.0% | 8.5% |
+| `ReactorDevice.cuh` | 1.2% | 3.9% |
+
+Top lines: the forward rate constant `exp(lnA + beta lnT - EoverR/T)`
+(`KineticsDevice.cuh:19`, 7.7%, and its call site :261, 5.4%), the
+concentration products `nu[j] * x[idx[j]]` (:159, 4.1%), the equilibrium
+constant (:25, 3.4%), the Jacobian's scatter into `J` (`JacobianDevice.cuh`
+:225 and :236, 2.4% and 2.5%); 83–96% of each line's samples are long
+scoreboard. ncu also flags local loads and stores as poorly coalesced and
+23% of global sectors as excessive.
+
+Reading: with at most 3 blocks per SM and a quarter of the warps active, each
+scheduler has under two warps, so the latency of the mechanism-table loads
+(`lnA`, `beta`, `EoverR`, stoichiometry) and of the local arrays (`c`, `w`
+in the rates, the stages) is not hidden. The FP64 pipe is the busiest one
+even so, at 1:32 of FP32 on this GPU: removing the stalls would make the
+kernel FP64-bound here, not much faster.
+
+### Still open
+
+- Lanes: states that finish early (the M3.6 item above).
+- Occupancy: 131 registers cap it at 37.5%; whether `__launch_bounds__` or
+  fewer live values pay off, not measured.
+- The same profile on the A30 (FP64 at half the FP32 rate), where the FP64
+  ceiling is much higher and the latency matters more.

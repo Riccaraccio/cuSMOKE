@@ -109,7 +109,7 @@ cd tests/kinetics/creck2003_tot_ht_368 && \
 
 # Batch-reactor integration benchmark (GPU vs CPU)
 
-`bench/run_ode_bench.sh [build-dir] [--mech ...] [--batches ...] [--n "200 1000"] [--cpu1 1] [--spgmr 1] [--nonnegative 1]`
+`bench/run_ode_bench.sh [build-dir] [--mech ...] [--batches ...] [--n "200 1000"] [--cpu1 1] [--spgmr 1] [--nonnegative 1] [--rosw 1]`
 integrates the M3.2 test batches over `dt` = 1e-5 s on the same RHS at the
 same tolerances on both sides (rtol 1e-7, atol 1e-12 on Y, 1e-6 K on T), by
 default both without the `Y >= 0` constraint (`--nonnegative 1`: both with):
@@ -120,6 +120,7 @@ default both without the `Y >= 0` constraint (`--nonnegative 1`: both with):
 | `cpu_cvode_nonneg` | the same with `Y >= 0`, which makes CPU CVODE faster: the CPU's best setup (default runs only) |
 | `gpu_lu` | option A, `cvode_batch` with the direct sparse LU; wall time including CVODE setup and transfers |
 | `gpu_spgmr` | option A with SPGMR (`--spgmr 1`; slow, see `docs/cvode_batch.md`) |
+| `gpu_rosw` | option C, `rosw_batch` (`test_rosw_batch --twin 0`): a Rosenbrock-W integrator per state, never constrained; wall time including device allocations and transfers. `steps` holds the accepted steps of the slowest state, the longest chain one thread runs (`--rosw 0`: skipped; since 2026-11-13) |
 | `max_err_vs_cpu` | GPU end states against the CPU's, in tolerance units: an agreement check between two runs at the same loose tolerance, not an accuracy measure |
 
 The datasets it builds stay in `bench/results/ode_data_<stamp>/`. At these
@@ -451,3 +452,47 @@ What it shows:
   and 812. Every state pays the batch's steps, which are also 2.1 to 2.7
   times the worst state's. A per-state integrator (option C, M3.6) takes
   each state's own.
+
+## Option C on the laptop, H2/CO (2026-11-13)
+
+First run with `gpu_rosw` (option C, `rosw_batch`, thread-per-state, commit
+101433a): `bench/run_ode_bench.sh build --mech hydrogen --n "1000 4000 16000"
+--cpu1 0`. GTX 1650 Ti Max-Q (CUDA 12.6, Release) against the i7-1065G7 on 8
+threads, WSL2, one run per point. CSV and plots:
+`bench/results/ode_LAPTOP-Rcaraccio_20261113-1155.csv`,
+`plots_ode_LAPTOP-Rcaraccio_20261113-1155/`.
+
+| Batch | n | Best CPU | GPU A (batch steps) | GPU C (slowest state's steps) | A / C |
+|---|---|---|---|---|---|
+| cold | 1000 | 0.028 s | 0.083 s (4) | 0.021 s (1) | 4.0 |
+| cold | 4000 | 0.089 s | 0.066 s (4) | 0.026 s (1) | 2.5 |
+| cold | 16000 | 0.497 s | 0.150 s (4) | 0.052 s (1) | 2.9 |
+| ignition | 1000 | 1.23 s | 5.82 s (2,312) | 3.51 s (1,098) | 1.7 |
+| ignition | 4000 | 6.58 s | 8.86 s (2,422) | 6.65 s (1,098) | 1.3 |
+| ignition | 16000 | 20.8 s | **22.8 s** (2,202) | 27.5 s (1,098) | 0.83 |
+| burning | 1000 | 0.554 s | 1.53 s (535) | 1.41 s (443) | 1.1 |
+| burning | 4000 | 1.85 s | 2.40 s (618) | 2.39 s (443) | 1.0 |
+| burning | 16000 | 8.42 s | **6.21 s** (569) | 9.18 s (443) | 0.68 |
+| mixed | 1000 | 0.025 s | 1.93 s (881) | 2.69 s (1,000) | 0.72 |
+| mixed | 4000 | 0.098 s | 2.86 s (818) | 3.28 s (975) | 0.87 |
+| mixed | 16000 | 0.696 s | 12.5 s (1,199) | **6.10 s** (1,074) | 2.0 |
+
+What it shows:
+
+- **Option C beats option A while the GPU is not full** (up to 4000 states:
+  ignition 1.3–1.7×, burning about even) and on the 16,000-state mixed batch
+  (2.0×), where option A's single step size costs most. **At 16,000 states
+  option A is faster on ignition and burning** (22.8 against 27.5 s, 6.2
+  against 9.2 s): its kernels run with full warps and its own occupancy,
+  while option C's thread-per-state kernel loses lanes to states that finish
+  early (13.5 of 32 active on burning, 21.2 on ignition) and runs at 22.6%
+  achieved occupancy (`docs/profiling.md`, "Option C kernel").
+- **Neither beats the CPU with chemistry here, except option A on burning
+  16,000** (1.36×). Option C wins only cold batches (up to 9.6× at 16,000).
+- **Mixed is bound by the slowest state:** option C's time hardly changes
+  with n (2.7, 3.3, 6.1 s) and its slowest state runs about 1000 steps on one
+  thread. The CPU does the whole 16,000-state batch in 0.70 s.
+- **Run-to-run spread on this laptop is large:** CPU times of the same
+  batches measured earlier the same day were 6.67 s (burning 16,000, against
+  8.42 s here) and 18.2 s (ignition 16,000, against 20.8 s). Treat single
+  ratios within about 25% as ties.
