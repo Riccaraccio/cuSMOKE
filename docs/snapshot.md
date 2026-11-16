@@ -202,6 +202,91 @@ factorizations are not a large lever; making each one, and the `I - gamma J`
 step before it, cheaper is (`CVodeSetLinSysFn` with `assemble_lu(gamma, J)`
 directly into the factors would remove the SUNDIALS kernel).
 
+## End states against the run (2026-11-16)
+
+**The dump, again.** The same run as job 650647, with the end states:
+cluster `combustion/chemdump2/` (its `src/` is that of `chemdump/`, with
+`chemistry.h` of sandbox commit 9794bad, which adds the `.end` files and the
+`CHEMDUMP` log line), job 652014, same restart file. Data (git-ignored):
+`bench/results/fatehi_20261116/` (`merged/`, `datasets/` with
+`replay-*.bin`, `run-*.bin` and `tight-134064-1.bin`, `replay_logs/`,
+`fatehi-11dump.log`). The `.cells` of the first five halves are bit for bit
+those of 650647, and the `.meta` too, except the CPU time. The last half
+(134066-2) has the same 8086 cell positions in another rank order, and 7035
+cells differ, by up to 0.25 K: the transport of the last step went another
+way, most likely through the load balancing (`LB_AUTO`, from measured
+times). `dtc` from the log: 2.7692e-5 s (134064, 134065) and 2.0769e-5 s
+(134066), half of `tsolve.dat`'s `dt`.
+
+**The replay.** `make_reference --cells` on each half, on the laptop: P of
+each cell from `.meta` (101325 to 101326 Pa), the gated cells apart, the
+run's tolerances (rtol 1.19e-5, atol 1e-10), CVODE with `Y >= 0`, cuSMOKE's
+physics. Errors in tolerance units, the run as the reference, max over the
+components of each solved cell (species clamped to [0, 1]):
+
+| Half | Solved cells | Median | p99 | Max | Run's cells with some `Y_k < -1e-8` (`< -1e-6`) | Most negative `Y_k` in the run | Max over cells without them | `T_run - T_replay`, median of cells above 1500 K |
+|---|---|---|---|---|---|---|---|---|
+| 134064-1 | 8070 | 15.0 | 105 | 5.9e5 | 103 (16) | -3.5e-3 C6H10O5 | 11,623 | -0.300 K |
+| 134064-2 | 8062 | 19.6 | 1691 | 7.0e4 | 2456 (334) | -1.5e-4 RME7 | 556 | -0.294 K |
+| 134065-1 | 8024 | 14.9 | 96 | 1.8e5 | 179 (15) | -4.1e-4 C6H10O5 | 173 | -0.301 K |
+| 134065-2 | 8017 | 19.6 | 1266 | 6.9e4 | 2461 (280) | -2.2e-4 RME7 | 556 | -0.295 K |
+| 134066-1 | 8039 | 11.5 | 76 | 6.8e4 | 121 (14) | -2.5e-4 C6H10O5 | 163 | -0.226 K |
+| 134066-2 | 8032 | 14.4 | 1669 | 6.8e4 | 2143 (196) | -8.3e-4 RMBX | 304 | -0.222 K |
+
+The gated cells (46 to 54 per half) agree to 5e-6 units: the run's
+explicit step and CVODE agree where nothing happens.
+
+**Referee.** Half 134064-1 integrated again at rtol 1e-9, atol_Y 1e-14,
+atol_T 1e-8 K (`make_reference --from`, cuSMOKE's physics), as the
+reference for both:
+
+| Against the tight solution | Median | p99 | Max |
+|---|---|---|---|
+| the replay (run's tolerances) | 1.6 | 58 | 155 |
+| the run's end states | 15.3 | 96 | 7.3e4 |
+
+So the replay is an accurate solution of cuSMOKE's physics, and the
+difference from the run comes from the run's side: its physics and its
+solver.
+
+What it shows:
+
+1. **Radiation.** The species agree: the changes over the half of H2O, CO2,
+   CO and O2 are the same in the run and the replay to well under 1% (median
+   ratio 1.000), OH to about 1%. The temperature does not: the run ends
+   0.22-0.30 K cooler than the replay in the cells above 1500 K, and agrees
+   to 2e-4 K below; where the replay's T changes by more than 0.5 K, the
+   run's change is 0.88-0.89 of it (median). A loss that grows with T and
+   appears only in hot gas is the optically thin radiation of the sandbox's
+   reactor, which cuSMOKE does not have. At 1.19e-5 relative, 0.3 K at
+   1800 K is about 14 tolerance units: this sets the median error, through T
+   and the radicals that follow it (H, OH and O set the largest error of
+   most cells). The frozen `rho` and `cp` cannot explain it: the gas changes
+   by 0.07 K over a half (median).
+2. **Negative mass fractions in the run.** The run's solver (OpenSMOKE++,
+   no `Y >= 0` constraint) leaves negative `Y_k` that its right-hand side,
+   which reads them as 0, cannot bring back (the M3.2 finding, now in the
+   real run): in the second halves 27-31% of the cells end with some
+   `Y_k < -1e-8`, down to -8.3e-4 (RMBX); in the first halves 1-2%, down
+   to -3.5e-3 (C6H10O5). The species that took the mass carries it (cell
+   4999 of 134065-2: RME7 1.4e-14 -> -2.2e-4 in the run, MCROT 1.2e-5 ->
+   7.0e-5 against 5.5e-6 in the replay). These cells give every error
+   above about 600 units except one. The write-back of the run clips them to
+   0, which adds mass: up to 5.2e-3 in a cell (sum of the negative `Y_k`;
+   409 cells above 1e-6 in 134064-2).
+3. **The run's solver error.** Without negative values, the largest error
+   is 163-556 units, except one cell of 134064-1 at 1.2e4 (cell 1768,
+   1174 K, CH2OHCH2CHO formed from 0: 3.48e-6 in the run, 5.13e-6 in the
+   replay and in the tight solution to five digits). Radiation is small at
+   1174 K, so this is most likely the run's solver.
+
+For the M4.2 gate: the end states of option A and C will be compared with
+the run's through `--run-out` (`run-*.bin`), but no GPU result can come
+closer to the run than the CPU replay above until the physics match. What
+to add to cuSMOKE's RHS: the optically thin radiation first; `rho` and `cp`
+per evaluation matter less here. The run's negative `Y_k` are a defect of
+the run, not a target to reproduce.
+
 ## Limits
 
 - One snapshot, late in the burn with a steady flame. The ignition of the
@@ -212,10 +297,8 @@ directly into the factors would remove the SUNDIALS kernel).
 - cuSMOKE's physics: `rho` and `cp` frozen over the call, no radiation,
   `Y_k` not clamped below 0. The sandbox's reactor under `VARPROP`
   recomputes `rho` and `cp` at each evaluation and adds the optically thin
-  radiation (M3.1, "still to match"). The CPU replay's cost matches the
-  run's, but the end states were not compared with the run's: the dump of
-  2026-11-13 has no end states. Since 2026-11-16 `CHEMISTRY_DUMP` writes
-  them (`.end`) and `make_reference` compares the replay with them; the
-  Fatehi dump has to be taken again for that.
+  radiation (M3.1, "still to match"). The comparison of the end states
+  ("End states against the run") puts the difference mostly on the
+  radiation.
 - GPU times include allocation and the host-device copies on every call;
   the persistent buffers of the C API (M4.3) would remove the allocation.
