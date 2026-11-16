@@ -143,7 +143,7 @@ void print_counters(const BatchDataset& d, const std::vector<Result>& r, bool cv
                   max_of(ratio));
     std::printf("\n");
   };
-  for (int kind : {kind_cold, kind_ignition, kind_burning, kind_unknown})
+  for (int kind : all_state_kinds)
     row(kind_name(kind), kind);
   row("all", -2);
 }

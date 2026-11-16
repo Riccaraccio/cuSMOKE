@@ -105,37 +105,72 @@ other tolerances. A Basilisk snapshot written in the dataset format goes the
 same way (initial states with `Y_k < 0` need `--unconstrained 1`, or
 clipping first).
 
-`--cells <cells.bin> --dt S [--P PA]` takes the initial states from the gas
-cells of a Basilisk snapshot, in the format that the sandbox's `export.py`
-writes (`test/binning-snapshot.c` in the sandbox reads the same file): the
-species are matched to the mechanism's by name, `Y_k < 0` is clipped to 0
-(the sandbox's reactor clamps it in its right-hand side), `P` is `--P` for
-every cell (the snapshot has no pressure; default 101325 Pa), `rho` and
-`cp` are frozen from each state, the kind is `unknown` and the batch label
-`snapshot`. `--dt` is the interval of one chemistry call of the run: `dt/2`
-with the Strang split. The tolerances of the run's stiff solver
-(OpenSMOKE++ `ODE_Parameters` defaults) are rtol `100 FLT_EPSILON` =
-1.19e-5 and atol 1e-10. Example, the Fatehi case at t = 15.2 s (run
-`fatehi-11std3`, 8195 gas cells of `biomass/Solid-gas-88`, 87 species):
+### Cells of a Basilisk run
+
+`--cells <cells.bin> --dt S` takes the initial states from the gas cells of
+a Basilisk snapshot, in the format that the sandbox's `export.py` writes
+(`test/binning-snapshot.c` in the sandbox reads the same file): the species
+are matched to the mechanism's by name, `Y_k < 0` is clipped to 0 (the
+sandbox's reactor clamps it in its right-hand side), `rho` and `cp` are
+frozen from each state and the batch label is `snapshot`. `--dt` is the
+interval of one chemistry call of the run: `dt/2` with the Strang split.
+The tolerances of the run's stiff solver (OpenSMOKE++ `ODE_Parameters`
+defaults) are rtol `100 FLT_EPSILON` = 1.19e-5 and atol 1e-10.
+
+A dump of the sandbox's `CHEMISTRY_DUMP` (`src/chemistry.h`, merged by
+`misc/chemdump-merge.py`) gives, for each call of the gas reactor,
+`chemdump-<iter>-<half>.cells` (the states that enter the reactor, before
+the gate) and two files beside it, which `make_reference` finds by name:
+
+| File | What it holds | What `make_reference` does with it |
+|---|---|---|
+| `.meta` | per cell: P, the gate flag, the CPU time of the run's solve, its RHS evaluations (4 doubles) | `P` of each state; kind `gated` for the cells that the run's frozen-cell gate skipped, `unknown` for the others |
+| `.end` | the states that leave the reactor, same format and cells as `.cells`: the solver's output (raw, `Y_k < 0` kept), or the gate's explicit step | compares the replay with them, and `--run-out FILE` writes them as a dataset |
+
+Without a `.meta` file every state is at `--P` (default 101325 Pa) and of
+kind `unknown`; `--P` together with a `.meta` file is an error (`--meta
+none` ignores the file). `--meta FILE` and `--end FILE` name the files
+explicitly, `none` turns one off. The run's log has a line `CHEMDUMP <iter>
+<half> dtc <dtc>` for each dumped call: pass that `dtc` as `--dt`. (Dumps
+made before 2026-11-16 have neither the `.end` file nor this line; their
+`dtc` is half of the step in the run's `tsolve.dat`.)
+
+With a `.end` file, `make_reference` prints the replay against the run's
+end states, the run as the reference, in units of the replay's tolerances
+(per kind, so the gated cells, which the run did not solve, are apart).
+This is a comparison, not a check: it never fails the program. The run's
+dataset (`--run-out`) has the replay's `y0`, `P`, `rho` and `cp`, so
+`compare_batch run.bin replay.bin` and the GPU tests (`test_cvode_batch
+<kinetics> run.bin`, `test_rosw_batch ... --twin 0`, with the run's
+tolerances as `--rtol`, `--atol-Y`, `--atol-T` and a `--max` large enough)
+take it as the reference; its tolerances in the header are those of the
+replay, and its step counts are 0. Example, step 134065 of the Fatehi case (second half,
+87 species):
 
 ```bash
 make_reference ~/basilisk/OpenSMOKEppInterface/kinetics/biomass/Solid-gas-88/kinetics \
-    --cells ~/binning-report/snapshot-test/cells-std3-15.2.bin fatehi_15.2_half.bin \
-    --dt 2.8037e-5 --rtol 1.1920929e-5 --atol-Y 1e-10 --atol-T 1e-10
+    --cells merged/chemdump-134065-2.cells replay-134065-2.bin --dt <dtc> \
+    --rtol 1.1920929e-5 --atol-Y 1e-10 --atol-T 1e-10 --run-out run-134065-2.bin
 ```
 
 Differences from the run that stay: the physics is cuSMOKE's (`rho` and
-`cp` frozen over the call, no radiation), while the sandbox's reactor under
-`VARPROP` recomputes `rho` and `cp` at each evaluation and adds the
-optically thin radiation; and the states are those of the snapshot, after
-the step, not the states that entered a chemistry call.
+`cp` frozen over the call, no radiation), while the sandbox's reactor
+recomputes `rho` and `cp` at each evaluation under `VARPROP`, uses the
+constant `rhoG` and `cpG` without it, and adds the optically thin radiation.
+The comparison with the `.end` states measures these differences together
+with the two solvers' errors.
 
-**Check.** Each run checks element conservation. The ODE conserves every
-element exactly (`sum_k a_ke wdot_k = 0` for any state, clamped or not), and
-BDF with Newton keeps linear invariants close to roundoff. The drift of each
-element, relative to all the atoms of the state, must stay below 1e-10.
-Measured: at most 1.7e-11, on CRECK 114 ignition. The end states must also
-be finite.
+**First use (2026-11-16, `test/chemistry.c` of the sandbox, 256 cells of
+`biomass/Red-gas-2507` at 900 K, no `VARPROP`).** In this test, with no
+transport, the clipped `.end` of each first half equals the `.cells` of the
+second half bit for bit. The comparison found that the test's reactor runs
+over `dtc` = 0.5 s, not `DT/2` = 5e-5 s: the test calls `dtnext (DT)`
+without assigning the result, and the loop of `run.h` never sets `dt`, which
+stays 1. Replayed at 5e-5 s, CH2O ends at 1e-11 against the run's 2.2e-5
+(7.7e4 tolerance units); at 0.5 s, at 2.8e-5 (1.6e4 units; constant `rhoG`
+= 0.3 and `cpG` = 1100 in the run, radiation). The same `dtnext (DT)` is in
+the sandbox's `chemistry-solid.c`, `gas-source-cell.c`,
+`opensmoke-binning.c` and `strang-cell.c`.
 
 ## Format
 
@@ -146,7 +181,7 @@ One file holds one batch. First a text header, one `key value` per line:
 host byte order:
 
 ```
-kind[n]   int32   0 cold, 1 ignition, 2 burning, -1 unknown
+kind[n]   int32   0 cold, 1 ignition, 2 burning, 3 gated, -1 unknown
 steps[n]  int64   integrator steps per state (0 if unknown)
 P[n], rho[n], cp[n]                  double, Pa, kg/m^3, J/(kg K)
 y0[n*(ns+1)], y1[n*(ns+1)]           double, state-major, T last

@@ -206,12 +206,16 @@ directly into the factors would remove the SUNDIALS kernel).
 
 - One snapshot, late in the burn with a steady flame. The ignition of the
   pellet and the devolatilization peak may be stiffer and less uniform.
-- P = 101325 Pa for every cell: the `.meta` files have each cell's P
-  (`Pref + p`), `make_reference --cells` does not read them yet.
+- P = 101325 Pa for every cell in the replays above. Since 2026-11-16
+  `make_reference --cells` reads each cell's P (`Pref + p`) from the
+  `.meta` file (`docs/reference.md`, "Cells of a Basilisk run").
 - cuSMOKE's physics: `rho` and `cp` frozen over the call, no radiation,
   `Y_k` not clamped below 0. The sandbox's reactor under `VARPROP`
   recomputes `rho` and `cp` at each evaluation and adds the optically thin
   radiation (M3.1, "still to match"). The CPU replay's cost matches the
-  run's, but the end states were not compared with the run's.
+  run's, but the end states were not compared with the run's: the dump of
+  2026-11-13 has no end states. Since 2026-11-16 `CHEMISTRY_DUMP` writes
+  them (`.end`) and `make_reference` compares the replay with them; the
+  Fatehi dump has to be taken again for that.
 - GPU times include allocation and the host-device copies on every call;
   the persistent buffers of the C API (M4.3) would remove the allocation.

@@ -19,9 +19,17 @@
 // --cells takes the initial states from the gas cells of a Basilisk snapshot
 // in the format of the sandbox's export.py (little endian: int64 ncells,
 // int32 nsp, nsp names of 32 bytes, then per cell the doubles x, y, w, T,
-// Y[nsp]), every state at --P (the snapshot has no pressure), kind unknown,
-// rho and cp frozen from the state as for the generated batches. --dt is the
-// interval of one chemistry call of the run (dt/2 with the Strang split).
+// Y[nsp]), rho and cp frozen from the state as for the generated batches.
+// --dt is the interval of one chemistry call of the run (dt/2 with the
+// Strang split). A dump of the sandbox's CHEMISTRY_DUMP has two more files
+// next to <name>.cells, found by name:
+//   <name>.meta  per cell P, the gate flag, CPU time, RHS evaluations
+//                (4 doubles): P of each state from it, kind "gated" for the
+//                cells the run's gate skipped, "unknown" for the others.
+//                Without it: every state at --P, kind unknown.
+//   <name>.end   the run's end states, same format and cells as .cells: the
+//                replay is compared with them (the run as the reference),
+//                and --run-out writes them as a dataset.
 //
 // Options:
 //   --n N          states (default 200)
@@ -30,7 +38,15 @@
 //                  (default 1e-12, 1e-16, 1e-10 K; docs/reference.md)
 //   --fuel NAME    fuel species (default CH4 if the mechanism has it, else H2)
 //   --seed S       random seed (default 20261028)
-//   --P PA         pressure of the --cells states [Pa] (default 101325)
+//   --P PA         pressure of the --cells states without a .meta file [Pa]
+//                  (default 101325)
+//   --meta FILE|none  the .meta file of --cells (default <name>.meta if it
+//                  exists; none: ignore it)
+//   --end FILE|none   the run's end states of --cells (default <name>.end if
+//                  it exists; none: ignore it)
+//   --run-out FILE --cells with end states: also write the run's dataset,
+//                  y0 as <out-file>, y1 the run's end states, for
+//                  compare_batch and the GPU tests
 //   --threads T    OpenMP threads (default: all)
 //   --max-trajectories M  ignition trajectories at most (default 32)
 //   --unconstrained 1     reference without CVODE's Y_k >= 0 constraint (the
@@ -61,6 +77,8 @@ const double P_atm = 101325.;  // Pa
 
 struct Options {
   std::string folder, batch, from, cells, out, fuel;
+  std::string meta = "auto", end = "auto", run_out;  // --cells only
+  bool P_given = false;
   int n = 200, threads = 1, max_trajectories = 32;
   bool unconstrained = false;
   double dt = 1e-5, P = P_atm;
@@ -106,7 +124,13 @@ bool parse(int argc, char** argv, Options& o) {
     else if (a == "--seed")
       o.seed = std::strtoull(v.c_str(), nullptr, 10);
     else if (a == "--P")
-      o.P = std::atof(v.c_str());
+      o.P = std::atof(v.c_str()), o.P_given = true;
+    else if (a == "--meta")
+      o.meta = v;
+    else if (a == "--end")
+      o.end = v;
+    else if (a == "--run-out")
+      o.run_out = v;
     else if (a == "--threads")
       o.threads = std::atoi(v.c_str());
     else if (a == "--max-trajectories")
@@ -116,6 +140,8 @@ bool parse(int argc, char** argv, Options& o) {
     else
       return false;
   }
+  if (o.cells.empty() && (o.meta != "auto" || o.end != "auto" || !o.run_out.empty()))
+    return false;  // --meta, --end and --run-out go with --cells
   return i == argc && o.n > 0 && o.dt > 0. && o.P > 0. && o.threads > 0 && o.max_trajectories > 0
          && o.tol.rtol > 0. && o.tol.atol_Y > 0. && o.tol.atol_T > 0.;
 }
@@ -369,49 +395,154 @@ std::string mechanism_label(const std::string& folder) {
   return p.filename().string();
 }
 
-// The initial states of --cells: the gas cells of a Basilisk snapshot (format
-// in the header of this file). The species of the file are matched to the
-// mechanism's by name; a species of the mechanism that the file lacks is 0.
-void read_cells(const Options& o, Worker& w0, BatchDataset& d) {
-  std::ifstream f(o.cells, std::ios::binary);
+// A file of gas cells in the format of the sandbox's export.py (header of
+// this file): the .cells and .end files of a dump. Rows are x, y, w, T,
+// Y[nsp], with the file's species in its own order.
+struct CellFile {
+  std::vector<std::string> species;
+  std::vector<double> rows;  // [ncells * (4 + nsp)]
+  int n = 0;
+  std::size_t width() const { return 4 + species.size(); }
+};
+
+CellFile read_cell_file(const std::string& path) {
+  std::ifstream f(path, std::ios::binary);
   if (!f)
-    throw std::runtime_error("cannot open " + o.cells);
+    throw std::runtime_error("cannot open " + path);
   std::int64_t ncells = 0;
   std::int32_t nsp = 0;
   f.read(reinterpret_cast<char*>(&ncells), sizeof ncells);
   f.read(reinterpret_cast<char*>(&nsp), sizeof nsp);
   if (!f || ncells <= 0 || nsp <= 0 || ncells > std::numeric_limits<int>::max())
-    throw std::runtime_error(o.cells + ": bad header");
-  const int ns = w0.thermo->NumberOfSpecies();
-  std::vector<int> map(nsp);
-  for (int k = 0; k < nsp; ++k) {
-    char name[33] = {0};
-    f.read(name, 32);
-    const int j = w0.thermo->IndexOfSpeciesWithoutError(name);  // 1-based, 0 if absent
-    if (!f || j <= 0)
-      throw std::runtime_error(o.cells + ": species '" + name + "' is not in the mechanism");
+    throw std::runtime_error(path + ": bad header");
+  CellFile c;
+  c.n = static_cast<int>(ncells);
+  c.species.resize(nsp);
+  for (std::string& name : c.species) {
+    char buf[33] = {0};
+    f.read(buf, 32);
+    if (!f)
+      throw std::runtime_error(path + ": file ends in the species names");
+    name = buf;
+  }
+  c.rows.resize(c.n * c.width());
+  f.read(reinterpret_cast<char*>(c.rows.data()),
+         static_cast<std::streamsize>(c.rows.size() * sizeof(double)));
+  if (!f)
+    throw std::runtime_error(path + ": file ends before the cells do");
+  if (f.peek() != std::char_traits<char>::eof())
+    throw std::runtime_error(path + ": extra bytes after the cells");
+  return c;
+}
+
+// The index in the mechanism of each species of a cell file. A species of the
+// mechanism that the file lacks stays 0 in the states.
+std::vector<int> species_map(const CellFile& c, Worker& w0, const std::string& path) {
+  std::vector<int> map(c.species.size());
+  for (std::size_t k = 0; k < c.species.size(); ++k) {
+    const int j = w0.thermo->IndexOfSpeciesWithoutError(c.species[k]);  // 1-based, 0 if absent
+    if (j <= 0)
+      throw std::runtime_error(path + ": species '" + c.species[k] + "' is not in the mechanism");
     map[k] = j - 1;
   }
-  d.resize(static_cast<int>(ncells), ns);
+  return map;
+}
+
+// The default .meta and .end files of a .cells file: <name>.meta and
+// <name>.end if they exist. "none" turns one off.
+std::string companion(const std::string& cells, const std::string& opt, const char* ext) {
+  if (opt == "none")
+    return "";
+  if (opt != "auto")
+    return opt;
+  const std::string suffix = ".cells";
+  if (cells.size() <= suffix.size() || cells.compare(cells.size() - suffix.size(), suffix.size(), suffix) != 0)
+    return "";
+  const std::string p = cells.substr(0, cells.size() - suffix.size()) + ext;
+  return boost::filesystem::exists(p) ? p : "";
+}
+
+// The initial states of --cells: the gas cells of a Basilisk snapshot or
+// dump (format in the header of this file), with P and the gate flag from
+// the .meta file when there is one. Returns the run's end states in the
+// layout of y1 (raw, Y_k < 0 kept) when there is a .end file, else empty.
+std::vector<double> read_cells(const Options& o, Worker& w0, BatchDataset& d) {
+  const CellFile c = read_cell_file(o.cells);
+  const std::vector<int> map = species_map(c, w0, o.cells);
+  const int ns = w0.thermo->NumberOfSpecies();
+  const std::size_t nsp = c.species.size(), wdt = c.width();
+
+  const std::string meta_path = companion(o.cells, o.meta, ".meta");
+  std::vector<double> meta;
+  if (!meta_path.empty()) {
+    if (o.P_given)
+      throw std::runtime_error("--P and a .meta file (" + meta_path
+                               + ") both give P: pass --meta none to use --P");
+    std::ifstream f(meta_path, std::ios::binary);
+    meta.resize(4 * static_cast<std::size_t>(c.n));
+    f.read(reinterpret_cast<char*>(meta.data()),
+           static_cast<std::streamsize>(meta.size() * sizeof(double)));
+    if (!f || f.peek() != std::char_traits<char>::eof())
+      throw std::runtime_error(meta_path + ": not 4 doubles for each of the "
+                               + std::to_string(c.n) + " cells");
+  }
+
+  d.resize(c.n, ns);
   d.species = w0.thermo->NamesOfSpecies();
-  std::vector<double> row(4 + nsp);
   for (int s = 0; s < d.n; ++s) {
-    f.read(reinterpret_cast<char*>(row.data()), static_cast<std::streamsize>(row.size() * sizeof(double)));
-    if (!f)
-      throw std::runtime_error(o.cells + ": file ends before the cells do");
+    const double* row = &c.rows[s * wdt];
     double* y = &d.y0[s * d.nv()];
     // Y_k < 0 after the transport of the run (25 of 8195 cells, down to -3e-4,
     // in the Fatehi snapshot at 15.2 s) to 0: the sandbox's reactor clamps
     // them in its right-hand side, and the constrained reference needs Y >= 0.
-    for (int k = 0; k < nsp; ++k)
+    for (std::size_t k = 0; k < nsp; ++k)
       y[map[k]] = std::max(row[4 + k], 0.);
     y[ns] = row[3];
-    d.P[s] = o.P;
-    d.kind[s] = kind_unknown;
+    if (meta.empty()) {
+      d.P[s] = o.P;
+      d.kind[s] = kind_unknown;
+    } else {
+      d.P[s] = meta[4 * s];
+      d.kind[s] = meta[4 * s + 1] > 0.5 ? kind_gated : kind_unknown;
+      if (!(d.P[s] > 0.))
+        throw std::runtime_error(meta_path + ": cell " + std::to_string(s) + " has P <= 0");
+    }
     frozen_properties(w0, y, d.P[s], d.rho[s], d.cp[s]);
   }
-  if (f.peek() != std::char_traits<char>::eof())
-    throw std::runtime_error(o.cells + ": extra bytes after the cells");
+
+  const std::string end_path = companion(o.cells, o.end, ".end");
+  std::vector<double> y_run;
+  if (!end_path.empty()) {
+    const CellFile e = read_cell_file(end_path);
+    if (e.n != c.n || e.species != c.species)
+      throw std::runtime_error(end_path + ": not the cells and species of " + o.cells);
+    y_run.assign(d.y1.size(), 0.);
+    for (int s = 0; s < d.n; ++s) {
+      const double* row = &e.rows[s * wdt];
+      const double* row0 = &c.rows[s * wdt];
+      if (row[0] != row0[0] || row[1] != row0[1] || row[2] != row0[2])
+        throw std::runtime_error(end_path + ": cell " + std::to_string(s)
+                                 + " is not at the place of the same cell of " + o.cells);
+      double* y = &y_run[s * d.nv()];
+      for (std::size_t k = 0; k < nsp; ++k)
+        y[map[k]] = row[4 + k];
+      y[ns] = row[3];
+    }
+  }
+
+  std::printf("make_reference: %d cells of %s; P %s; end states %s\n", d.n, o.cells.c_str(),
+              meta.empty() ? ("--P " + std::to_string(o.P) + " Pa for every cell").c_str()
+                           : ("per cell from " + meta_path).c_str(),
+              end_path.empty() ? "none" : end_path.c_str());
+  if (!meta.empty()) {
+    double pmin = d.P[0], pmax = d.P[0];
+    for (double p : d.P)
+      pmin = std::min(pmin, p), pmax = std::max(pmax, p);
+    const long gated = std::count(d.kind.begin(), d.kind.end(), kind_gated);
+    std::printf("  P %.6g to %.6g Pa, %ld cells skipped by the run's gate (kind gated)\n", pmin,
+                pmax, gated);
+  }
+  return y_run;
 }
 
 double median(std::vector<double> v) {
@@ -456,6 +587,7 @@ int main(int argc, char** argv) {
     const int ns = thermo.NumberOfSpecies();
 
     BatchDataset d;
+    std::vector<double> y_run;  // --cells: the run's end states, if dumped
     const auto t0 = std::chrono::steady_clock::now();
     if (!o.from.empty()) {
       d = read_dataset(o.from);
@@ -463,12 +595,14 @@ int main(int argc, char** argv) {
         throw std::runtime_error(o.from + ": species differ from the mechanism's");
       d.integrator.clear();
     } else if (!o.cells.empty()) {
-      read_cells(o, workers[0], d);
+      y_run = read_cells(o, workers[0], d);
       d.mechanism = mechanism_label(o.folder);
       d.batch = "snapshot";
       d.dt = o.dt;
-      std::printf("make_reference: %s, ns = %d, %d cells of %s, P = %g Pa, dt = %g s, %d threads\n",
-                  d.mechanism.c_str(), ns, d.n, o.cells.c_str(), o.P, d.dt, o.threads);
+      std::printf("make_reference: %s, ns = %d, %d states, dt = %g s, %d threads\n",
+                  d.mechanism.c_str(), ns, d.n, d.dt, o.threads);
+      if (!o.run_out.empty() && y_run.empty())
+        throw std::runtime_error("--run-out needs the run's end states (a .end file)");
     } else {
       if (o.fuel.empty())
         o.fuel = thermo.IndexOfSpeciesWithoutError("CH4") > 0 ? "CH4" : "H2";
@@ -533,7 +667,7 @@ int main(int argc, char** argv) {
                 std::chrono::duration<double>(t2 - t1).count(), o.threads);
     std::printf("  %-9s %6s %10s %10s %10s %12s %12s\n", "kind", "states", "T0 med", "dT med",
                 "dT max", "steps med", "steps max");
-    for (int kind : {kind_cold, kind_ignition, kind_burning, kind_unknown}) {
+    for (int kind : all_state_kinds) {
       std::vector<double> T0, dT, st, nfe;
       for (int s = 0; s < d.n; ++s) {
         if (d.kind[s] != kind)
@@ -554,6 +688,29 @@ int main(int argc, char** argv) {
 
     write_dataset(o.out, d);
     std::printf("make_reference: wrote %s\n", o.out.c_str());
+
+    // --cells with the run's end states: this replay against the run, the run
+    // as the reference, in units of this replay's tolerances. Not a pass or
+    // fail: the physics differ (docs/reference.md, "Cells of a Basilisk run").
+    if (!y_run.empty()) {
+      BatchDataset r = d;
+      r.y1 = y_run;
+      std::fill(r.steps.begin(), r.steps.end(), 0);
+      r.integrator = "Basilisk run (CHEMISTRY_DUMP .end: OpenSMOKE++ solve, or the explicit "
+                     "step of the frozen-cell gate)";
+      int diverged = 0;
+      for (int s = 0; s < r.n; ++s)
+        diverged += !std::all_of(&r.y1[s * nv], &r.y1[(s + 1) * nv],
+                                 [](double v) { return std::isfinite(v); });
+      std::printf("make_reference: this replay against the run's end states (%d cells where "
+                  "the run's solve diverged)\n",
+                  diverged);
+      print_comparison(r, d.y1, o.tol);
+      if (!o.run_out.empty()) {
+        write_dataset(o.run_out, r);
+        std::printf("make_reference: wrote the run's end states to %s\n", o.run_out.c_str());
+      }
+    }
 
     const double drift_tol = 1e-10;
     if (bad > 0 || !(worst_z <= drift_tol)) {

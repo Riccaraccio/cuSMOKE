@@ -187,7 +187,7 @@ double print_work(const char* who, const BatchDataset& d, const Run& run, const 
                   max_of(v[0][c]), median_of(v[1][c]), max_of(v[1][c]));
     std::printf(" %6ld\n", same);
   };
-  for (int kind : {kind_cold, kind_ignition, kind_burning, kind_unknown})
+  for (int kind : all_state_kinds)
     row(kind_name(kind), kind);
   row("all", -2);
 

@@ -31,7 +31,13 @@ enum StateKind : std::int32_t {
   kind_cold = 0,      // unburnt mixture, nothing happens over dt
   kind_ignition = 1,  // ignites within dt
   kind_burning = 2,   // after ignition: steep rise to near equilibrium
+  kind_gated = 3,     // a snapshot cell whose solve the run's frozen-cell gate
+                      // skipped (one explicit Euler step in the run)
 };
+
+// Every kind, in the order the reports print them.
+constexpr StateKind all_state_kinds[] = {kind_cold, kind_ignition, kind_burning, kind_gated,
+                                         kind_unknown};
 
 inline const char* kind_name(int k) {
   switch (k) {
@@ -41,6 +47,8 @@ inline const char* kind_name(int k) {
       return "ignition";
     case kind_burning:
       return "burning";
+    case kind_gated:
+      return "gated";
     default:
       return "unknown";
   }
@@ -280,7 +288,7 @@ inline double print_comparison(const BatchDataset& ref, const std::vector<double
                 u[std::min(u.size() - 1, (u.size() * 99) / 100)], u.back(), mean,
                 static_cast<long>(over));
   };
-  for (int kind : {kind_cold, kind_ignition, kind_burning, kind_unknown})
+  for (int kind : all_state_kinds)
     row(kind_name(kind), kind);
   row("all", -2);
 
