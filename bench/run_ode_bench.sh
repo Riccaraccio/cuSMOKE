@@ -11,6 +11,7 @@
 #                          [--batches "cold ignition burning mixed"]
 #                          [--n "200 1000"] [--cpu1 1] [--rtol 1e-7]
 #                          [--spgmr 1] [--nonnegative 1] [--rosw 1]
+#                          [--rosw-age "1 20"] [--gpu-reps 2]
 #
 # For each mechanism, batch and size:
 #   1. make_reference builds the batch (docs/reference.md) and integrates it on
@@ -25,7 +26,12 @@
 #      reference).
 #   4. With --rosw 1 (default), test_rosw_batch (option C, --twin 0) on the
 #      same states: its wall time, the slowest state's accepted steps in the
-#      steps column, and its error against the CPU end states as in 3.
+#      steps column, and its error against the CPU end states as in 3. With
+#      --rosw-age, once per jacobian age (rows gpu_rosw for age 1,
+#      gpu_rosw_a<K> otherwise).
+# --gpu-reps R runs every GPU measurement (3 and 4) R times: the first as
+# above, the others as rows <method>_r2 .. _rR (a node whose runs pick up
+# noise: bench/README.md; the plots read the first rows only).
 # Times: CPU = make_reference's "integration" (the integration loop only).
 # GPU = test_cvode_batch's and test_rosw_batch's wall time, which also
 # includes setup (CVODE's, the device allocations) and the host<->device
@@ -44,6 +50,8 @@ rtol=1e-7
 spgmr=0
 nonneg=0
 rosw=1
+rosw_ages="1"
+gpu_reps=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --mech) mechs="$2"; shift 2 ;;
@@ -54,6 +62,8 @@ while [[ $# -gt 0 ]]; do
     --spgmr) spgmr="$2"; shift 2 ;;
     --nonnegative) nonneg="$2"; shift 2 ;;
     --rosw) rosw="$2"; shift 2 ;;
+    --rosw-age) rosw_ages="$2"; shift 2 ;;
+    --gpu-reps) gpu_reps="$2"; shift 2 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -130,26 +140,32 @@ for mech in $mechs; do
         echo "$mech,$batch,$n,cpu_cvode_nonneg,$threads,$t,," >> "$csv"
         echo "$mech $batch n=$n: CPU $threads threads with Y >= 0 ${t} s"
       fi
-      for solver in $solvers; do
-        o=$("$build/test_cvode_batch" "$dir" "$ds" --solver "$solver" --max 1e300 \
-              "${tols[@]}" "${gpu_c[@]}" 2>&1) || { echo "$o" >> "$log"; echo "$mech $batch n=$n: GPU $solver failed" | tee -a "$log"; continue; }
-        echo "$o" >> "$log"
-        t=$(echo "$o" | grep -oE "[0-9.]+ s wall" | grep -oE "[0-9.]+")
-        st=$(echo "$o" | grep -oE "steps [0-9]+" | head -1 | grep -oE "[0-9]+")
-        e=$(echo "$o" | awk '$1 == "all" {print $5}')
-        echo "$mech,$batch,$n,gpu_$solver,,$t,$st,$e" >> "$csv"
-        echo "$mech $batch n=$n: GPU $solver ${t} s, $st steps, max err ${e} tol units vs CPU"
+      for r in $(seq 1 "$gpu_reps"); do
+        sfx=""; [[ "$r" -gt 1 ]] && sfx="_r$r"
+        for solver in $solvers; do
+          o=$("$build/test_cvode_batch" "$dir" "$ds" --solver "$solver" --max 1e300 \
+                "${tols[@]}" "${gpu_c[@]}" 2>&1) || { echo "$o" >> "$log"; echo "$mech $batch n=$n: GPU $solver failed" | tee -a "$log"; continue; }
+          echo "$o" >> "$log"
+          t=$(echo "$o" | grep -oE "[0-9.]+ s wall" | grep -oE "[0-9.]+")
+          st=$(echo "$o" | grep -oE "steps [0-9]+" | head -1 | grep -oE "[0-9]+")
+          e=$(echo "$o" | awk '$1 == "all" {print $5}')
+          echo "$mech,$batch,$n,gpu_$solver$sfx,,$t,$st,$e" >> "$csv"
+          echo "$mech $batch n=$n: GPU $solver$sfx ${t} s, $st steps, max err ${e} tol units vs CPU"
+        done
+        [[ "$rosw" == 1 ]] || continue
+        for age in $rosw_ages; do
+          name="gpu_rosw"; [[ "$age" != 1 ]] && name="gpu_rosw_a$age"
+          o=$("$build/test_rosw_batch" "$dir" "$ds" --twin 0 --max 1e300 --jacobian-age "$age" \
+                "${tols[@]}" 2>&1 < /dev/null) ||
+            { echo "$o" >> "$log"; echo "$mech $batch n=$n: GPU $name failed" | tee -a "$log"; continue; }
+          echo "$o" >> "$log"
+          t=$(echo "$o" | grep -oE "[0-9.]+ s wall" | grep -oE "[0-9.]+")
+          st=$(echo "$o" | grep -oE "per state median [0-9]+ max [0-9]+" | awk '{print $6}')
+          e=$(echo "$o" | awk '$1 == "all" {print $5}')
+          echo "$mech,$batch,$n,$name$sfx,,$t,$st,$e" >> "$csv"
+          echo "$mech $batch n=$n: GPU ${name#gpu_}$sfx ${t} s, slowest state $st steps, max err ${e} tol units vs CPU"
+        done
       done
-      if [[ "$rosw" == 1 ]]; then
-        o=$("$build/test_rosw_batch" "$dir" "$ds" --twin 0 --max 1e300 "${tols[@]}" 2>&1 < /dev/null) ||
-          { echo "$o" >> "$log"; echo "$mech $batch n=$n: GPU rosw failed" | tee -a "$log"; continue; }
-        echo "$o" >> "$log"
-        t=$(echo "$o" | grep -oE "[0-9.]+ s wall" | grep -oE "[0-9.]+")
-        st=$(echo "$o" | grep -oE "per state median [0-9]+ max [0-9]+" | awk '{print $6}')
-        e=$(echo "$o" | awk '$1 == "all" {print $5}')
-        echo "$mech,$batch,$n,gpu_rosw,,$t,$st,$e" >> "$csv"
-        echo "$mech $batch n=$n: GPU rosw ${t} s, slowest state $st steps, max err ${e} tol units vs CPU"
-      fi
     done
   done
 done
