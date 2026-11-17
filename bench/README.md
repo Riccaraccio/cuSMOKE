@@ -546,3 +546,87 @@ What it shows:
 - The CRECK 114 validation of option C (end states and steps against the CPU
   twin, 200 states, 2026-11-17) is in `docs/rosenbrock.md`, "On the A30, and
   CRECK 114".
+
+## Option C warp-per-state on the A30 (2026-11-17)
+
+The same bench after option C became warp-per-state with adaptive Jacobian
+reuse (`docs/rosenbrock.md`, "Optimizations (2026-11-17)"): job 652439,
+node-c-2, NVIDIA A30 (driver 565.57.01) against the AMD EPYC 9684X on 16
+threads, Release, binaries of commit 79b2f17, script of f67cadf:
+
+```bash
+qsub -l h_rt=14:00:00 bench/sge_ode_bench.sh --mech "hydrogen gri30 creck2003_c1c3_ht_114" \
+     --n "1000 4000 16000" --cpu1 0 --rosw-age "1 20" --gpu-reps 2
+```
+
+CSV: `bench/results/ode_node-c-2_20261117-1646.csv`. Every GPU measurement
+ran twice (this node adds up to a few seconds to some runs with nothing else
+on the GPU: `docs/rosenbrock.md`, "On the A30 (2026-11-17)"); the table gives
+the faster of the two, the CPU ran once. Steps: option A's batch steps,
+option C's slowest state. C / CPU and A / C below 1: C beats the CPU, A beats
+C.
+
+| Mechanism | Batch | n | Best CPU | GPU A (steps) | GPU C, age 1 (steps) | GPU C, age 20 | C / CPU (age 1, 20) | A / C (age 1) |
+|---|---|---|---|---|---|---|---|---|
+| H2/CO | cold | 1,000 | 0.027 s | 0.029 s (4) | 0.015 s (1) | 0.034 s | 0.56, 1.3 | 1.9 |
+| H2/CO | cold | 4,000 | 0.026 s | 0.022 s (4) | 0.078 s (1) | 0.022 s | 3, 0.85 | 0.28 |
+| H2/CO | cold | 16,000 | 0.046 s | 0.133 s (4) | 0.033 s (1) | 0.044 s | 0.72, 0.96 | 4 |
+| H2/CO | ignition | 1,000 | 0.17 s | 1.62 s (2,257) | 0.503 s (1,098) | 0.504 s | 3, 3 | 3.2 |
+| H2/CO | ignition | 4,000 | 0.671 s | 1.88 s (2,183) | 1.57 s (1,098) | 1.76 s | 2.3, 2.6 | 1.2 |
+| H2/CO | ignition | 16,000 | 2.68 s | 3.02 s (2,200) | 5.83 s (1,098) | 6.64 s | 2.2, 2.5 | 0.52 |
+| H2/CO | burning | 1,000 | 0.064 s | 0.375 s (556) | 0.161 s (443) | 0.188 s | 2.5, 2.9 | 2.3 |
+| H2/CO | burning | 4,000 | 0.254 s | 0.421 s (508) | 0.398 s (443) | 0.521 s | 1.6, 2.1 | 1.1 |
+| H2/CO | burning | 16,000 | 0.993 s | 0.825 s (553) | 1.33 s (443) | 1.85 s | 1.3, 1.9 | 0.62 |
+| H2/CO | mixed | 1,000 | 0.006 s | 0.56 s (894) | 0.217 s (1,000) | 0.185 s | 36, 31 | 2.6 |
+| H2/CO | mixed | 4,000 | 0.021 s | 0.685 s (778) | 0.215 s (975) | 0.183 s | 10, 8.7 | 3.2 |
+| H2/CO | mixed | 16,000 | 0.072 s | 1.68 s (1,265) | 0.25 s (1,074) | 0.226 s | 3.5, 3.1 | 6.7 |
+| GRI 3.0 | cold | 1,000 | 0.021 s | 0.038 s (3) | 0.031 s (1) | 0.018 s | 1.5, 0.86 | 1.2 |
+| GRI 3.0 | cold | 4,000 | 0.081 s | 0.063 s (3) | 0.03 s (1) | 0.029 s | 0.37, 0.36 | 2.1 |
+| GRI 3.0 | cold | 16,000 | 0.318 s | 0.091 s (3) | 0.059 s (1) | 0.059 s | 0.19, 0.19 | 1.5 |
+| GRI 3.0 | ignition | 1,000 | 0.232 s | 5.17 s (1,631) | 0.879 s (895) | 0.873 s | 3.8, 3.8 | 5.9 |
+| GRI 3.0 | ignition | 4,000 | 0.896 s | 6.03 s (1,531) | 2.24 s (895) | 2.35 s | 2.5, 2.6 | 2.7 |
+| GRI 3.0 | ignition | 16,000 | 3.58 s | 8.35 s (1,366) | 7.29 s (895) | 8.14 s | 2, 2.3 | 1.1 |
+| GRI 3.0 | burning | 1,000 | 0.385 s | 6.79 s (2,099) | 1.05 s (846) | 1.29 s | 2.7, 3.4 | 6.5 |
+| GRI 3.0 | burning | 4,000 | 1.52 s | 7.91 s (1,983) | 3.24 s (846) | 3.27 s | 2.1, 2.2 | 2.4 |
+| GRI 3.0 | burning | 16,000 | 6.05 s | 11.3 s (1,904) | 11.7 s (846) | 12.1 s | 1.9, 2 | 0.96 |
+| GRI 3.0 | mixed | 1,000 | 0.028 s | 0.424 s (128) | 0.375 s (467) | 0.273 s | 13, 9.8 | 1.1 |
+| GRI 3.0 | mixed | 4,000 | 0.093 s | 1.88 s (435) | 0.577 s (716) | 0.455 s | 6.2, 4.9 | 3.3 |
+| GRI 3.0 | mixed | 16,000 | 0.344 s | 5.93 s (913) | 2.5 s (882) | 1.69 s | 7.3, 4.9 | 2.4 |
+| CRECK 114 | cold | 1,000 | 0.31 s | 0.791 s (3) | 2.03 s (1) | 0.905 s | 6.5, 2.9 | 0.39 |
+| CRECK 114 | cold | 4,000 | 1.23 s | 0.217 s (3) | 0.08 s (1) | 0.086 s | 0.065, 0.07 | 2.7 |
+| CRECK 114 | cold | 16,000 | 4.88 s | 0.339 s (3) | 0.257 s (1) | 0.278 s | 0.053, 0.057 | 1.3 |
+| CRECK 114 | ignition | 1,000 | 2.21 s | 30.6 s (2,038) | 3.84 s (852) | 3.48 s | 1.7, 1.6 | 8 |
+| CRECK 114 | ignition | 4,000 | 8.43 s | 37.3 s (2,130) | 8.97 s (852) | 8.97 s | 1.1, 1.1 | 4.2 |
+| CRECK 114 | ignition | 16,000 | 33.6 s | 51 s (2,123) | 29.7 s (852) | 30.8 s | 0.88, 0.92 | 1.7 |
+| CRECK 114 | burning | 1,000 | 3.3 s | 40.4 s (2,823) | 4.44 s (826) | 4.12 s | 1.3, 1.2 | 9.1 |
+| CRECK 114 | burning | 4,000 | 13 s | 48.2 s (2,873) | 13.7 s (826) | 13.8 s | 1.1, 1.1 | 3.5 |
+| CRECK 114 | burning | 16,000 | 51.8 s | 68.5 s (2,908) | 50.5 s (826) | 50.1 s | 0.97, 0.97 | 1.4 |
+| CRECK 114 | mixed | 1,000 | 0.377 s | 5.28 s (286) | 2.3 s (450) | 2.04 s | 6.1, 5.4 | 2.3 |
+| CRECK 114 | mixed | 4,000 | 1.34 s | 12.1 s (656) | 2.88 s (650) | 2.7 s | 2.1, 2 | 4.2 |
+| CRECK 114 | mixed | 16,000 | 5.16 s | 30.7 s (1,291) | 3.61 s (830) | 3.23 s | 0.7, 0.63 | 8.5 |
+
+What it shows:
+
+- **Option C beats the CPU on CRECK 114 at 16,000 states** (ignition 0.88,
+  burning 0.97, mixed 0.63 at age 20), and on every cold batch from 4000
+  states (at the better of the two ages). On H2/CO and GRI with chemistry it is still 1.3 to 2.5 times
+  slower at 16,000 states, and further behind at 1000-4000, where the CPU
+  takes fractions of a second. Against the thread-per-state kernel of job
+  650601 (16,000 states, "Option C on the A30" above), C / CPU went from 6.2
+  to 2.0 (GRI ignition), 3.6 to 1.9 (GRI burning), 3.2 to 0.88 (CRECK 114
+  ignition), 11 to 0.63 (CRECK 114 mixed), 33 to 3.1-4.9 (the mixed batches).
+- **Option C now beats option A on 31 of the 36 points** (A / C at age 1 up
+  to 9.8, CRECK 114 burning at 1000). With chemistry, A is ahead only at
+  16,000 states on H2/CO ignition (0.52) and burning (0.62); GRI burning at
+  16,000 is a tie (0.96). The other two are cold batches where both age-1
+  runs of C look hit by the node's noise (H2/CO 4000: 0.078 and 0.367 s,
+  0.022 s at age 20; CRECK 114 1000: 2.03 and 3.85 s, 0.905 s at age 20).
+- **H2/CO got slower warp-per-state at 16,000 states** (ignition 5.83 s
+  against 4.40 s thread-per-state in job 650601): its 30-odd reactions and
+  11 species leave most of a warp's lanes idle, while 16,000 states keep a
+  thread-per-state kernel full. The thread kernel is still there
+  (`RoswBatchOptions::warp_per_state = false`); choosing by mechanism size
+  is not automated.
+- **Jacobian age 20 pays only where reuse works:** the mixed batches
+  (GRI 16,000: 2.50 to 1.69 s) and CRECK 114 at 1000; on the ignition and
+  burning batches it is within the noise or slower, as on the laptop.
