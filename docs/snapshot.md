@@ -112,6 +112,13 @@ threads, about 66 CPU seconds, which matches the run's own solves of that
 step (21.4 + 45.4 s of OpenSMOKE++ CPU time); option A 1.66 s, the
 throughput of about 40 EPYC cores; option C 5.95 s.
 
+Since 2026-11-17 option C runs warp-per-state with adaptive Jacobian reuse
+(`docs/rosenbrock.md`, "Optimizations (2026-11-17)"). On the A30 (job
+652421, fastest of three runs, a noisy node: see there) it takes 0.32 s on
+half 1 and 0.98 s on half 2 of step 134065 at jacobian age 20, 1.30 s for
+the step: ahead of option A's 1.66 s above. Not yet repeated side by side
+with option A in one job.
+
 ## What it shows
 
 1. **On this workload option A wins, on the A30 and on the laptop.** All

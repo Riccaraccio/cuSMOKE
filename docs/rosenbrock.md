@@ -424,10 +424,49 @@ And on Solid-gas-88 with the reuse of the previous section:
 
 Every state takes the twin's steps, rejections and Jacobians (+0.00%) on all
 eight H2/CO and GRI batches, at age 1 and 20; the end states agree with the
-thread kernel's to rounding (the sums run in other orders). Not measured yet:
-the A30, where FP64 runs at half the FP32 rate and the latency of one state's
-chain matters more, and CRECK 114 and larger (shared memory per warp is
-`8 (6 ns + 3)` bytes, 30 KB for CRECK 621, one warp per block).
+thread kernel's to rounding (the sums run in other orders). The A30 and CRECK
+114: next section. Not measured yet: CRECK 368 and 621 (shared memory per warp
+is `8 (6 ns + 3)` bytes, 30 KB for CRECK 621, one warp per block).
+
+### On the A30 (2026-11-17)
+
+Jobs 652414 and 652421 (node-c-2, A30, `sm_80`, Release, commit 79b2f17).
+Correctness (652414): the 33 `rosw` ctests of H2/CO and GRI pass, and on
+CRECK 114 (the 200-state batches of job 652327) the warp kernel takes the
+twin's steps, rejections and Jacobians (+0.00%) on all four batches, at age
+1 and 20.
+
+Timings (652421): every run three times, `--twin 0`. Both jobs showed a noise
+that only adds time, up to about 4 s per run, with no other process on the GPU
+(logged before each run) and no other job on the node: a cold batch of 200
+one-step states took 0.04 to 3.5 s. The table gives the fastest of the three
+runs, an upper bound; the cold batches are left out. The fastest runs of the
+thread kernel reproduce the earlier jobs (Fatehi 134065-2 4.28 s against 4.20
+s in 650648, CRECK 114 ignition 55.0 s against 55.1 s in 652327).
+
+| Workload | Thread, age 1 | Warp, age 1 | Thread, age 20 | Warp, age 20 |
+|---|---|---|---|---|
+| H2/CO ignition (200) | 2.46 s | 0.61 s | 1.95 s | 0.56 s |
+| H2/CO burning (200) | 1.29 s | 0.36 s | 1.68 s | 0.34 s |
+| H2/CO mixed (200) | 2.36 s | 0.22 s | 1.61 s | 0.18 s |
+| GRI ignition (200) | 12.2 s | 1.06 s | 9.89 s | 0.81 s |
+| GRI burning (200) | 10.8 s | 0.71 s | 8.83 s | 0.65 s |
+| GRI mixed (200) | 1.75 s | 0.11 s | 1.22 s | 0.10 s |
+| CRECK 114 ignition (200) | 55.0 s | 3.43 s | 45.9 s | 3.50 s |
+| CRECK 114 burning (200) | 54.5 s | 3.05 s | 44.1 s | 2.68 s |
+| CRECK 114 mixed (200) | 2.79 s | 0.16 s | 2.59 s | 0.19 s |
+| Fatehi 134065-1 (8071) | 1.75 s | 0.51 s | 0.90 s | 0.32 s |
+| Fatehi 134065-2 (8071) | 4.28 s | 1.29 s | 2.12 s | 0.98 s |
+| synthetic burning (1024) | 8.42 s | 0.94 s | 8.18 s | 0.95 s |
+
+On the A30 warp-per-state gains 3.3 to 18 times over thread-per-state at age
+1 (the laptop: 1.1 to 15), most on the larger mechanisms: the A30's FP64 does not
+bind, and what one state's chain costs does. On the Fatehi step 134065, warp
+at age 20 takes 0.32 + 0.98 = 1.30 s for both halves, against 1.66 s for
+option A and 4.1 s for the CPU on 16 threads (`docs/snapshot.md`, job
+650648): option C is now ahead of option A on the real workload, with the
+caveat of the noise above (option A's times are from another job, second of
+two runs).
 
 ### What did not pay
 
