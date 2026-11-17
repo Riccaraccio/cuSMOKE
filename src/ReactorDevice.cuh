@@ -26,7 +26,11 @@
 
 #include "KineticsDevice.cuh"
 #include "MechanismView.cuh"
+#include "Radiation.cuh"
 #include "ThermoView.cuh"
+#include <cmath>
+
+constexpr double STEFAN_BOLTZMANN = 5.669e-8;
 
 template <typename T>
 __host__ __device__ inline double clmp(T v, T min, T max) {
@@ -42,7 +46,8 @@ template <int MaxNs>
 __device__ void device_batch_reactor_rhs(const double t, const double* y, double* dy,
                                          const double P, const double rho, const double cp,
                                          const MechanismView& m, const ThermoView& th,
-                                         const std::size_t y_stride, const std::size_t dy_stride) {
+                                         const std::size_t y_stride, const std::size_t dy_stride,
+                                         const Radiation& rad = {}) {
   const int ns = m.ns;
   double T = clmp(y[ns * y_stride], 200.0, 5000.0);
 
@@ -55,5 +60,12 @@ __device__ void device_batch_reactor_rhs(const double t, const double* y, double
   for (int k = 0; k < ns; k++) {
     dy[k * dy_stride] *= th.MW[k] / rho;
   }
-  dy[ns * dy_stride] = Q / (rho * cp);
+
+  double Qrad = 0.;
+  if (rad.enabled == true) {
+    const double k = kPlanckMix(T, P, Yc, rad, th);
+    Qrad = -4 * STEFAN_BOLTZMANN * k * (pow(T, 4) - pow(rad.T_env, 4));
+  }
+
+  dy[ns * dy_stride] = (Q + Qrad) / (rho * cp);
 }

@@ -12,6 +12,8 @@
 // to its .hpp).
 #include "MechanismView.cuh"
 #include "ThermoDevice.cuh"
+#include "ThermoView.cuh"
+#include <cstddef>
 
 __host__ __device__ inline double forward_rate_constant(const double lnA, const double beta,
                                                         const double EoverR,
@@ -211,6 +213,16 @@ __device__ inline double plog_k(const MechanismView& m, const int i, const Tempe
 // depends on it, so it must match the reference exactly.
 constexpr double R_kmol_K = 8314.4621;  // J/(kmol K)
 
+__device__ inline double inv_mw_mix(const double* Y, const std::size_t y_stride,
+                                    const ThermoView& th, const int ns) {
+  // c_k = rho Y_k / MW_k, with rho = P MW_mix / (R T) and 1/MW_mix = sum Y_k/MW_k.
+  double invMWmix = 0.;
+  for (int k = 0; k < ns; k++) {
+    invMWmix += Y[(std::size_t)k * y_stride] / th.MW[k];
+  }
+  return invMWmix;
+}
+
 // Layer 3: one whole state. Formation rates wdot_k [kmol/m^3/s] of every
 // species and, as the return value, the heat release Q [W/m^3] (positive when
 // exothermic), from T [K], P [Pa] and Y. The caller owns the layout: Y[k*y_stride],
@@ -232,11 +244,7 @@ __device__ double state_formation_rates(double T, double P, const double* Y, std
   // Per-thread state: concentrations [kmol/m^3], g/RT, and the w accumulator.
   double c[MaxNs], g[MaxNs], w[MaxNs];
 
-  // c_k = rho Y_k / MW_k, with rho = P MW_mix / (R T) and 1/MW_mix = sum Y_k/MW_k.
-  double invMWmix = 0.;
-  for (int k = 0; k < ns; k++) {
-    invMWmix += Y[(std::size_t)k * y_stride] / th.MW[k];
-  }
+  const double invMWmix = inv_mw_mix(Y, y_stride, th, ns);
 
   double rho = P / (R_kmol_K * T * invMWmix);
 
