@@ -253,6 +253,47 @@ stands: the H2/CO mixed batch takes 2.6 s for 2,112 steps in all, the burning
 batch 1.2 s for 30,833, because a warp runs until its slowest state is done
 (states that finish early: active-set compaction or a work queue).
 
+### On the A30, and CRECK 114 (2026-11-17)
+
+The same tests on the cluster (job 652327, node-c-2, NVIDIA A30, driver
+565.57.01, `sm_80`, Release, commit bd04db4): the 27 `rosw` ctests of H2/CO
+and GRI pass, and CRECK 114, run by hand with the same limits (its reference
+datasets take seconds on 16 threads), passes too. On every batch of the three
+mechanisms every state takes exactly the CPU twin's accepted steps,
+rejections and Jacobians (totals +0.00%), so `sm_80` moved no decision
+either. The two check-the-check tests behave as on the laptop (perturbed `J`
+passes, stale `J` fails). 200 states per batch, rtol 1e-7, atol_Y 1e-12,
+atol_T 1e-6 K, jacobian age 1; wall time includes the transfers, one run:
+
+| Batch | Mech | Largest error (tol. units) | Limit | Steps per state (med / max) | Accepted steps | Wall |
+|---|---|---|---|---|---|---|
+| cold | H2/CO | 8.6e-3 | 1 | 1 / 1 | 200 | 0.016 s |
+| ignition | H2/CO | 6.7e2 | 7e3 | 704 / 1098 | 146,854 | 2.29 s |
+| burning | H2/CO | 2.3 | 3e2 | 146 / 401 | 30,833 | 0.84 s |
+| mixed | H2/CO | 63 | 7e2 | 1 / 989 | 2,112 | 1.86 s |
+| cold | GRI | 2.2e-4 | 1 | 1 / 1 | 200 | 0.027 s |
+| ignition | GRI | 55 | 7e3 | 93 / 895 | 42,300 | 11.6 s |
+| burning | GRI | 27 | 3e2 | 156 / 846 | 60,133 | 10.8 s |
+| mixed | GRI | 1.8 | 7e2 | 1 / 102 | 361 | 1.34 s |
+| cold | CRECK 114 | 1.2e-2 | 1 | 1 / 1 | 200 | 0.081 s |
+| ignition | CRECK 114 | 1.9e2 | 7e3 | 61 / 852 | 33,020 | 55.1 s |
+| burning | CRECK 114 | 73 | 3e2 | 76 / 826 | 48,453 | 53.9 s |
+| mixed | CRECK 114 | 1.8 | 7e2 | 1 / 42 | 270 | 2.7 s |
+
+- **CRECK 114 is accurate.** The CPU twin has the same errors, so they belong
+  to the method at these tolerances, not to the device: 161 of the 200
+  ignition states and 165 of the burning ones end above one tolerance unit
+  (median 2.1 and 2.2), all well inside the limits set on H2/CO and GRI.
+  Steps per state are 1.01 times serial CVODE's (median). Smallest pivot /
+  row max over every factorization 1.4e-12 (burning): no pivoting needed.
+- **CRECK 114 is slow thread-per-state.** The batch takes as long as its
+  longest chain: 55.1 s for a slowest state of 852 steps is about 65 ms per
+  step on one thread. In the ODE bench of 2026-11-13 on the same node
+  (`bench/results/ode_node-c-2_20261113-1208.csv` on the cluster) the same
+  slowest state sets 62 s at 1000 states and 105 s at 16,000, where option A
+  takes 53 s and the 16 EPYC threads 33 s. Parallelism inside a state
+  (warp- or block-per-state, M3.8) is what would shorten that chain.
+
 ## Running
 
 ```bash

@@ -496,3 +496,53 @@ What it shows:
   batches measured earlier the same day were 6.67 s (burning 16,000, against
   8.42 s here) and 18.2 s (ignition 16,000, against 20.8 s). Treat single
   ratios within about 25% as ties.
+
+## Option C on the A30 (2026-11-13)
+
+The ODE bench with `gpu_rosw` on the cluster (`bench/sge_ode_bench.sh`, job
+650601, commit 723ee3f): NVIDIA A30 (driver 565.57.01) against an AMD EPYC
+9684X on the job's 16 threads (`OMP_PROC_BIND=close`, `OMP_PLACES=cores`),
+Release, H2/CO, GRI 3.0 and CRECK 114 at 1000, 4000 and 16,000 states, one
+run per point. CSV: `bench/results/ode_node-c-2_20261113-1208.csv` (no
+plots: the cluster's Python has no matplotlib). "Best CPU" is the faster of
+CVODE with and without `Y >= 0`; A in parentheses: batch steps; C: the
+slowest state's accepted steps. A / C below 1: option A is faster; C / CPU
+below 1: option C beats the CPU.
+
+| Mechanism | Batch | n | Best CPU | GPU A (steps) | GPU C (steps) | A / C | C / CPU |
+|---|---|---|---|---|---|---|---|
+| H2/CO | cold | 16,000 | 0.045 s | 0.037 s (4) | 0.021 s (1) | 1.8 | 0.47 |
+| H2/CO | ignition | 16,000 | 2.65 s | 3.07 s (2,259) | 4.40 s (1,098) | 0.70 | 1.7 |
+| H2/CO | burning | 16,000 | 0.988 s | 0.881 s (567) | 1.50 s (443) | 0.59 | 1.5 |
+| H2/CO | mixed | 16,000 | 0.071 s | 1.78 s (1,338) | 2.36 s (1,074) | 0.76 | 33 |
+| GRI 3.0 | cold | 16,000 | 0.313 s | 0.103 s (3) | 0.058 s (1) | 1.8 | 0.19 |
+| GRI 3.0 | ignition | 16,000 | 3.54 s | 9.22 s (1,542) | 22.1 s (895) | 0.42 | 6.2 |
+| GRI 3.0 | burning | 16,000 | 5.99 s | 12.4 s (2,078) | 21.4 s (846) | 0.58 | 3.6 |
+| GRI 3.0 | mixed | 16,000 | 0.337 s | 6.75 s (1,058) | 11.2 s (882) | 0.60 | 33 |
+| CRECK 114 | cold | 16,000 | 4.84 s | 0.378 s (3) | 0.168 s (1) | 2.2 | 0.035 |
+| CRECK 114 | ignition | 16,000 | 33.3 s | 52.6 s (2,103) | 105 s (852) | 0.50 | 3.2 |
+| CRECK 114 | burning | 16,000 | 51.4 s | 65.8 s (2,819) | 105 s (826) | 0.63 | 2.0 |
+| CRECK 114 | mixed | 16,000 | 5.10 s | 34.1 s (1,363) | 55.4 s (830) | 0.62 | 11 |
+| CRECK 114 | ignition | 1000 | 2.19 s | 31.4 s (2,035) | 62.3 s (852) | 0.50 | 28 |
+| CRECK 114 | burning | 1000 | 3.28 s | 37.8 s (2,672) | 60.1 s (826) | 0.63 | 18 |
+
+What it shows:
+
+- **Option A is faster than option C on every batch with chemistry**, at
+  every n (A / C 0.075-0.76), unlike the laptop, where C won up to 4000
+  states. Option C wins only the cold batches (one step per state), where it
+  beats the CPU too: CRECK 114 cold at 16,000, 0.168 s against 4.84 s.
+- **Option C's time is its slowest state's chain.** It hardly depends on n
+  (CRECK 114 ignition: 62, 76, 105 s at 1000, 4000, 16,000 states, always
+  852 steps for the slowest state): 73 to 123 ms per step of that state, on
+  one thread. A has more steps (2,103) but each is a full-width batch step
+  (23 ms). Shortening the chain needs parallelism inside a state
+  (warp- or block-per-state, M3.8), not more states.
+- **Both options gained about the same over the laptop on H2/CO** (16,000
+  states, against "Option C on the laptop" above): C 6.3x on ignition and
+  6.1x on burning, A 7.4x and 7.0x. The CPU side changed too (16 EPYC
+  threads against 8 laptop threads), so the ratios to the CPU are not
+  comparable between the two tables.
+- The CRECK 114 validation of option C (end states and steps against the CPU
+  twin, 200 states, 2026-11-17) is in `docs/rosenbrock.md`, "On the A30, and
+  CRECK 114".
