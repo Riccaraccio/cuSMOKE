@@ -99,6 +99,12 @@ inline constexpr double e[4] = {0.27774994764797034, -1.4032398951759986, 1.7726
 // FAC_FAIL shrinks h after a failed factor() or a non-finite value.
 inline constexpr double SAFETY = 0.9, FAC_MIN = 0.2, FAC_MAX = 5., FAC_FAIL = 0.25;
 
+// Jacobian reuse (jacobian_age > 1): after a failed reuse, a fresh J for the
+// next BACKOFF_FIRST accepted steps, doubled on every further failure up to
+// BACKOFF_MAX, halved on every accepted step on a reused J (2026-11-17,
+// docs/rosenbrock.md, "Jacobian reuse").
+inline constexpr int BACKOFF_FIRST = 8, BACKOFF_MAX = 512;
+
 }  // namespace ros34pw2
 
 // The buffers of one state, allocated once per integration: on the GPU, the
@@ -203,6 +209,12 @@ inline double rosw_initial_step(int n, const double* y, const double* f0, double
 // the new y), and 1 jacobian every o.jacobian_age accepted steps. A rejection
 // keeps f0 and J (they belong to y, which has not moved); only a J reused from
 // an earlier y is re-evaluated, in case it caused the rejection.
+//
+// A rejection on a reused J (a failed reuse) is retried with the same h and a
+// fresh J: the error test failed with the J of an earlier y, not necessarily
+// because h is too large. It also backs off from reuse: a fresh J for the next
+// `wait` accepted steps (ros34pw2::BACKOFF_*). With jacobian_age 1 neither
+// rule triggers. The option C kernel (src/RoswBatch.cu) follows the same rules.
 inline RoswStats rosw_integrate(RoswProblem& p, double t0, double t1, double* y,
                                 const RoswOptions& o) {
   namespace rw = ros34pw2;
@@ -221,6 +233,8 @@ inline RoswStats rosw_integrate(RoswProblem& p, double t0, double t1, double* y,
   double h = (o.h0 > 0.) ? o.h0 : rosw_initial_step(n, y, w.f0.data(), span, o);
   h = std::min(h, h_max);
   int age = jacobian_age;  // accepted steps since J was evaluated: >= jacobian_age, evaluate
+  int wait = 0;            // accepted steps still to take with a fresh J after a failed reuse
+  int backoff = 0;         // the last wait
   bool grow = true;        // false on the step after a rejection
 
   while (t < t1) {
@@ -236,7 +250,7 @@ inline RoswStats rosw_integrate(RoswProblem& p, double t0, double t1, double* y,
       return s;
     }
 
-    if (age >= jacobian_age) {
+    if (age >= jacobian_age || wait > 0) {
       p.jacobian(t, y, w.J.data());
       age = 0;
     }
@@ -247,10 +261,15 @@ inline RoswStats rosw_integrate(RoswProblem& p, double t0, double t1, double* y,
         (st == RoswStatus::Success) ? rosw_norm(n, err.data(), y, y_new.data(), o) : INFINITY;
 
     if (E <= 1.) {
+      const bool stale = age > 0;
       t = last ? t1 : t + hs;
       std::copy(y_new.begin(), y_new.end(), y);
       ++s.steps;
       ++age;
+      if (wait > 0)
+        --wait;
+      if (stale)
+        backoff /= 2;
       if (t < t1)
         p.rhs(t, y, w.f0.data());
       const double fac = (E > 0.) ? rw::SAFETY * std::pow(E, -1. / 3.) : rw::FAC_MAX;
@@ -258,12 +277,18 @@ inline RoswStats rosw_integrate(RoswProblem& p, double t0, double t1, double* y,
       grow = true;
     } else {
       ++s.rejected;
-      if (st == RoswStatus::Success)  // error test failed
+      const bool stale = age > 0;  // J came from an earlier y: evaluate it at this one
+      if (stale) {
+        age = jacobian_age;
+        backoff = backoff ? std::min(2 * backoff, rw::BACKOFF_MAX) : rw::BACKOFF_FIRST;
+        wait = backoff;
+      }
+      if (stale && st == RoswStatus::Success)  // failed reuse: same h, fresh J
+        h = hs;
+      else if (st == RoswStatus::Success)  // error test failed
         h = hs * std::max(rw::FAC_MIN, rw::SAFETY * std::pow(E, -1. / 3.));
       else  // singular matrix or non-finite value
         h = hs * rw::FAC_FAIL;
-      if (age > 0)  // J came from an earlier y: evaluate it at this one
-        age = jacobian_age;
       grow = false;
     }
     h = std::min(h, h_max);

@@ -184,8 +184,9 @@ for a whole batch: host arrays in the `batch_rhs` layout in and out, as
 `cvode_batch`, and per state a status and three counters (accepted steps,
 rejected attempts, Jacobian evaluations). The header fixes only what the test
 calls; how the kernel stores its per-state work, maps threads to states and
-handles states that finish early is the user's design (the layout:
-`docs/layout.md`, "Per-state work of option C"). A `rosw_batch` that reports
+handles states that finish early was the user's design (the layout:
+`docs/layout.md`, "Per-state work of option C"; the warp-per-state kernel
+and the Jacobian reuse were written at the user's request, 2026-11-17). A `rosw_batch` that reports
 `rosw_not_implemented` makes the test exit with 77 (ctest: skipped).
 
 `test_rosw_batch <kinetics-folder> <reference> [options]` integrates a
@@ -225,7 +226,15 @@ that lands on the other side of 1 changes one decision.
 
 Other options: `--rtol`, `--atol-Y`, `--atol-T`, `--states N`, `--threads T`
 (the twin's), `--twin 0` (skip the third check), `--out FILE`, `--verbose 1`
-(one line per state, device and twin side by side).
+(one line per state, device and twin side by side), `--jacobian-age K`,
+`--warp 0|1` (thread- or warp-per-state, default warp), `--share-jacobian
+0|1` (thread-per-state; default off with the twin, on without).
+
+Besides `rosw_batch_<batch>_<mech>` (warp-per-state, age 1, every batch),
+ctest runs `rosw_batch_thread_ignition_<mech>` (thread-per-state, age 1) and,
+on the burning batches, `rosw_batch_reuse_burning_<mech>` and
+`rosw_batch_thread_reuse_burning_<mech>` (age 20, the Jacobian reuse of
+"Optimizations (2026-11-17)").
 
 ### First results (2026-11-13)
 
@@ -294,6 +303,142 @@ atol_T 1e-6 K, jacobian age 1; wall time includes the transfers, one run:
   takes 53 s and the 16 EPYC threads 33 s. Parallelism inside a state
   (warp- or block-per-state, M3.8) is what would shorten that chain.
 
+## Optimizations (2026-11-17)
+
+Written at the user's request, with option A chosen for the integration:
+Jacobian reuse that adapts per state, and warp-per-state. Measured on the
+laptop (GTX 1650 Ti Max-Q, Release, one run each, wall time with transfers)
+on two Solid-gas-88 workloads (ns 87, nnz(J) 3422, nnz(L+U) 3674) at the
+Fatehi run's tolerances (rtol 1.19e-5, atol 1e-10): the Fatehi half
+134065-2 (8071 cells, `bench/results/fatehi_20261113/`) and a synthetic
+burning batch of 1024 states (512 distinct, each twice), and on the H2/CO and
+GRI ctest batches.
+
+### Jacobian reuse
+
+`jacobian_age` (one `J` for up to K accepted steps) was a fixed cap: at 20 it
+took Fatehi from 8.11 to 5.60 s (Jacobians 158,547 to 12,675, same steps),
+but the burning batch from 10.6 to 16.7 s (rejections 98 to 29,534, accepted
+steps +32%: a stale `J` there fails at its first reuse, and inflates the error
+estimate of the steps it passes). Two rules, in `rosw_integrate` and in both
+kernels, make the reuse adapt per state:
+
+- **retry**: a rejection on a reused `J` (a failed reuse) retries the same
+  `h` with a fresh `J`, instead of cutting `h` as if the step were too long;
+- **backoff**: after a failed reuse, a fresh `J` for the next `wait` accepted
+  steps, 8 doubling up to 512 on every further failure, halved on every
+  accepted step on a reused `J` (`ros34pw2::BACKOFF_*`).
+
+With `jacobian_age` 1 neither triggers, so the default behaviour and the
+age-1 ctests are unchanged. Thread-per-state adds a third rule
+(`RoswBatchOptions::share_jacobian`, default on, age > 1 only): when any lane
+of a warp evaluates its `J`, every lane refreshes its own, since the warp
+waits for that lane anyway. The twin cannot do this, so `test_rosw_batch`
+turns it off when it compares with the twin.
+
+Thread-per-state, age 20 (age 1 in the first column):
+
+| Rules | Fatehi | Burning (Jacobians, attempts) |
+|---|---|---|
+| age 1 | 8.11 s | 10.6 s (82,034, 82,132) |
+| fixed age 20 | 5.33 s | 16.9 s (32,264, 137,818) |
+| retry | 5.30 s | 15.7 s |
+| retry + backoff from 2 to 64 | 5.36 s | 12.1 s |
+| retry + backoff + shared refresh | 5.06 s | 11.0 s |
+| retry + backoff from 8 to 512 + shared refresh (kept) | 5.08 s | 10.8 s (78,136, 84,864) |
+
+A refresh after an accepted reuse whose error norm exceeds a threshold was
+tried and dropped: at 0.8 it changed nothing once the shared refresh was on,
+and at 0.5 it gave Fatehi back most of its Jacobians (7.9 s), because the
+controller aims at an error norm of about 0.73 on every step.
+
+Device and twin agree at age 20 to 0.00% of steps and attempts on all six H2/CO
+and GRI batches with chemistry, thread- and warp-per-state (ctests
+`rosw_batch_reuse_burning_<mech>`, `rosw_batch_thread_reuse_burning_<mech>`).
+
+### Warp-per-state
+
+`RoswBatchOptions::warp_per_state` (default since 2026-11-17; `--warp 0` in
+the test for thread-per-state): one warp integrates one state, and a
+persistent grid of as many warps as fit on the GPU draws states from an atomic
+counter, so a warp that finishes a state takes the next one, and the
+per-state scratch exists once per resident warp. The method and its decisions
+are the thread kernel's; the RHS, `J` and the LU are shared by the lanes
+(`src/RoswWarpDevice.cuh`); every reduction is an xor butterfly, whose result
+is the same on every lane, so the warp takes every branch together. Layout:
+`docs/layout.md`, "Per-state work of option C".
+
+What the lanes share, and the tables built once per call on the host
+(`build_warp_tables`, `WarpTables`) that let them:
+
+| Part | Lanes take | Tables |
+|---|---|---|
+| rates of progress (RHS and `J`) | reactions, in an order sorted by code path (family, falloff type, PLOG levels, reversibility, numbers of species), so that 32 neighbours take the same branches | `fam` (family index of each reaction), `order` |
+| `wdot` | chunks of 16 reactions of a species, then species (sum of their chunks): no atomics, deterministic | `sp_*` (stoichiometry by species), `ch_*` |
+| scatter into `J` | reactions; `atomicAdd` into the entries a precomputed map gives, instead of `scatter_column`'s binary search | `jr_*`, `je_*` |
+| `J` to `y`, T row | entries of the species rows | `e_row`, `e_tpos` |
+| LU factor | the updates of one elimination, in a dense copy of the row in shared memory; one division per row (`1/u_ii`) instead of one per elimination | |
+| LU solve | by columns: once `z_i` is known, the rows below (above) it | L and U by columns, `lc_*`, `uc_*` |
+
+Every step of the list was measured (Solid-gas-88, age 1); each line adds to
+the previous one:
+
+| Version | Fatehi | Burning |
+|---|---|---|
+| thread-per-state | 8.25 s | 10.6 s |
+| warp: lanes over reactions and species, atomics into shared `wdot` and global `J`, binary search in the pattern | 18.4 s | 9.05 s |
+| `wdot` gathered (no atomics), `J` scatter map, pivots in shared memory | 12.0 s | 6.47 s |
+| dense row in shared memory for the factor | 12.5 s | 6.25 s |
+| `1/u_ii` once per row, column-oriented solves | 11.5 s | 5.84 s |
+| reactions sorted by code path | 8.79 s | 4.41 s |
+| chunked `wdot` gather, flat `J`-to-`y` pass | **7.76 s** | **3.88 s** |
+
+Two lessons, both from the per-line profile (`docs/profiling.md`, "Option C,
+warp-per-state"). FP64 at 1:32 makes redundant arithmetic expensive: a
+division or a shuffle reduction that all 32 lanes repeat costs the FP64 pipe
+as much as 32 different ones, so the solves by rows (5 shuffle-adds per row)
+and the division per elimination had to go. And neighbouring lanes taking
+different reactions ran the rate code with 8 to 12 lanes of 32 active, until
+the reactions were sorted (23 to 29).
+
+On the H2/CO and GRI batches (200 states each: 7 warps thread-per-state, 200
+warps-per-state), same build:
+
+| Batch | Mech | Thread, age 1 | Warp, age 1 | Warp, age 20 |
+|---|---|---|---|---|
+| cold | H2/CO | 0.017 s | 0.010 s | 0.012 s |
+| ignition | H2/CO | 3.19 s | 0.707 s | 0.613 s |
+| burning | H2/CO | 1.10 s | 0.163 s | 0.166 s |
+| mixed | H2/CO | 2.60 s | 0.252 s | 0.222 s |
+| cold | GRI | 0.031 s | 0.016 s | 0.016 s |
+| ignition | GRI | 14.7 s | 1.05 s | 1.01 s |
+| burning | GRI | 14.1 s | 1.19 s | 1.11 s |
+| mixed | GRI | 1.57 s | 0.108 s | 0.109 s |
+
+And on Solid-gas-88 with the reuse of the previous section:
+
+| Workload | Thread, age 1 | Warp, age 1 | Thread, age 20 | Warp, age 20 |
+|---|---|---|---|---|
+| Fatehi 134065-2 (8071 cells) | 8.25 s | 7.76 s | 5.08 s | 5.14 s |
+| burning (1024 states) | 10.6 s | 3.88 s | 10.8 s | 4.00 s |
+
+Every state takes the twin's steps, rejections and Jacobians (+0.00%) on all
+eight H2/CO and GRI batches, at age 1 and 20; the end states agree with the
+thread kernel's to rounding (the sums run in other orders). Not measured yet:
+the A30, where FP64 runs at half the FP32 rate and the latency of one state's
+chain matters more, and CRECK 114 and larger (shared memory per warp is
+`8 (6 ns + 3)` bytes, 30 KB for CRECK 621, one warp per block).
+
+### What did not pay
+
+- **Occupancy (thread-per-state).** The kernel's MaxNs=128 instance uses 163
+  registers (3 blocks of 128 per SM). `__launch_bounds__(128, 4)` (128
+  registers) made Fatehi 3.7% slower, `(128, 5)` (96 registers, 112 B of
+  spills) 4.8%: each thread's 13 KB local stack competes for the same L1.
+- **The stages `u` in global memory, entry-major (thread-per-state).** Kept,
+  but for the footprint (163 to 132 registers, stack 13.4 to 9.3 KB per
+  thread at MaxNs=128), not for time: 0.4% on Fatehi, 0.2% on burning.
+
 ## Running
 
 ```bash
@@ -304,6 +449,8 @@ ctest --test-dir build -R rosw_ --output-on-failure        # needs the reference
     --jacobian full --verbose 1
 ./build/test_rosw_batch tests/kinetics/hydrogen/kinetics-compiled build/reference/hydrogen_ignition.bin \
     --max 7e3 --verbose 1
+./build/test_rosw_batch tests/kinetics/gri30/kinetics-compiled build/reference/gri30_burning.bin \
+    --max 3e2 --jacobian-age 20 --warp 0 --share-jacobian 0      # thread-per-state, J reuse
 ```
 
 `test_rosw_cpu` and its ctests need `-DCUSMOKE_USE_SUNDIALS=ON` (the

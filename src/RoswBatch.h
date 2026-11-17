@@ -48,6 +48,16 @@ struct RoswBatchOptions {
   double rtol = 1e-7, atol_Y = 1e-12, atol_T = 1e-6;
   int max_steps = 100000;  // per state, accepted + rejected
   int jacobian_age = 1;    // accepted steps one J may serve; 1: a fresh J every step
+  // Thread-per-state with jacobian_age > 1: when one state of a warp
+  // evaluates its J, the others refresh theirs too (the warp waits for that
+  // lane anyway). The CPU twin (rosw_integrate) cannot do this, so
+  // test_rosw_batch turns it off to compare with it. docs/rosenbrock.md,
+  // "Jacobian reuse".
+  bool share_jacobian = true;
+  // One warp per state (the lanes share the RHS, J and the LU; a persistent
+  // grid draws states from a queue); false: one thread per state, which caps
+  // ns at 640. docs/rosenbrock.md, "Warp-per-state".
+  bool warp_per_state = true;
   double h_min = 0;
   double h_max = 0;
   double h0 = 0;

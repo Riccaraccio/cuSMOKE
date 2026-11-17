@@ -402,46 +402,83 @@ shared-memory tiles, coalesced on both sides. Since 2026-11-05; GRI at
 
 # Per-state work of option C (M3.6)
 
-`rosw_batch` (`src/RoswBatch.cu`) runs one thread per state for the whole
-integration over `dt`. The kernel's work splits by size:
+`rosw_batch` (`src/RoswBatch.cu`) has two kernels: warp-per-state (the
+default since 2026-11-17, `RoswBatchOptions::warp_per_state`) and
+thread-per-state. Both integrate each state over the whole `dt` and leave `y`
+in the `batch_rhs` layout, so the host copies it in and out unchanged.
+
+## Thread-per-state
+
+One thread per state. The kernel's work splits by size:
 
 | Array | Size per state | Where | Layout |
 |---|---|---|---|
 | `y`, `P`, `rho`, `cp` | `ns+1`, 1, 1, 1 | global | the `batch_rhs` layout (`y[s*(ns+1) + k]`, state-major) |
 | `J` | `nnz(J)` | global, `n × nnz(J)` doubles | **entry-major**: `J[e*n + s]` |
 | `a` (factors of `I - gamma h J`) | `nnz(L+U)` | global, `n × nnz(L+U)` doubles | **entry-major**: `a[p*n + s]` |
+| `u` (four stages) | `4(ns+1)` | global, `4n(ns+1)` doubles (since 2026-11-17; local before) | **entry-major**: `u_k[j]` at `(k(ns+1) + j)*n + s` |
 | `f0`, `rhs`, `y_new`, `err`, `z` | `ns+1` each | local arrays of the thread, `MaxNs+1` | the compiler's (interleaved by lane) |
-| `u` (four stages) | `4(ns+1)` | local, `4(MaxNs+1)` | `u[k*(ns+1) + j]` |
 | status, steps, rejected, Jacobians | 4 ints | global, `RoswBatchDeviceStats[n]`, written once at the end | array of structs |
 
-`J` and `a` have run-time sizes, so they live in global memory. They are
-entry-major for the reason given in "LU factors of option A": the lanes of a
-warp follow the same schedule, so they touch the same entry at the same time,
-and entry-major makes that one contiguous access. `device_batch_reactor_jacobian`,
-`assemble_lu`, `factor_lu` and `solve_lu` receive the state's base pointer
-(`J + s`, `a + s`) and stride `n`. `y` keeps the `batch_rhs` layout, so the
-host copies it in and out unchanged; the kernel reads and writes it once per
-accepted step.
+`J`, `a` and `u` are entry-major for the reason given in "LU factors of
+option A": the lanes of a warp follow the same schedule, so they touch the
+same entry at the same time, and entry-major makes that one contiguous
+access. `device_batch_reactor_jacobian`, `assemble_lu`, `factor_lu` and
+`solve_lu` receive the state's base pointer (`J + s`, `a + s`) and stride
+`n`; the right-hand side of each stage's solve is written into its slot of
+`u` and solved in place. The kernel reads and writes `y` once per accepted
+step.
 
-The vectors of length `ns+1` are local arrays: CUDA interleaves local memory
-by lane, which gives the same coalescing as entry-major without managing it.
-`y_new` doubles as the stage vector `Y_i` (it is written as the step's
-solution only after the four stages), and `rhs` as both the RHS of stages
-2–4 and the right-hand side of the solve. `f0` is read-only inside a step:
-it survives a rejection, as in the CPU method.
+The other vectors of length `ns+1` are local arrays: CUDA interleaves local
+memory by lane, which gives the same coalescing as entry-major without
+managing it. `y_new` doubles as the stage vector `Y_i` (it is written as the
+step's solution only after the four stages), and `rhs` as the RHS of stages
+2–4. `f0` is read-only inside a step: it survives a rejection, as in the CPU
+method.
 
-Per-thread footprint, ptxas, sm_75, Release (2026-11-13):
+Per-thread footprint, cuobjdump, sm_75, Release (2026-11-17, `u` global):
 
-| `MaxNs` | Registers | Stack frame | Spills |
+| `MaxNs` | Registers | Stack frame |
+|---|---|---|
+| 32 | 136 | 2,352 B |
+| 64 | 136 | 4,656 B |
+| 128 | 136 | 9,264 B |
+| 256 | 136 | 18,480 B |
+| 640 | 136 | 46,128 B |
+
+With `u` local (2026-11-13 kernel, plus the Jacobian reuse of
+`docs/rosenbrock.md`) the MaxNs=128 instance had 163 registers and 13,408 B.
+Moving `u` out made no measurable difference in time (`docs/rosenbrock.md`,
+"What did not pay"). The stack frame includes the local arrays of the RHS and
+the Jacobian, and the driver reserves it for every thread that can be
+resident at once.
+
+## Warp-per-state
+
+One warp per state, and a persistent grid: as many warps as fit on the GPU
+at once (`cudaOccupancyMaxActiveBlocksPerMultiprocessor` with the dynamic
+shared memory, times the SM count), each drawing the next state from a global
+counter. Per-warp work therefore exists once per resident warp, not per
+state, and lives where the lanes share it:
+
+| Array | Size per warp | Where | Layout |
 |---|---|---|---|
-| 32 | 131 | 3,424 B | 0 |
-| 64 | 131 | 6,752 B | 0 |
-| 128 | 131 | 13,408 B | 0 |
-| 256 | 131 | 26,720 B | 0 |
-| 640 | 131 | 66,656 B | 0 |
+| `y`, `P`, `rho`, `cp` | (of the current state) | global | the `batch_rhs` layout; the lanes read and write `y` of their state contiguously |
+| `c`, `g/RT`, `h/RT` | `ns` each | shared | species `k` at `[k]` |
+| `pinv` (`1/u_ii`), `row` (the row being factored), `z` (the solve's permuted vector) | `ns+1` each | shared | dense, by column |
+| `q` (rates of progress), chunk sums of `wdot` | `nr + nch + 1` | global | contiguous per warp |
+| `J` | `nnz(J)` | global | contiguous per warp (stride 1) |
+| `a` | `nnz(L+U)` | global | contiguous per warp (stride 1) |
+| `f0`, `f`, `Y`, `err`, `u_1..u_4` | `8(ns+1)` | global | contiguous per warp |
+| status and counters | 4 ints per state | global, `RoswBatchDeviceStats[n]` | written by lane 0 when the state is done |
 
-The stack frame includes the local arrays of the RHS and the Jacobian. The
-driver reserves it for every thread that can be resident at once, which is
-why block-per-state with a fixed pool of states is the plan for CRECK
-368/621 (M3.8). Not yet measured: whether `u` in local memory costs more than
-an entry-major global array.
+Shared memory per warp is `8 (6 ns + 3)` bytes (4.2 KB for Solid-gas-88, 30 KB
+for CRECK 621); a block has `ROSW_WARPS_PER_BLOCK` (4) warps, fewer if the
+device's shared memory per block is short. On the GTX 1650 Ti (sm_75,
+Release, Nsight Compute, Solid-gas-88): 186 registers per thread allow 2
+blocks of 4 warps per SM, shared memory (16.8 KB per block) 3, so registers
+set the occupancy at 25%; the grid is 32 blocks, 128 warps. The read-only tables
+the lanes need (`WarpTables`: reaction order and families, stoichiometry by
+species, the `J` scatter map, L and U by columns) are built on the host once
+per call; their layout and use: `src/RoswWarpDevice.cuh`,
+`docs/rosenbrock.md`, "Warp-per-state".

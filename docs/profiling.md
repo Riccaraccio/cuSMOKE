@@ -481,8 +481,55 @@ kernel FP64-bound here, not much faster.
 
 ### Still open
 
-- Lanes: states that finish early (the M3.6 item above).
-- Occupancy: 131 registers cap it at 37.5%; whether `__launch_bounds__` or
-  fewer live values pay off, not measured.
+- Lanes: states that finish early (the M3.6 item above). Answered by
+  warp-per-state (next section): a persistent grid draws states from a queue.
+- Occupancy: measured 2026-11-17, does not pay. `__launch_bounds__(128, 4)`
+  and `(128, 5)` made the Solid-gas-88 Fatehi batch 3.7% and 4.8% slower
+  (`docs/rosenbrock.md`, "What did not pay").
 - The same profile on the A30 (FP64 at half the FP32 rate), where the FP64
   ceiling is much higher and the latency matters more.
+
+## Option C, warp-per-state, Solid-gas-88, GTX 1650 Ti, 2026-11-17
+
+`rosw_warp_kernel` (`src/RoswBatch.cu`, device functions in
+`src/RoswWarpDevice.cuh`) on the first 1024 cells of the Fatehi half
+134065-2 (Solid-gas-88, ns 87; rtol 1.19e-5, atol 1e-10, jacobian age 1).
+Nsight Compute 2024.3.2, `-lineinfo` build, one launch, base clocks:
+
+```bash
+ncu --section SourceCounters --section SpeedOfLight --import-source yes -k regex:rosw_warp_kernel -c 1 \
+    -o warp build-prof/test_rosw_batch <Solid-gas-88 kinetics> fatehi-134065-2.bin --states 1024 \
+    --twin 0 --max 1e300 --rtol 1.1920929e-5 --atol-Y 1e-10 --atol-T 1e-10
+ncu -i warp.ncu-rep --page source --csv --print-source cuda,sass > warp.csv   # stalls per line
+```
+
+Each profile pointed at the next change (the wall times of each version:
+`docs/rosenbrock.md`, "Warp-per-state"):
+
+| Version | Duration (ncu) | What the profile showed |
+|---|---|---|
+| first: atomics into shared `wdot` and global `J`, binary search of the pattern | 4.08 s | `J` about 33% of stall samples (`pattern_find`, nested net-coefficient loops, atomics), RHS 30% (shared `atomicAdd` on doubles 9.5%, plus 7.6% inside the atomic itself), LU factor 18% (three dependent global loads per elimination) |
+| `wdot` gathered, `J` scatter map, pivots in shared memory | 2.59 s | LU factor 38% (update line 18%, `l = a_ik / u_kk` 17%), shuffles 8%; FP64 pipe busy |
+| `1/u_ii` per row, column-oriented solves (and a dense row for the factor) | 2.17 s | FP64 pipe 59% of active cycles; rate code with 8 to 12 active lanes of 32 (`Thread Instructions Executed / Instructions Executed`): neighbouring lanes take reactions with other branches |
+| reactions sorted by code path | 1.72 s | rate code 23 to 29 lanes; FP64 pipe 49%; `wdot` gather at 4.1 lanes and 17% of instructions (H, OH in hundreds of reactions), `J`-to-`y` pass at 8.9 lanes (rows of very different lengths) |
+| chunked gather, flat `J`-to-`y` pass | | (not profiled; wall time 8.79 to 7.76 s on all 8071 cells) |
+
+Last profile, by function (stall samples, instructions, average active
+lanes per executed instruction):
+
+| Part | Stalls | Instructions | Lanes |
+|---|---|---|---|
+| `warp_factor_lu` | 25.7% | 28.3% | 26.4 |
+| rate formulas (`KineticsDevice.cuh`) | 18.0% | 12.9% | 23.1 |
+| `jacobian_reaction` | 11.8% | 9.8% | 18.8 |
+| `warp_solve_lu` | 11.1% | 8.8% | 22.7 |
+| `wdot` gather (then fixed) | 10.8% | 17.0% | 4.1 |
+| `J` to `y` (then fixed) | 8.0% | 9.6% | 8.9 |
+
+Reading: on this GPU a warp is limited by FP64 throughput as soon as its
+lanes are busy, so warp-per-state pays where lanes would otherwise idle
+(states that finish early, a whole GPU for 200 states) and costs where 32
+lanes repeat one computation (divisions, reductions) or split over branches.
+The LU factor is now the largest part: its eliminations are sequential within
+a row (one `__syncwarp` each). Still open: level scheduling of the rows
+(independent rows on different lanes), and the profile on the A30.

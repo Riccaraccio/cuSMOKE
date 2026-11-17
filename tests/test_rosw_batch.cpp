@@ -13,6 +13,10 @@
 //   --rtol R --atol-Y A --atol-T A   tolerances (default 1e-7, 1e-12, 1e-6 K:
 //                  RoswBatchOptions, the same as options A's and the twin's)
 //   --jacobian-age K  accepted steps one J may serve (default 1), for both
+//   --warp 0|1     RoswBatchOptions::warp_per_state: one warp per state (default 1)
+//                  or one thread per state
+//   --share-jacobian 0|1  RoswBatchOptions::share_jacobian (default: 0 with
+//                  the twin, which cannot share J across a warp; 1 with --twin 0)
 //   --max E        largest error accepted against the reference, in tolerance
 //                  units (default 10; CMake passes a limit per batch)
 //   --work-tol X   largest relative difference accepted between the device
@@ -66,6 +70,7 @@ struct Options {
   double max_units = 10., work_tol = 0.02, noise = 1e-6;
   int states = -1, threads = 1;
   bool twin = true, verbose = false, check = false;
+  bool share_set = false;  // --share-jacobian given
 };
 
 bool parse(int argc, char** argv, Options& o) {
@@ -93,7 +98,12 @@ bool parse(int argc, char** argv, Options& o) {
       o.rosw.atol_T = std::atof(v.c_str());
     else if (a == "--jacobian-age")
       o.rosw.jacobian_age = std::atoi(v.c_str());
-    else if (a == "--max")
+    else if (a == "--warp")
+      o.rosw.warp_per_state = (v == "1");
+    else if (a == "--share-jacobian") {
+      o.rosw.share_jacobian = (v == "1");
+      o.share_set = true;
+    } else if (a == "--max")
       o.max_units = std::atof(v.c_str());
     else if (a == "--work-tol")
       o.work_tol = std::atof(v.c_str());
@@ -112,6 +122,8 @@ bool parse(int argc, char** argv, Options& o) {
     else
       return false;
   }
+  if (!o.share_set)
+    o.rosw.share_jacobian = !o.twin;
   return o.rosw.rtol > 0. && o.rosw.atol_Y > 0. && o.rosw.atol_T > 0. && o.rosw.jacobian_age >= 1
          && o.threads > 0 && o.work_tol >= 0. && o.noise >= 0.;
 }
@@ -259,7 +271,9 @@ int main(int argc, char** argv) {
   if (!parse(argc, argv, o)) {
     std::fprintf(stderr,
                  "usage: %s <kinetics-folder> <reference> [--rtol R] [--atol-Y A] [--atol-T A]\n"
-                 "       [--jacobian-age K] [--max E] [--work-tol X] [--states N] [--threads T]\n"
+                 "       [--jacobian-age K] [--share-jacobian 0|1] [--warp 0|1]\n"
+                 "       [--max E] [--work-tol X] "
+                 "[--states N] [--threads T]\n"
                  "       [--twin 0|1] [--out FILE] [--verbose 1] [--check-the-check [--noise X]]\n"
                  "       (docs/rosenbrock.md)\n",
                  argv[0]);
@@ -274,10 +288,13 @@ int main(int argc, char** argv) {
     std::printf("rosw_batch: %s, batch %s, %d states, ns = %d, dt = %g s\n", ref.mechanism.c_str(),
                 ref.batch.c_str(), ref.n, ref.ns, ref.dt);
     std::printf(
-        "rosw_batch: nnz(J) %d, nnz(L+U) %d, jacobian age %d; rtol %.1e, atol_Y %.1e, "
+        "rosw_batch: nnz(J) %d, nnz(L+U) %d, jacobian age %d%s; rtol %.1e, atol_Y %.1e, "
         "atol_T %.1e K; reference: %s at rtol %.1e\n",
-        la.pattern.nnz(), la.lu.lu.nnz(), o.rosw.jacobian_age, o.rosw.rtol, o.rosw.atol_Y,
-        o.rosw.atol_T, ref.integrator.c_str(), ref.tol.rtol);
+        la.pattern.nnz(), la.lu.lu.nnz(), o.rosw.jacobian_age,
+        o.rosw.warp_per_state                              ? ", warp per state"
+        : o.rosw.jacobian_age > 1 && o.rosw.share_jacobian ? " (shared across a warp)"
+                                                           : "",
+        o.rosw.rtol, o.rosw.atol_Y, o.rosw.atol_T, ref.integrator.c_str(), ref.tol.rtol);
 
     // The twin's options: those of the device.
     std::vector<double> atol(nv, o.rosw.atol_Y);
