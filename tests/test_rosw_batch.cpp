@@ -15,6 +15,8 @@
 //   --jacobian-age K  accepted steps one J may serve (default 1), for both
 //   --warp 0|1     RoswBatchOptions::warp_per_state: one warp per state (default 1)
 //                  or one thread per state
+//   --lanes G      RoswBatchOptions::lanes_per_state with --warp 1: 8, 16 or 32,
+//                  or 0 (default) for warp_state::auto_lanes
 //   --share-jacobian 0|1  RoswBatchOptions::share_jacobian (default: 0 with
 //                  the twin, which cannot share J across a warp; 1 with --twin 0)
 //   --max E        largest error accepted against the reference, in tolerance
@@ -100,6 +102,8 @@ bool parse(int argc, char** argv, Options& o) {
       o.rosw.jacobian_age = std::atoi(v.c_str());
     else if (a == "--warp")
       o.rosw.warp_per_state = (v == "1");
+    else if (a == "--lanes")
+      o.rosw.lanes_per_state = std::atoi(v.c_str());
     else if (a == "--share-jacobian") {
       o.rosw.share_jacobian = (v == "1");
       o.share_set = true;
@@ -271,7 +275,7 @@ int main(int argc, char** argv) {
   if (!parse(argc, argv, o)) {
     std::fprintf(stderr,
                  "usage: %s <kinetics-folder> <reference> [--rtol R] [--atol-Y A] [--atol-T A]\n"
-                 "       [--jacobian-age K] [--share-jacobian 0|1] [--warp 0|1]\n"
+                 "       [--jacobian-age K] [--share-jacobian 0|1] [--warp 0|1] [--lanes G]\n"
                  "       [--max E] [--work-tol X] "
                  "[--states N] [--threads T]\n"
                  "       [--twin 0|1] [--out FILE] [--verbose 1] [--check-the-check [--noise X]]\n"
@@ -288,12 +292,15 @@ int main(int argc, char** argv) {
     std::printf("rosw_batch: %s, batch %s, %d states, ns = %d, dt = %g s\n", ref.mechanism.c_str(),
                 ref.batch.c_str(), ref.n, ref.ns, ref.dt);
     std::printf(
-        "rosw_batch: nnz(J) %d, nnz(L+U) %d, jacobian age %d%s; rtol %.1e, atol_Y %.1e, "
+        "rosw_batch: nnz(J) %d, nnz(L+U) %d, jacobian age %d%s%s; rtol %.1e, atol_Y %.1e, "
         "atol_T %.1e K; reference: %s at rtol %.1e\n",
         la.pattern.nnz(), la.lu.lu.nnz(), o.rosw.jacobian_age,
-        o.rosw.warp_per_state                              ? ", warp per state"
+        o.rosw.warp_per_state                              ? ", warp per state, lanes "
         : o.rosw.jacobian_age > 1 && o.rosw.share_jacobian ? " (shared across a warp)"
                                                            : "",
+        !o.rosw.warp_per_state         ? ""
+        : o.rosw.lanes_per_state == 0 ? "auto"
+                                      : std::to_string(o.rosw.lanes_per_state).c_str(),
         o.rosw.rtol, o.rosw.atol_Y, o.rosw.atol_T, ref.integrator.c_str(), ref.tol.rtol);
 
     // The twin's options: those of the device.

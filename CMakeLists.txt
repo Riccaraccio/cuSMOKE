@@ -50,7 +50,8 @@ target_link_libraries(cusmoke_flags INTERFACE CUDA::cudart_static)
 add_library(cusmoke STATIC src/BatchState.cu src/MechanismView.cu src/ThermoView.cu
                            src/Kinetics.cu src/Reactor.cu src/Jacobian.cu
                            src/JacobianPattern.cpp src/LuScheduleView.cu
-                           src/LUFactor.cu src/RoswBatch.cu)
+                           src/LUFactor.cu src/RoswBatch.cu
+                           src/WarpStateTables.cu src/WarpBatch.cu)
 target_link_libraries(cusmoke PUBLIC cusmoke_flags)
 # Internal headers (BatchState.cuh, ...). PRIVATE: they include CUDA headers and
 # are not part of the CUDA-free public interface in include/cusmoke/.
@@ -260,6 +261,12 @@ if(CUSMOKE_WITH_OPENSMOKE)
   #      --check-the-check: CPU variants in place of the device, no GPU LU needed)
   add_executable(test_lu tests/test_lu.cpp tests/lu_eval.cu)
   target_link_libraries(test_lu PRIVATE cusmoke_opensmoke cusmoke_testutil)
+  # Option A warp-per-state kernels (WarpBatch, src/WarpBatch.cuh) against the
+  #      thread-per-state ones: RHS (with and without radiation), J, LU, at
+  #      8, 16 and 32 lanes per state (optional --states N, --dataset FILE,
+  #      --lanes G, --tol X, --time R --n N to time both sides)
+  add_executable(test_warp_batch tests/test_warp_batch.cpp tests/warp_batch_eval.cu)
+  target_link_libraries(test_warp_batch PRIVATE cusmoke_opensmoke cusmoke_testutil)
   add_executable(test_reactor_rhs tests/test_reactor_rhs.cpp tests/rhs_eval.cu)
   target_link_libraries(test_reactor_rhs PRIVATE cusmoke_opensmoke cusmoke_testutil)
   # M3.6 test_rosw_batch    option C on the GPU (rosw_batch, src/RoswBatch.h,
@@ -336,6 +343,7 @@ if(CUSMOKE_WITH_OPENSMOKE)
       add_test(NAME jacobian_${mech} COMMAND test_jacobian ${dir})
       add_test(NAME lu_check_${mech} COMMAND test_lu ${dir} --check-the-check)
       add_test(NAME lu_${mech} COMMAND test_lu ${dir})
+      add_test(NAME warp_batch_${mech} COMMAND test_warp_batch ${dir})
       if(CUSMOKE_USE_SUNDIALS AND mech IN_LIST CUSMOKE_REFERENCE_MECHANISMS)
         foreach(batch cold ignition burning mixed)
           set(ref ${CMAKE_BINARY_DIR}/reference/${mech}_${batch}.bin)
@@ -352,6 +360,14 @@ if(CUSMOKE_WITH_OPENSMOKE)
                    COMMAND test_cvode_batch ${dir} ${ref} --max ${cvode_max_${batch}})
           set_tests_properties(cvode_batch_${batch}_${mech} PROPERTIES
                                FIXTURES_REQUIRED reference_${batch}_${mech})
+          # The default is WarpBatch (32 lanes); the thread-per-state kernels
+          # on one batch.
+          if(batch STREQUAL "ignition")
+            add_test(NAME cvode_batch_thread_${batch}_${mech}
+                     COMMAND test_cvode_batch ${dir} ${ref} --max ${cvode_max_${batch}} --lanes 0)
+            set_tests_properties(cvode_batch_thread_${batch}_${mech} PROPERTIES
+                                 FIXTURES_REQUIRED reference_${batch}_${mech})
+          endif()
           # M3.6 CPU twin of option C, FixedMW Jacobian (the GPU kernel's).
           add_test(NAME rosw_cpu_${batch}_${mech}
                    COMMAND test_rosw_cpu ${dir} ${ref} --max ${rosw_max_${batch}})
@@ -389,6 +405,15 @@ if(CUSMOKE_WITH_OPENSMOKE)
                              --jacobian-age 20 --share-jacobian 0 --warp 0)
             set_tests_properties(rosw_batch_reuse_${batch}_${mech}
                                  rosw_batch_thread_reuse_${batch}_${mech} PROPERTIES
+                                 FIXTURES_REQUIRED reference_${batch}_${mech}
+                                 SKIP_RETURN_CODE 77)
+          endif()
+          # 16 lanes per state, which the automatic choice (8 on H2/CO, 32 on
+          # GRI, warp_state::auto_lanes) never takes.
+          if(batch STREQUAL "burning")
+            add_test(NAME rosw_batch_lanes16_${batch}_${mech}
+                     COMMAND test_rosw_batch ${dir} ${ref} --max ${rosw_max_${batch}} --lanes 16)
+            set_tests_properties(rosw_batch_lanes16_${batch}_${mech} PROPERTIES
                                  FIXTURES_REQUIRED reference_${batch}_${mech}
                                  SKIP_RETURN_CODE 77)
           endif()

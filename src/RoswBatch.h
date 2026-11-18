@@ -58,6 +58,10 @@ struct RoswBatchOptions {
   // grid draws states from a queue); false: one thread per state, which caps
   // ns at 640. docs/rosenbrock.md, "Warp-per-state".
   bool warp_per_state = true;
+  // warp_per_state only: lanes that share one state, 8, 16 or 32 (the whole
+  // warp), or 0 to choose by the number of reactions (warp_state::auto_lanes:
+  // 8 below 128 reactions, else 32). docs/rosenbrock.md, "Lanes per state".
+  int lanes_per_state = 0;
   double h_min = 0;
   double h_max = 0;
   double h0 = 0;

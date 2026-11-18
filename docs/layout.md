@@ -455,11 +455,14 @@ resident at once.
 
 ## Warp-per-state
 
-One warp per state, and a persistent grid: as many warps as fit on the GPU
-at once (`cudaOccupancyMaxActiveBlocksPerMultiprocessor` with the dynamic
-shared memory, times the SM count), each drawing the next state from a global
-counter. Per-warp work therefore exists once per resident warp, not per
-state, and lives where the lanes share it:
+One group of G lanes per state (`RoswBatchOptions::lanes_per_state`: 8, 16
+or 32, the whole warp; since 2026-11-17, before that always 32), and a
+persistent grid: as many groups as fit on the GPU at once
+(`cudaOccupancyMaxActiveBlocksPerMultiprocessor` with the dynamic shared
+memory, times the SM count), each drawing the next state from a global
+counter. Per-group work therefore exists once per resident group, not per
+state, and lives where the lanes share it (the table says "warp" for the
+group of 32):
 
 | Array | Size per warp | Where | Layout |
 |---|---|---|---|
@@ -472,13 +475,43 @@ state, and lives where the lanes share it:
 | `f0`, `f`, `Y`, `err`, `u_1..u_4` | `8(ns+1)` | global | contiguous per warp |
 | status and counters | 4 ints per state | global, `RoswBatchDeviceStats[n]` | written by lane 0 when the state is done |
 
-Shared memory per warp is `8 (6 ns + 3)` bytes (4.2 KB for Solid-gas-88, 30 KB
-for CRECK 621); a block has `ROSW_WARPS_PER_BLOCK` (4) warps, fewer if the
-device's shared memory per block is short. On the GTX 1650 Ti (sm_75,
+Shared memory per group is `8 (6 ns + 3)` bytes (4.2 KB for Solid-gas-88, 30 KB
+for CRECK 621); a block has `ROSW_WARPS_PER_BLOCK` (4) warps of `32/G` groups
+each, fewer warps if the device's shared memory per block is short (with G =
+8, four groups of CRECK 621 need 120 KB: `rosw_batch` refuses it). On the GTX 1650 Ti (sm_75,
 Release, Nsight Compute, Solid-gas-88): 186 registers per thread allow 2
 blocks of 4 warps per SM, shared memory (16.8 KB per block) 3, so registers
 set the occupancy at 25%; the grid is 32 blocks, 128 warps. The read-only tables
 the lanes need (`WarpTables`: reaction order and families, stoichiometry by
 species, the `J` scatter map, L and U by columns) are built on the host once
-per call; their layout and use: `src/RoswWarpDevice.cuh`,
+per call by `WarpStateTables` (`src/WarpStateTables.cuh`, shared with option
+A's warp kernels below); their use: `src/WarpStateDevice.cuh`,
 `docs/rosenbrock.md`, "Warp-per-state".
+
+# Option A warp-per-state (`WarpBatch`, 2026-11-17)
+
+`WarpBatch` (`src/WarpBatch.cuh`) runs option A's four batch operations
+with the device functions of option C's warp kernel, a group of G = 8, 16 or
+32 lanes per state; `cvode_batch`'s default since 2026-11-18 (`CvodeDirectLu::lanes`). Every array is
+state-major, CVODE's own layout, because the lanes of a group work on one
+state: the entries a group touches together are contiguous, which is what
+entry-major gave the thread-per-state kernels.
+
+| Array | Size per state | Layout | Thread-per-state equivalent |
+|---|---|---|---|
+| `y`, `dy`, `b`, `x` | `ns+1` | `batch_rhs` layout, `[s*(ns+1) + i]` | the same |
+| `J` (`WarpBatch::jacobian`) | `nnz(J)` | **state-major** `J[s*nnz(J) + e]`, CVODE's block `SUNMatrix_cuSparse` | `batch_jacobian` entry-major, then `entry_to_state_major` |
+| `M = I - gamma J` (CVODE's) | `nnz(J)` | state-major, as CVODE forms it | the same |
+| `a` (factors) | `nnz(L+U)` | **state-major** `a[s*nnz(L+U) + p]` | entry-major `a[p*n + s]` |
+| `pinv` (`1/u_ii`) | `ns+1` | state-major `[s*(ns+1) + i]`, written by the factor for the solves | none: the thread solve divides |
+
+Scratch: shared memory per group, `c`, `g/RT` (RHS), plus `h/RT`
+(Jacobian), `row` and `pinv` (factor), `z` (solve); `q` and the chunk sums
+(`nr + nch + 1` doubles) in global memory, contiguous per resident group,
+allocated once by the constructor for the largest grid. The grid holds as many
+groups as fit at once, or fewer for a small batch; group w takes states w, w +
+groups, ... (the work is the same for every state of a call, so no queue).
+
+Timings against the thread-per-state kernels, and the choice of 32 lanes:
+`docs/cvode_batch.md`, "Warp-per-state kernels".
+

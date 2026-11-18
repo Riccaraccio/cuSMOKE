@@ -158,3 +158,145 @@ doubles; arithmetic, not measured). A block-Jacobi preconditioner built
 from the LU would be the way to make it competitive.
 
 GPU against CPU: `bench/run_ode_bench.sh`, `bench/README.md`.
+
+## Warp-per-state kernels (`WarpBatch`, 2026-11-17)
+
+`WarpBatch` (`src/WarpBatch.cuh`; layout in `docs/layout.md`, "Option A
+warp-per-state") runs option A's four batch operations with a group of 8, 16
+or 32 lanes per state. It is not wired into `cvode_batch` yet. These numbers
+decide whether it should be, and with how many lanes.
+
+Laptop (GTX 1650 Ti Max-Q, sm_75, FP64 at 1:32, Release), 2026-11-17/18,
+`test_warp_batch --time 20`: device time per call (CUDA events, one warm-up
+call, mean of 20), thread-per-state kernels against `WarpBatch` with 32 lanes.
+Synthetic states: `--states 256 --n N` (256 physical states, repeated). Fatehi:
+the 8071 cells of `bench/results/fatehi_20261116/datasets/replay-134065-2.bin`
+(Solid-gas-88, 7 radiating species, radiation on in the RHS). Faster side in
+bold.
+
+| Workload | States | RHS (ms) | J (ms) | LU factor (ms) | LU solve (ms) |
+|---|---|---|---|---|---|
+| H2/CO | 1000 | **0.39** / 0.55 | 1.58 / **1.07** | 0.38 / **0.29** | 0.071 / **0.059** |
+| H2/CO | 4000 | **0.73** / 2.11 | **2.46** / 4.23 | **0.73** / 1.12 | **0.13** / 0.25 |
+| H2/CO | 16,000 | **2.63** / 7.69 | **8.81** / 15.5 | 7.10 / **5.04** | **0.92** / 0.98 |
+| GRI 3.0 | 1000 | 1.99 / **1.09** | 9.38 / **6.33** | 3.18 / **1.73** | **0.29** / 0.52 |
+| GRI 3.0 | 4000 | **2.92** / 4.18 | **15.7** / 24.1 | 7.98 / **7.50** | **0.80** / 2.05 |
+| GRI 3.0 | 16,000 | **11.2** / 16.5 | **51.7** / 97.8 | 57.2 / **29.3** | **4.03** / 8.14 |
+| CRECK 114 | 1000 | 7.64 / **4.18** | 47.5 / **30.3** | 18.8 / **10.7** | **0.91** / 3.08 |
+| CRECK 114 | 4000 | **12.3** / 16.1 | **72.2** / 121 | 64.3 / **40.6** | **2.75** / 11.9 |
+| CRECK 114 | 16,000 | **48.3** / 62.7 | **238** / 507 | 334 / **157** | **12.6** / 47.1 |
+| Fatehi 134065-2 | 8071 | **14.0** / 20.5 | **81.7** / 162 | 90.9 / **46.3** | **4.32** / 13.9 |
+
+Lanes: 32 is the fastest group for every operation at 4000 states or more
+on GRI, CRECK 114 and Fatehi, so it is `WarpBatch`'s default (a fixed 32, not
+option C's `auto_lanes`). On H2/CO, 16 lanes is faster than 32 for `J` and the
+factor (12.4 and 3.27 ms at 16,000), and 8 for the RHS (3.55 ms), but the
+thread kernels still win there except for the factor.
+
+What the table says, on this GPU:
+
+- At 1000 states the warp kernels win `J` and the factor everywhere, and the
+  RHS on GRI and CRECK 114: 1000 threads do not fill the GPU, and the warp
+  kernels spread each state over 32 lanes. The solve already loses on GRI
+  and CRECK 114.
+- From 4000 states on, the thread kernels fill the GPU and win the RHS
+  (1.3-2.9x), `J` (1.5-2.1x) and the solve (2-4.3x, except H2/CO at
+  16,000: even). The likely reason (not
+  profiled for these kernels) is the one found for option C: with FP64 at
+  1:32, the per-lane work the warp repeats or leaves idle costs as much as
+  useful work.
+- The LU factor is the exception: the warp factor wins at every size on the
+  larger mechanisms (1.9-2.1x at 16,000 states and on Fatehi). The thread
+  factor grows faster than the batch (H2/CO: 0.73 to 7.10 ms for 4x the
+  states), which points at its memory traffic rather than its arithmetic;
+  not checked.
+
+So on the laptop, replacing all of option A's kernels with `WarpBatch`
+would slow the RHS and the solve, which CVODE calls at every Newton
+iteration, to speed up `J` and the factor, which it calls rarely; only
+`lu_factor` is a clear candidate there.
+
+### On the A30
+
+A30 (sm_80, FP64 at 1:2, node-c-2), Release, job 652679 (2026-11-18), the
+same test and options as the laptop, plus 64,000 states and CRECK 368 and 621
+(1000 and 4000 states); three passes over the whole sweep, minimum of the
+three (the first pass ran up to 1.55x slower on H2/CO, thread and warp alike,
+while the clock rose from idle; passes 2 and 3 agree within a few percent).
+Raw output: `bench/results/warp_a_a30/` (git-ignored). The ctests
+`warp_batch_*` (all five mechanisms) and `rosw_batch_lanes16_*` pass on the
+A30. ms per call, thread / `WarpBatch` with 32 lanes, faster side in bold:
+
+| Workload | States | RHS (ms) | J (ms) | LU factor (ms) | LU solve (ms) |
+|---|---|---|---|---|---|
+| H2/CO | 1000 | 0.167 / **0.040** | 1.15 / **0.148** | 0.217 / **0.064** | 0.054 / **0.023** |
+| H2/CO | 4000 | 0.179 / **0.087** | 1.22 / **0.407** | 0.331 / **0.190** | 0.057 / **0.043** |
+| H2/CO | 16,000 | **0.233** / 0.333 | 1.84 / **1.57** | **0.638** / 0.715 | **0.162** / 0.200 |
+| H2/CO | 64,000 | **0.684** / 1.33 | 6.23 / **6.17** | **1.88** / 2.73 | **0.464** / 0.755 |
+| GRI 3.0 | 1000 | 0.818 / **0.120** | 7.62 / **0.669** | 2.98 / **0.428** | 0.263 / **0.061** |
+| GRI 3.0 | 4000 | 0.847 / **0.293** | 9.04 / **2.23** | 4.36 / **1.24** | 0.660 / **0.246** |
+| GRI 3.0 | 16,000 | 1.16 / **1.09** | 12.6 / **8.87** | 6.61 / **4.90** | **0.819** / 0.921 |
+| GRI 3.0 | 64,000 | **3.62** / 4.40 | 42.4 / **34.4** | 23.0 / **19.8** | **2.50** / 3.47 |
+| CRECK 114 | 1000 | 3.79 / **0.701** | 40.2 / **3.31** | 20.4 / **2.83** | 2.27 / **0.299** |
+| CRECK 114 | 4000 | 4.22 / **2.05** | 45.8 / **11.9** | 33.2 / **8.20** | 2.34 / **0.923** |
+| CRECK 114 | 16,000 | **5.17** / 8.18 | 62.1 / **44.3** | 41.2 / **32.6** | **2.79** / 3.25 |
+| CRECK 114 | 64,000 | **15.7** / 32.9 | 201 / **175** | 186 / **132** | **8.64** / 12.2 |
+| CRECK 368 | 1000 | 23.7 / **6.25** | 338 / **27.8** | 398 / **38.0** | 15.4 / **2.91** |
+| CRECK 368 | 4000 | 24.8 / **17.8** | 387 / **103** | 423 / **127** | 15.7 / **14.4** |
+| CRECK 621 | 1000 | 47.3 / **16.1** | 678 / **55.0** | 1000 / **125** | 29.0 / **5.58** |
+| CRECK 621 | 4000 | **48.4** / 49.5 | 761 / **225** | 1059 / **387** | 29.8 / **27.5** |
+| Fatehi 134065-2 | 8071 | 2.76 / **2.13** | 34.6 / **16.0** | 19.5 / **9.64** | 1.71 / **1.12** |
+
+- The thread kernels are latency-bound up to several thousand states: from
+  1000 to 4000 states their time hardly grows (GRI RHS 0.818 to 0.847 ms,
+  CRECK 114 `J` 40.2 to 45.8 ms). There the warp kernels win every
+  operation, by 2.3-12x at 1000 states (at 4000, CRECK 621's RHS is even).
+- At 16,000 states and more the thread kernels fill the GPU and win the
+  RHS and the solve back: from 16,000 on H2/CO and CRECK 114, at 64,000 on
+  GRI too (its RHS at 16,000 is still even); up to 2.1x on the CRECK 114 RHS
+  at 64,000. `J` and the factor stay faster with the warp on
+  GRI and CRECK 114 at every size (1.15-1.4x at 64,000).
+- Fatehi, the real workload, sits in between: 8071 cells of an 87-species
+  mechanism. `WarpBatch` wins all four operations there: RHS 1.30x, `J`
+  2.17x, factor 2.02x, solve 1.53x.
+- Lanes: 32 is the fastest group for every operation on CRECK 114, 368, 621
+  and Fatehi at 4000 states or more, except the CRECK 114 RHS at 16,000 and
+  64,000 (16 lanes, 4-5% faster, still behind the thread kernel); the
+  default stays 32. H2/CO prefers
+  8 or 16 lanes at 16,000 states and more (with 8 lanes: RHS 0.182 ms,
+  `J` 1.30 ms, ahead of the thread kernels), as it did for option C
+  (`docs/rosenbrock.md`, "Lanes per state").
+
+So on the A30, at the Fatehi batch size, wiring all of `WarpBatch` into
+`cvode_batch` speeds up every kernel option A calls; on much larger batches
+of a mid-size mechanism (CRECK 114 at 16,000 states or more), the RHS and
+the solve would be slower with the warp, while `J` and the factor would
+still gain. The integrated time also depends on how often CVODE calls each
+of them, which these per-call numbers do not measure.
+
+### In `cvode_batch` (2026-11-18)
+
+On these numbers the user chose to wire `WarpBatch` into `cvode_batch`, as
+the default: `CvodeDirectLu::lanes` = 32 (8 and 16 also accepted;
+`test_cvode_batch --lanes`). Then `rhs` calls `WarpBatch::rhs`, `jac`
+writes `J` state-major straight into CVODE's `SUNMatrix_cuSparse` (no
+entry-major scratch, no `entry_to_state_major`), and `SUNLinSol_cuSmokeLU`
+factors and solves with `WarpBatch` (factors state-major, plus `1/u_ii`,
+`n (ns+1)` doubles). `lanes = 0` keeps the thread-per-state path (ctest
+`cvode_batch_thread_ignition_<mech>`); SPGMR always uses `batch_rhs`, since
+`WarpBatch` is built on the LU's pattern and schedule. `WarpBatch` and its
+tables are built at each `cvode_batch` call, as option C builds its own.
+
+The two paths take different step sequences: one step size for the batch,
+and rounding in the RHS moves accept/reject decisions. On the GRI ignition
+reference batch (200 states, laptop, one run each) the warp path took 1595
+steps (106 error-test failures) against 1522 (82), with the same worst
+states and errors within 5% of each other in tolerance units (174 against
+177 on the worst state). The benches report the steps of each.
+
+The integrated comparison against option C and the CPU on the A30 is job
+652698, in `bench/README.md`, "Option A warp-per-state against option C and
+the CPU". On the Fatehi replays `WarpBatch` takes option A from 5.29 s to
+3.78 s (option C at age 20: 3.68 s). On the synthetic batches it wins 27 of
+36 points against the thread kernels, by up to 5× (CRECK 114 at 1000 states).
+The thread kernels stay ahead on CRECK 114 at 16,000 states with chemistry.

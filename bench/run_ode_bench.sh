@@ -11,7 +11,7 @@
 #                          [--batches "cold ignition burning mixed"]
 #                          [--n "200 1000"] [--cpu1 1] [--rtol 1e-7]
 #                          [--spgmr 1] [--nonnegative 1] [--rosw 1]
-#                          [--rosw-age "1 20"] [--gpu-reps 2]
+#                          [--rosw-age "1 20"] [--gpu-reps 2] [--cvode-lanes "32 0"]
 #
 # For each mechanism, batch and size:
 #   1. make_reference builds the batch (docs/reference.md) and integrates it on
@@ -23,7 +23,10 @@
 #   3. test_cvode_batch (the direct LU; with --spgmr 1 also SPGMR, slow) on
 #      those states: the GPU time, and its error against the CPU end states in
 #      tolerance units (same tolerances: an agreement check, not an accuracy
-#      reference).
+#      reference). --cvode-lanes: the direct LU's kernels, once per value
+#      (CvodeDirectLu::lanes): 32 (default) WarpBatch, rows gpu_lu; 0 the
+#      thread-per-state kernels, rows gpu_lu_thread; 8 or 16, rows gpu_lu_l8,
+#      gpu_lu_l16. Before 2026-11-18 the gpu_lu rows were thread-per-state.
 #   4. With --rosw 1 (default), test_rosw_batch (option C, --twin 0) on the
 #      same states: its wall time, the slowest state's accepted steps in the
 #      steps column, and its error against the CPU end states as in 3. With
@@ -52,6 +55,7 @@ nonneg=0
 rosw=1
 rosw_ages="1"
 gpu_reps=1
+cvode_lanes="32"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --mech) mechs="$2"; shift 2 ;;
@@ -64,6 +68,7 @@ while [[ $# -gt 0 ]]; do
     --rosw) rosw="$2"; shift 2 ;;
     --rosw-age) rosw_ages="$2"; shift 2 ;;
     --gpu-reps) gpu_reps="$2"; shift 2 ;;
+    --cvode-lanes) cvode_lanes="$2"; shift 2 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -85,7 +90,6 @@ log="$out/ode_${host}_${stamp}.log"
 tols=(--rtol "$rtol" --atol-Y 1e-12 --atol-T 1e-6)
 if [[ "$nonneg" == 1 ]]; then cpu_c=(); gpu_c=(--nonnegative 1); cstr="Y >= 0"
 else cpu_c=(--unconstrained 1); gpu_c=(); cstr="no Y >= 0 constraint"; fi
-solvers="lu"; [[ "$spgmr" == 1 ]] && solvers="lu spgmr"
 
 {
   echo "# $(date -Iseconds) on $host, rtol $rtol, atol_Y 1e-12, atol_T 1e-6 K, $cstr"
@@ -142,15 +146,21 @@ for mech in $mechs; do
       fi
       for r in $(seq 1 "$gpu_reps"); do
         sfx=""; [[ "$r" -gt 1 ]] && sfx="_r$r"
-        for solver in $solvers; do
-          o=$("$build/test_cvode_batch" "$dir" "$ds" --solver "$solver" --max 1e300 \
-                "${tols[@]}" "${gpu_c[@]}" 2>&1) || { echo "$o" >> "$log"; echo "$mech $batch n=$n: GPU $solver failed" | tee -a "$log"; continue; }
+        for run in $(for l in $cvode_lanes; do echo "lu:$l"; done) \
+                   $([[ "$spgmr" == 1 ]] && echo "spgmr:0"); do
+          solver=${run%%:*}; lanes=${run#*:}
+          name="$solver"
+          if [[ "$solver" == lu ]]; then
+            case "$lanes" in 32) ;; 0) name="lu_thread" ;; *) name="lu_l$lanes" ;; esac
+          fi
+          o=$("$build/test_cvode_batch" "$dir" "$ds" --solver "$solver" --lanes "$lanes" \
+                --max 1e300 "${tols[@]}" "${gpu_c[@]}" 2>&1) || { echo "$o" >> "$log"; echo "$mech $batch n=$n: GPU $name failed" | tee -a "$log"; continue; }
           echo "$o" >> "$log"
           t=$(echo "$o" | grep -oE "[0-9.]+ s wall" | grep -oE "[0-9.]+")
           st=$(echo "$o" | grep -oE "steps [0-9]+" | head -1 | grep -oE "[0-9]+")
           e=$(echo "$o" | awk '$1 == "all" {print $5}')
-          echo "$mech,$batch,$n,gpu_$solver$sfx,,$t,$st,$e" >> "$csv"
-          echo "$mech $batch n=$n: GPU $solver$sfx ${t} s, $st steps, max err ${e} tol units vs CPU"
+          echo "$mech,$batch,$n,gpu_$name$sfx,,$t,$st,$e" >> "$csv"
+          echo "$mech $batch n=$n: GPU $name$sfx ${t} s, $st steps, max err ${e} tol units vs CPU"
         done
         [[ "$rosw" == 1 ]] || continue
         for age in $rosw_ages; do

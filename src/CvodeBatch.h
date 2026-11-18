@@ -49,13 +49,20 @@ struct CvodeStats {
   long constraint_corrections = 0;  // CVodeGetNumConstraintCorrections
 };
 
-// Direct sparse LU for the Newton systems instead of SPGMR (M3.5): J from
-// batch_jacobian into a block-diagonal SUNMatrix_cuSparse with this pattern,
-// M = I - gamma J formed by CVODE, factored and solved by SUNLinSol_cuSmokeLU
-// (SunLinSolLu.h).
+// Direct sparse LU for the Newton systems instead of SPGMR (M3.5): J into a
+// block-diagonal SUNMatrix_cuSparse with this pattern, M = I - gamma J formed
+// by CVODE, factored and solved by SUNLinSol_cuSmokeLU (SunLinSolLu.h).
+// lanes: the kernels of the RHS, J and the LU. 8, 16 or 32 (default): the
+// warp-per-state kernels of WarpBatch (WarpBatch.cuh), with that many lanes
+// per state, everything state-major (docs/layout.md, "Option A
+// warp-per-state"; faster on the A30 at every operation at the Fatehi batch
+// size, docs/cvode_batch.md, "Warp-per-state kernels"). 0: the
+// thread-per-state kernels (batch_rhs, batch_jacobian entry-major +
+// entry_to_state_major, batch_lu_factor / batch_lu_solve).
 struct CvodeDirectLu {
   const SparsePattern* pattern = nullptr;  // host: jacobian_pattern(mt, ThirdBody::Exact)
   const LuScheduleView* lu = nullptr;      // device: LuSchedule(symbolic_lu(*pattern, perm)).view()
+  int lanes = 32;
 };
 
 // Advances n reactors over dt with one CVODE (BDF) on the GPU.
@@ -65,8 +72,10 @@ struct CvodeDirectLu {
 //   direct     the direct sparse LU (the solver to use, M3.5), or nullptr for
 //              matrix-free SPGMR without preconditioner (M3.3: slower on every
 //              test batch with chemistry, kept as the low-memory option for
-//              large mechanisms; docs/cvode_batch.md)
-// Throws std::runtime_error if CVODE fails.
+//              large mechanisms; docs/cvode_batch.md). SPGMR always uses the
+//              thread-per-state batch_rhs.
+// Throws std::runtime_error if CVODE fails, std::invalid_argument if
+// direct->lanes is not 0, 8, 16 or 32 or WarpBatch does not fit.
 CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, double dt, double* y,
                        const double* P, const double* rho, const double* cp,
                        const CvodeTolerances& tol, const CvodeDirectLu* direct);

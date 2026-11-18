@@ -5,7 +5,7 @@
 //
 //   test_cvode_batch <kinetics-folder> <reference> [--rtol R] [--atol-Y A]
 //                    [--atol-T A] [--max E] [--out FILE] [--solver lu|spgmr]
-//                    [--nonnegative 1] [--dgmax G] [--msbp K]
+//                    [--nonnegative 1] [--dgmax G] [--msbp K] [--lanes 0|8|16|32]
 //
 // --solver: lu (default) the direct sparse LU of M3.5 (CvodeDirectLu), on
 // the Jacobian pattern with third bodies exact and its minimum-degree LU;
@@ -13,6 +13,8 @@
 // Y_k >= 0 constraint (off by default, CvodeTolerances). --dgmax and --msbp:
 // redo the linear-solver setup when gamma changes by more than G, or every K
 // steps (CvodeTolerances::dgmax_lsetup, lsetup_frequency; default CVODE's).
+// --lanes: the kernels of the direct LU (CvodeDirectLu::lanes): 8, 16 or 32
+// lanes per state with WarpBatch (default 32), 0 the thread-per-state ones.
 //
 // Default tolerances: CvodeTolerances. Fails if some state's error exceeds
 // --max tolerance units (default 10; CMake passes a limit per batch, since
@@ -42,13 +44,14 @@ int main(int argc, char** argv) {
     std::fprintf(stderr,
                  "usage: %s <kinetics-folder> <reference> [--rtol R] [--atol-Y A] "
                  "[--atol-T A] [--max E] [--out FILE] [--solver lu|spgmr] [--nonnegative 1]\n"
-                 "       [--dgmax G] [--msbp K]\n",
+                 "       [--dgmax G] [--msbp K] [--lanes 0|8|16|32]\n",
                  argv[0]);
     return 2;
   }
   CvodeTolerances tol;
   double max_units = 10.;
   std::string out, solver = "lu";
+  int lanes = CvodeDirectLu{}.lanes;
   for (int i = 3; i + 1 < argc; i += 2) {
     const std::string a = argv[i], v = argv[i + 1];
     if (a == "--rtol")
@@ -69,6 +72,8 @@ int main(int argc, char** argv) {
       tol.dgmax_lsetup = std::atof(v.c_str());
     else if (a == "--msbp")
       tol.lsetup_frequency = std::atoi(v.c_str());
+    else if (a == "--lanes")
+      lanes = std::atoi(v.c_str());
     else {
       std::fprintf(stderr, "unknown option %s\n", a.c_str());
       return 2;
@@ -104,8 +109,11 @@ int main(int argc, char** argv) {
       lu_view = sched->view();
       direct.pattern = &pattern;
       direct.lu = &lu_view;
-      std::printf("cvode_batch: direct sparse LU, nnz(J) %d, nnz(L+U) %d\n", pattern.nnz(),
-                  lu_view.nnz_lu);
+      direct.lanes = lanes;
+      std::printf("cvode_batch: direct sparse LU, nnz(J) %d, nnz(L+U) %d, %s\n", pattern.nnz(),
+                  lu_view.nnz_lu,
+                  lanes == 0 ? "thread-per-state"
+                             : (std::to_string(lanes) + " lanes per state").c_str());
     }
 
     std::vector<double> y = ref.y0;
@@ -135,7 +143,9 @@ int main(int argc, char** argv) {
       res.y1 = y;
       res.tol = t;
       res.integrator = std::string("cuSMOKE cvode_batch (option A, GPU, ")
-                       + (solver == "lu" ? "sparse LU" : "SPGMR")
+                       + (solver == "lu" ? (lanes == 0 ? "sparse LU, thread-per-state"
+                                                       : "sparse LU, warp-per-state")
+                                         : "SPGMR")
                        + (tol.nonnegative ? ", Y >= 0 constraint)" : ")");
       res.steps.assign(res.n, st.steps);  // one step sequence for the whole batch
       write_dataset(out, res);

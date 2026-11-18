@@ -10,6 +10,7 @@
 #include "SunLinSolLu.h"
 #include "LUFactor.cuh"
 #include "LuScheduleView.cuh"
+#include "WarpBatch.cuh"
 #include "cuCommon.cuh"
 #include <cuda_runtime.h>
 #include <nvector/nvector_cuda.h>
@@ -24,8 +25,11 @@ namespace {
 struct LuContent {
   int n;              // states
   LuScheduleView lu;  // the schedule, on the device
-  double* a;          // device, [n * lu.nnz_lu]: factors, entry-major (position p of
-                      // state s at a[p*n + s]: a warp's 32 states share each sector)
+  const WarpBatch* warp;  // nullptr: thread-per-state kernels
+  double* a;          // device, [n * lu.nnz_lu]: factors; thread kernels entry-major
+                      // (position p of state s at a[p*n + s]: a warp's 32 states share
+                      // each sector), WarpBatch state-major (a[s*nnz_lu + p])
+  double* pinv;       // device, [n * lu.n], WarpBatch only: 1/u_ii, state-major
   int* pivot_ok;      // device, [n]: per-state pivot flag of the last setup
   sunindextype last_flag;
   std::vector<int> ok_host;  // [n] host copy of pivot_ok
@@ -57,7 +61,10 @@ int lu_setup(SUNLinearSolver S, SUNMatrix A) {
   const double* M = SUNMatrix_cuSparse_Data(A);
   const std::size_t nnz = SUNMatrix_cuSparse_BlockNNZ(A);
 
-  batch_lu_factor(c->n, c->lu, M, nnz, 1, c->a, 1, c->n, c->pivot_ok);
+  if (c->warp != nullptr)
+    c->warp->lu_factor(c->n, M, c->a, c->pinv, c->pivot_ok);
+  else
+    batch_lu_factor(c->n, c->lu, M, nnz, 1, c->a, 1, c->n, c->pivot_ok);
   if (cudaMemcpy(c->ok_host.data(), c->pivot_ok, c->n * sizeof(int), cudaMemcpyDeviceToHost)
       != cudaSuccess) {
     c->last_flag = SUN_ERR_EXT_FAIL;
@@ -78,8 +85,12 @@ int lu_setup(SUNLinearSolver S, SUNMatrix A) {
 // operation runs after it without a synchronization.
 int lu_solve(SUNLinearSolver S, SUNMatrix, N_Vector x, N_Vector b, sunrealtype) {
   LuContent* c = content(S);
-  batch_lu_solve(c->n, c->lu, c->a, 1, c->n, N_VGetDeviceArrayPointer_Cuda(b),
-                 N_VGetDeviceArrayPointer_Cuda(x));
+  if (c->warp != nullptr)
+    c->warp->lu_solve(c->n, c->a, c->pinv, N_VGetDeviceArrayPointer_Cuda(b),
+                      N_VGetDeviceArrayPointer_Cuda(x));
+  else
+    batch_lu_solve(c->n, c->lu, c->a, 1, c->n, N_VGetDeviceArrayPointer_Cuda(b),
+                   N_VGetDeviceArrayPointer_Cuda(x));
   c->last_flag = SUN_SUCCESS;
   return SUN_SUCCESS;
 }
@@ -94,6 +105,7 @@ SUNErrCode lu_free(SUNLinearSolver S) {
   if (S->content != nullptr) {
     LuContent* c = content(S);
     cuda_free_noexit(c->a);
+    cuda_free_noexit(c->pinv);
     cuda_free_noexit(c->pivot_ok);
     delete c;
     S->content = nullptr;
@@ -104,7 +116,8 @@ SUNErrCode lu_free(SUNLinearSolver S) {
 
 }  // namespace
 
-SUNLinearSolver SUNLinSol_cuSmokeLU(int n, const LuScheduleView& lu, SUNContext ctx) {
+SUNLinearSolver SUNLinSol_cuSmokeLU(int n, const LuScheduleView& lu, SUNContext ctx,
+                                    const WarpBatch* warp) {
   SUNLinearSolver S = SUNLinSolNewEmpty(ctx);
   if (S == nullptr)
     return nullptr;
@@ -117,7 +130,8 @@ SUNLinearSolver SUNLinSol_cuSmokeLU(int n, const LuScheduleView& lu, SUNContext 
   S->ops->lastflag = lu_lastflag;
   S->ops->free = lu_free;
 
-  LuContent* c = new (std::nothrow) LuContent{n, lu, nullptr, nullptr, SUN_SUCCESS, {}};
+  LuContent* c =
+      new (std::nothrow) LuContent{n, lu, warp, nullptr, nullptr, nullptr, SUN_SUCCESS, {}};
   if (c == nullptr) {
     SUNLinSolFreeEmpty(S);
     return nullptr;
@@ -125,7 +139,10 @@ SUNLinearSolver SUNLinSol_cuSmokeLU(int n, const LuScheduleView& lu, SUNContext 
   c->ok_host.resize(n);
   S->content = c;
   if (cudaMalloc(&c->a, static_cast<std::size_t>(n) * lu.nnz_lu * sizeof(double)) != cudaSuccess
-      || cudaMalloc(&c->pivot_ok, static_cast<std::size_t>(n) * sizeof(int)) != cudaSuccess) {
+      || cudaMalloc(&c->pivot_ok, static_cast<std::size_t>(n) * sizeof(int)) != cudaSuccess
+      || (warp != nullptr
+          && cudaMalloc(&c->pinv, static_cast<std::size_t>(n) * lu.n * sizeof(double))
+                 != cudaSuccess)) {
     lu_free(S);
     return nullptr;
   }

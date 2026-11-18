@@ -1,7 +1,8 @@
 #pragma once
 // A SUNLinearSolver for CVODE (option A, M3.5): the Newton systems
 // (I - gamma J) x = b of the whole batch solved directly with the
-// fixed-pattern sparse LU (LUFactor.cuh), one state per thread.
+// fixed-pattern sparse LU (LUFactor.cuh), one state per thread, or with the
+// warp-per-state kernels of WarpBatch (WarpBatch.cuh).
 //
 // Type SUNLINEARSOLVER_DIRECT, so CVODE manages the matrix: it calls the
 // Jacobian function into a block-diagonal SUNMatrix_cuSparse (one block per
@@ -18,9 +19,15 @@
 #include <sundials/sundials_linearsolver.h>
 
 struct LuScheduleView;
+class WarpBatch;
 
 // n states; lu: the schedule of symbolic_lu(pattern, perm) on the device
-// (LuSchedule), for the same pattern as the SUNMatrix. Allocates the factors
-// (n * lu.nnz_lu doubles) and the pivot flags on the device; SUNLinSolFree
-// releases them. Returns nullptr on failure.
-SUNLinearSolver SUNLinSol_cuSmokeLU(int n, const LuScheduleView& lu, SUNContext ctx);
+// (LuSchedule), for the same pattern as the SUNMatrix. warp: nullptr for the
+// thread-per-state kernels (factors entry-major), or a WarpBatch built on the
+// same pattern and schedule, which must outlive the solver (factors
+// state-major, plus the pivot reciprocals). Allocates the factors (n *
+// lu.nnz_lu doubles), the pivot reciprocals (warp only, n * lu.n) and the
+// pivot flags on the device; SUNLinSolFree releases them. Returns nullptr on
+// failure.
+SUNLinearSolver SUNLinSol_cuSmokeLU(int n, const LuScheduleView& lu, SUNContext ctx,
+                                    const WarpBatch* warp = nullptr);

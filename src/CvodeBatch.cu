@@ -4,17 +4,21 @@
 // branch); guide ch. 16 for the CVODE glue. M3.5 adds the direct sparse LU
 // (CvodeDirectLu): a block-CSR SUNMatrix (as test_sundials.cu's direct
 // branch), batch_jacobian as CVODE's Jacobian function, and the solver of
-// SunLinSolLu.h.
+// SunLinSolLu.h. With CvodeDirectLu::lanes > 0 (the default) the RHS, J and
+// the LU run on WarpBatch's warp-per-state kernels (WarpBatch.cuh; wired in at
+// the user's request, 2026-11-18).
 #include "CvodeBatch.h"
 #include "Jacobian.cuh"
 #include "JacobianPattern.h"
 #include "LuScheduleView.cuh"
 #include "Reactor.cuh"
 #include "SunLinSolLu.h"
+#include "WarpBatch.cuh"
 #include "cuCommon.cuh"
 #include <cuda_runtime.h>
 #include <cusparse.h>
 #include <cvode/cvode.h>
+#include <memory>
 #include <nvector/nvector_cuda.h>
 #include <sundials/sundials_context.h>
 #include <sundials/sundials_linearsolver.h>
@@ -51,7 +55,8 @@ struct UserData {
   const double* cp;   // device, [n]
   MechanismView m;
   ThermoView th;
-  double* J_entry = nullptr;  // device, [nnz * n], direct LU only: J entry-major
+  double* J_entry = nullptr;  // device, [nnz * n], direct LU, thread kernels only: J entry-major
+  const WarpBatch* warp = nullptr;  // direct LU with lanes > 0: the warp-per-state kernels
 };
 
 // f(t, y) for CVODE.
@@ -63,7 +68,10 @@ int rhs(sunrealtype t, N_Vector y, N_Vector ydot, void* user) {
 
   //  - batch_rhs (Reactor.cuh) on the default stream, which NVECTOR_CUDA's
   //    vectors use too (no sync is needed: same stream, in order)
-  batch_rhs(t, ud->n, y_d, ydot_d, ud->P, ud->rho, ud->cp, ud->m, ud->th);
+  if (ud->warp != nullptr)
+    ud->warp->rhs(t, ud->n, y_d, ydot_d, ud->P, ud->rho, ud->cp);
+  else
+    batch_rhs(t, ud->n, y_d, ydot_d, ud->P, ud->rho, ud->cp, ud->m, ud->th);
 
   return 0;
 }
@@ -74,10 +82,16 @@ int rhs(sunrealtype t, N_Vector y, N_Vector ydot, void* user) {
 // keeps a copy and forms M = I - gamma J from it. batch_jacobian writes J
 // entry-major into ud->J_entry, several times faster than straight into the
 // state-major matrix (docs/profiling.md, "Option A kernels"), and
-// entry_to_state_major copies it over.
+// entry_to_state_major copies it over. WarpBatch writes it state-major
+// directly, in the same pattern.
 int jac(sunrealtype, N_Vector y, N_Vector, SUNMatrix Jac, void* user, N_Vector, N_Vector,
         N_Vector) {
   const UserData* ud = static_cast<const UserData*>(user);
+  if (ud->warp != nullptr) {
+    ud->warp->jacobian(ud->n, N_VGetDeviceArrayPointer_Cuda(y), ud->P, ud->rho, ud->cp,
+                       SUNMatrix_cuSparse_Data(Jac));
+    return 0;
+  }
   const std::size_t nnz = SUNMatrix_cuSparse_BlockNNZ(Jac);
   batch_jacobian(ud->n, N_VGetDeviceArrayPointer_Cuda(y), ud->P, ud->rho, ud->cp, ud->m, ud->th,
                  SUNMatrix_cuSparse_IndexPointers(Jac), SUNMatrix_cuSparse_IndexValues(Jac),
@@ -161,6 +175,7 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
   SUNLinearSolver ls = nullptr;
   SUNMatrix A = nullptr;            // direct LU only
   cusparseHandle_t cusp = nullptr;  // direct LU only
+  std::unique_ptr<WarpBatch> warp;  // direct LU with lanes > 0
   if (direct == nullptr) {
     // SUNLinSol_SPGMR, no preconditioner; CVodeSetLinearSolver(cv, ls, nullptr).
     ls = not_null(SUNLinSol_SPGMR(y_d, SUN_PREC_NONE, 0, ctx), "SUNLinSol_SPGMR");
@@ -178,8 +193,13 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
     SUN_CHECK(SUNMatrix_cuSparse_SetFixedPattern(A, SUNTRUE));
     std::vector<int> ptr = pat.ptr, idx = pat.idx;  // CopyToDevice takes non-const int*
     SUN_CHECK(SUNMatrix_cuSparse_CopyToDevice(A, nullptr, ptr.data(), idx.data()));
-    CUDA_CHECK(cudaMalloc(&ud.J_entry, sizeof(double) * pat.nnz() * n));
-    ls = not_null(SUNLinSol_cuSmokeLU(n, *direct->lu, ctx), "SUNLinSol_cuSmokeLU");
+    if (direct->lanes != 0) {
+      warp = std::make_unique<WarpBatch>(m, th, pat, *direct->lu, direct->lanes);
+      ud.warp = warp.get();
+    } else {
+      CUDA_CHECK(cudaMalloc(&ud.J_entry, sizeof(double) * pat.nnz() * n));
+    }
+    ls = not_null(SUNLinSol_cuSmokeLU(n, *direct->lu, ctx, ud.warp), "SUNLinSol_cuSmokeLU");
     SUN_CHECK(CVodeSetLinearSolver(cv, ls, A));
     SUN_CHECK(CVodeSetJacFn(cv, jac));
   }

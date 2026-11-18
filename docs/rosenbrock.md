@@ -364,12 +364,16 @@ persistent grid of as many warps as fit on the GPU draws states from an atomic
 counter, so a warp that finishes a state takes the next one, and the
 per-state scratch exists once per resident warp. The method and its decisions
 are the thread kernel's; the RHS, `J` and the LU are shared by the lanes
-(`src/RoswWarpDevice.cuh`); every reduction is an xor butterfly, whose result
-is the same on every lane, so the warp takes every branch together. Layout:
-`docs/layout.md`, "Per-state work of option C".
+(`src/WarpStateDevice.cuh`, renamed from `RoswWarpDevice.cuh` on 2026-11-17
+when option A's warp kernels started using it); every reduction is an xor
+butterfly, whose result is the same on every lane, so the warp takes every
+branch together. Since 2026-11-17 a state can also take a group of 8 or 16
+lanes instead of the whole warp (`RoswBatchOptions::lanes_per_state`,
+`--lanes` in the test; "Lanes per state" below). Layout: `docs/layout.md`,
+"Per-state work of option C".
 
 What the lanes share, and the tables built once per call on the host
-(`build_warp_tables`, `WarpTables`) that let them:
+(`WarpStateTables`, `src/WarpStateTables.cuh`) that let them:
 
 | Part | Lanes take | Tables |
 |---|---|---|
@@ -467,6 +471,66 @@ option A and 4.1 s for the CPU on 16 threads (`docs/snapshot.md`, job
 650648): option C is now ahead of option A on the real workload, with the
 caveat of the noise above (option A's times are from another job, second of
 two runs).
+
+The side-by-side runs came on 2026-11-18, in `bench/README.md`: job 652698
+for Fatehi and the synthetic batches up to CRECK 114, and job 652729 for
+CRECK 368 and 621. Option C at age 20 and option A on `WarpBatch` tie on
+Fatehi (3.68 against 3.78 s for six halves). C is ahead on 30 of 36
+synthetic points and 18 of 20 large-mechanism points. Age 20 against age 1:
+- **Fatehi:** age 20 is 22% faster (3.68 against 4.72 s).
+- **CRECK 368 and 621:** no difference (within 6%), because the LU factor,
+  not `J`, dominates there.
+- **H2/CO ignition at 16,000 states:** age 20 is much worse (10.4 against
+  4.3 s).
+
+`RoswBatchOptions::jacobian_age` still defaults to 1. The A30 trace (job
+652750, `docs/profiling.md`) shows that `rosw_batch`'s wall time includes
+15 to 186 ms of CUDA lazy module loading per process.
+
+### Lanes per state (2026-11-17)
+
+On the A30, H2/CO at 16,000 states ran slower with a warp per state than with
+a thread per state (5.83 against 4.40 s, `bench/README.md`): 62 reactions
+leave about 2 per lane, while the per-state parts that do not split (the
+LU's row loop, the solve's column loop, the step control) cost the same. So
+a state can take a group of 8 or 16 lanes of a warp instead of all 32
+(`RoswBatchOptions::lanes_per_state`, `--lanes`; the device functions take a
+`warp_state::Lanes<G>`, `src/WarpStateDevice.cuh`): with 8, four states share
+a warp. Every variant takes the twin's steps exactly (+0.00% on all eight H2/CO and
+GRI ctest batches with 8 and 16 lanes).
+
+Laptop (GTX 1650 Ti Max-Q, sm_75, Release, one run each, wall time with
+transfers; `test_rosw_batch --twin 0`); synthetic batches of
+`bench/results/ode_data_*` at the default tolerances (rtol 1e-7), Fatehi
+134065-2 (`bench/results/fatehi_20261116/datasets/replay-134065-2.bin`, 8071
+cells, Solid-gas-88) at the run's (rtol 1.19e-5, atol 1e-10):
+
+| Workload | Thread | 8 lanes | 16 lanes | 32 lanes |
+|---|---|---|---|---|
+| H2/CO ignition, 4000 | **6.82 s** | 7.10 s | 8.47 s | 11.1 s |
+| H2/CO burning, 4000 | 2.40 s | 1.81 s | **1.77 s** | 2.44 s |
+| H2/CO ignition, 16,000 | **27.0 s** | 27.1 s | 32.9 s | 44.2 s |
+| H2/CO burning, 16,000 | 9.34 s | **6.62 s** | 6.82 s | 9.49 s |
+| GRI ignition, 4000 | 29.1 s | 16.0 s | 17.7 s | **10.9 s** |
+| GRI burning, 4000 | 29.0 s | 24.4 s | 28.1 s | **17.8 s** |
+| GRI ignition, 16,000 | 107 s | 60.9 s | 72.2 s | **42.1 s** |
+| GRI burning, 16,000 | 106 s | 93.1 s | 112 s | **70.8 s** |
+| Fatehi 134065-2, age 1 | 8.30 s | 34.2 s | 15.3 s | **7.83 s** |
+| Fatehi 134065-2, age 20 | **5.12 s** | 21.6 s | 10.5 s | 5.23 s |
+
+- **The fastest group follows the reactions per lane.** H2/CO (62
+  reactions) is fastest with 8 lanes (up to 1.6× over 32), GRI (325) and
+  Solid-gas-88 (1328) with 32 (8 lanes is 4.4× slower on Fatehi). 16 lanes is
+  never clearly the fastest; on GRI it is slower than 8 (the 8- and 16-lane
+  kernels use 202 registers, the 32-lane one 187).
+- **The default** (`lanes_per_state = 0`) is therefore `warp_state::auto_lanes`:
+  8 lanes below 128 reactions, else 32. It is the fastest variant on 6 of the
+  10 rows above and at most 4.1% behind the fastest on the other four (H2/CO
+  ignition at 4000 states, against the thread kernel). The cut at 128 rests
+  on one measured mechanism below it (H2/CO) and two above; the A30 may move
+  it.
+- Registers (cuobjdump, sm_75): `rosw_warp_kernel<32>` 187, `<16>` and `<8>`
+  202, no stack.
 
 ### What did not pay
 

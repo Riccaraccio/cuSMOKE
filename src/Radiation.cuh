@@ -4,19 +4,24 @@
 #include "Radiation.h"
 #include "ThermoView.cuh"
 
+// kP [1/m] at T [K], P [Pa] from Y (y[k], stride 1) and invMWmix = sum_k
+// min(Y_k, 1) / MW_k, for a caller that has that sum already: the
+// warp-per-state RHS (WarpStateDevice.cuh) takes it from warp_state_setup,
+// where the lanes share it, instead of one lane summing all ns species. Y_k is
+// bounded by min(Y_k, 1) as in the RHS; on the RHS's own clipped copy (the
+// overload below) that leaves every Y_k as it is.
 __device__ inline double kPlanckMix(const double T, const double P, const double* y,
-                                    const Radiation& rv, const ThermoView& th) {
+                                    const double invMWmix, const Radiation& rv,
+                                    const ThermoView& th) {
   const double invT = 1. / T;
 
   // Calculate mole fractions
   double xr[11];
-  const int ns = th.ns;
-  const double invMWmix = inv_mw_mix(y, 1, th, ns);
 
   for (int s = 0; s < 11; ++s) {
     const int i = rv.index[s];
     if (i >= 0)
-      xr[s] = y[i] / (th.MW[i] * invMWmix);
+      xr[s] = fmin(y[i], 1.0) / (th.MW[i] * invMWmix);
     else
       xr[s] = 0.;
   }
@@ -418,4 +423,12 @@ __device__ inline double kPlanckMix(const double T, const double P, const double
                          * (P / 1.e5);  // [1/m]
 
   return kPlanck;
+}
+
+// kP from Y alone (y[k], stride 1, already clipped by min(Y_k, 1)): the sum
+// 1/MW_mix over every species, then the overload above. device_batch_reactor_rhs
+// calls this one on its clipped copy of Y.
+__device__ inline double kPlanckMix(const double T, const double P, const double* y,
+                                    const Radiation& rv, const ThermoView& th) {
+  return kPlanckMix(T, P, y, inv_mw_mix(y, 1, th, th.ns), rv, th);
 }
