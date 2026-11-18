@@ -492,7 +492,7 @@ kernel FP64-bound here, not much faster.
 ## Option C, warp-per-state, Solid-gas-88, GTX 1650 Ti, 2026-11-17
 
 `rosw_warp_kernel` (`src/RoswBatch.cu`, device functions in
-`src/RoswWarpDevice.cuh`) on the first 1024 cells of the Fatehi half
+`src/RoswWarpDevice.cuh`, now `src/WarpStateDevice.cuh`) on the first 1024 cells of the Fatehi half
 134065-2 (Solid-gas-88, ns 87; rtol 1.19e-5, atol 1e-10, jacobian age 1).
 Nsight Compute 2024.3.2, `-lineinfo` build, one launch, base clocks:
 
@@ -533,3 +533,34 @@ lanes repeat one computation (divisions, reductions) or split over branches.
 The LU factor is now the largest part: its eliminations are sequential within
 a row (one `__syncwarp` each). Still open: level scheduling of the rows
 (independent rows on different lanes), and the profile on the A30.
+
+## Options A and C on the A30, Nsight Systems, 2026-11-18
+
+On the A30 there are no counters (`ERR_NVGPUCTRPERM`), so this is a CUDA
+trace only. Job 652750 is in `bench/README.md`, "Nsight Systems on the A30:
+fixed costs and launch shapes", with the data in
+`bench/results/nsys_c_652750/`. It found three things:
+
+- **CUDA's lazy module loading costs 15 to 186 ms per process.** For option
+  C it lands at `warp_launch`'s occupancy query, inside `rosw_batch`'s timed
+  region. For A it lands at the first launch. On H2/CO cold at 4000 states,
+  C's kernel takes 2.5 ms of a 152 ms wall time. A solver that stays in one
+  process pays it once. The benchmarks pay it on every run, so short runs
+  need `CUDA_MODULE_LOADING=EAGER` or a warm-up call before they can be
+  compared.
+- **Option C runs 5 to 8 warps per SM, out of 64.** At 186 registers, the
+  4-warp blocks fit two per SM: 8 warps, where the register file would hold
+  10. At 368 and 621 species, shared memory limits it first: 8(6 ns + 3)
+  bytes per state against 164 KB, which gives 8 warps on CRECK 368 and 5 on
+  CRECK 621. Whether this limits speed needs stall counters, which only the
+  laptop gives, and its FP64 is 1:32.
+- **In option A, SUNDIALS' `scaleAddIKernelBCSR` takes 13 to 16% of the GPU
+  time**, 4.5 to 5.8 ms per setup on Fatehi. That is half the cost of
+  `lu_factor_warp_kernel` (10 to 11 ms), only to form `I - gamma J`. The
+  rest: RHS 28 to 33%, factor 27 to 34%, solve 12 to 16%, Jacobian 5 to 6%,
+  CVODE's vector kernels about 4%.
+
+Open (the kernels are the user's): assembling `I - gamma J` inside the
+factor, as `assemble_lu` does for the thread kernels; fewer registers
+(`__launch_bounds__`), or one-warp blocks, `ROSW_WARPS_PER_BLOCK=1`, for 10
+warps; level scheduling of the LU rows (above).

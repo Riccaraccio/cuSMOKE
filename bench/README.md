@@ -630,3 +630,279 @@ What it shows:
 - **Jacobian age 20 pays only where reuse works:** the mixed batches
   (GRI 16,000: 2.50 to 1.69 s) and CRECK 114 at 1000; on the ignition and
   burning batches it is within the noise or slower, as on the laptop.
+
+## Option A warp-per-state against option C and the CPU, A30 (2026-11-18)
+
+The run that decides the default option. Job 652698 on node-c-2: NVIDIA A30
+(driver 565.57.01) against the AMD EPYC 9684X on 16 threads, Release. The
+binaries are commit 6e17e53 plus the uncommitted tree of 2026-11-18. In that
+tree option A runs `WarpBatch` (32 lanes, `gpu_lu`) or the thread-per-state
+kernels (`--cvode-lanes 0`, `gpu_lu_thread`), and option C picks its lanes
+automatically (8 on H2/CO, 32 on GRI and CRECK 114). Every GPU run was
+repeated three times and the tables give the fastest; the CPU ran once on the
+synthetic batches and twice on the Fatehi data. Script: `ode_ab.sge` (on the
+cluster in `gpu/ode-ab/`). Raw outputs are in `bench/results/ode_ab_652698/`
+(git-ignored), with the Fatehi CSV cleaned in `fatehi_652698_clean.csv`:
+`grep` in the job picked up a `-n` alias from `~/.bashrc`.
+
+### Fatehi replays (Solid-gas-88)
+
+These are the six replay halves of steps 134064 to 134066 from the 2026-11-16
+dump (`docs/snapshot.md`), run at the run's tolerances (rtol 1.19e-5, atol
+1e-10). The CPU column is CVODE with `Y >= 0`, the CPU's best setup. Steps
+mean option A's batch steps and option C's slowest state. Errors are the
+maximum against the CPU end states, in tolerance units.
+
+| Replay | CPU, 16 threads | A warp | A thread | C, age 1 | C, age 20 | Steps A, C | Error A, C |
+|---|---|---|---|---|---|---|---|
+| 134064, half 1 | 1.42 s | 0.559 s | 0.748 s | 0.345 s | 0.286 s | 43, 52 | 338, 150 |
+| 134064, half 2 | 2.72 s | 0.707 s | 1.08 s | 1.31 s | 0.997 s | 81, 79 | 38, 37 |
+| 134065, half 1 | 1.45 s | 0.518 s | 0.668 s | 0.323 s | 0.273 s | 38, 35 | 120, 118 |
+| 134065, half 2 | 2.71 s | 0.811 s | 1.10 s | 1.30 s | 1.04 s | 81, 80 | 34, 33 |
+| 134066, half 1 | 1.43 s | 0.453 s | 0.697 s | 0.323 s | 0.225 s | 40, 33 | 117, 121 |
+| 134066, half 2 | 2.53 s | 0.733 s | 0.993 s | 1.11 s | 0.856 s | 73, 66 | 152, 27 |
+| **Sum** | **12.25 s** | **3.78 s** | **5.29 s** | **4.72 s** | **3.68 s** | | |
+
+The GPU times scatter widely from run to run: the three repetitions of one
+method differ by up to 2× (one A warp run took 7.2 s against 0.45 s), with
+nothing else running on the GPU. Summing the medians instead of the minima
+gives 4.00 s for A warp and 3.98 s for C at age 20.
+
+### Synthetic batches
+
+These are the batches of job 652439 above. The last two columns are ratios:
+in "A warp / C", a value below 1 means A beats C, comparing against C at its
+better age; in "Best GPU / CPU", a value below 1 means the GPU wins.
+
+| Mechanism | Batch | n | Best CPU | A warp (steps) | A thread | C, age 1 (steps) | C, age 20 | A warp / C (better age) | Best GPU / CPU |
+|---|---|---|---|---|---|---|---|---|---|
+| H2/CO | cold | 1,000 | 0.004 s | 0.075 s (4) | 0.151 s | 0.071 s (1) | 0.156 s | 1.1 | 18 |
+| H2/CO | cold | 4,000 | 0.012 s | 0.065 s (4) | 0.066 s | 0.057 s (1) | 0.052 s | 1.2 | 4.3 |
+| H2/CO | cold | 16,000 | 0.046 s | 0.044 s (4) | 0.095 s | 0.034 s (1) | 0.022 s | 2 | 0.48 |
+| H2/CO | ignition | 1,000 | 0.17 s | 0.879 s (2,406) | 1.6 s | 0.843 s (1,098) | 0.811 s | 1.1 | 4.8 |
+| H2/CO | ignition | 4,000 | 0.668 s | 1.18 s (2,268) | 1.93 s | 1.44 s (1,098) | 2.63 s | 0.82 | 1.8 |
+| H2/CO | ignition | 16,000 | 2.67 s | 3.64 s (2,365) | 3.23 s | 4.29 s (1,098) | 10.4 s | 0.85 | 1.2 |
+| H2/CO | burning | 1,000 | 0.073 s | 0.471 s (565) | 0.654 s | 0.439 s (443) | 0.579 s | 1.1 | 6 |
+| H2/CO | burning | 4,000 | 0.251 s | 0.705 s (549) | 1.04 s | 0.63 s (443) | 0.947 s | 1.1 | 2.5 |
+| H2/CO | burning | 16,000 | 0.991 s | 0.92 s (585) | 0.85 s | 1.43 s (443) | 2.83 s | 0.65 | 0.86 |
+| H2/CO | mixed | 1,000 | 0.006 s | 0.307 s (807) | 0.583 s | 0.396 s (1,000) | 0.283 s | 1.1 | 47 |
+| H2/CO | mixed | 4,000 | 0.02 s | 0.509 s (800) | 0.737 s | 0.335 s (975) | 0.32 s | 1.6 | 16 |
+| H2/CO | mixed | 16,000 | 0.072 s | 2.02 s (1,385) | 1.64 s | 0.522 s (1,074) | 0.332 s | 6.1 | 4.6 |
+| GRI 3.0 | cold | 1,000 | 0.021 s | 0.019 s (3) | 0.051 s | 0.024 s (1) | 0.019 s | 1 | 0.9 |
+| GRI 3.0 | cold | 4,000 | 0.08 s | 0.096 s (3) | 0.071 s | 0.025 s (1) | 0.031 s | 3.8 | 0.31 |
+| GRI 3.0 | cold | 16,000 | 0.315 s | 0.088 s (3) | 0.111 s | 0.059 s (1) | 0.061 s | 1.5 | 0.19 |
+| GRI 3.0 | ignition | 1,000 | 0.232 s | 1.22 s (1,630) | 5.11 s | 0.889 s (895) | 0.842 s | 1.5 | 3.6 |
+| GRI 3.0 | ignition | 4,000 | 0.895 s | 2.6 s (1,396) | 6.25 s | 2.22 s (895) | 2.37 s | 1.2 | 2.5 |
+| GRI 3.0 | ignition | 16,000 | 3.57 s | 8.97 s (1,627) | 8.91 s | 7.32 s (895) | 8.23 s | 1.2 | 2 |
+| GRI 3.0 | burning | 1,000 | 0.383 s | 1.56 s (2,061) | 6.69 s | 1.06 s (846) | 1.03 s | 1.5 | 2.7 |
+| GRI 3.0 | burning | 4,000 | 1.51 s | 3.36 s (2,072) | 7.88 s | 3.24 s (846) | 3.33 s | 1 | 2.1 |
+| GRI 3.0 | burning | 16,000 | 6.05 s | 11.3 s (1,997) | 12.4 s | 11.8 s (846) | 12.3 s | 0.96 | 1.9 |
+| GRI 3.0 | mixed | 1,000 | 0.027 s | 0.108 s (128) | 0.453 s | 0.369 s (467) | 0.267 s | 0.4 | 4 |
+| GRI 3.0 | mixed | 4,000 | 0.092 s | 0.826 s (487) | 2 s | 0.58 s (716) | 0.493 s | 1.7 | 5.4 |
+| GRI 3.0 | mixed | 16,000 | 0.342 s | 5.9 s (1,037) | 5.87 s | 0.74 s (882) | 0.647 s | 9.1 | 1.9 |
+| CRECK 114 | cold | 1,000 | 0.309 s | 0.044 s (3) | 0.181 s | 0.029 s (1) | 0.026 s | 1.7 | 0.084 |
+| CRECK 114 | cold | 4,000 | 1.23 s | 0.092 s (3) | 0.214 s | 0.094 s (1) | 0.081 s | 1.1 | 0.066 |
+| CRECK 114 | cold | 16,000 | 4.88 s | 0.309 s (3) | 0.58 s | 0.271 s (1) | 0.33 s | 1.1 | 0.055 |
+| CRECK 114 | ignition | 1,000 | 2.2 s | 5.82 s (2,101) | 30.4 s | 3.85 s (852) | 3.68 s | 1.6 | 1.7 |
+| CRECK 114 | ignition | 4,000 | 8.41 s | 15.8 s (2,100) | 39.8 s | 9.04 s (852) | 9 s | 1.8 | 1.1 |
+| CRECK 114 | ignition | 16,000 | 33.6 s | 56.6 s (2,107) | 49.8 s | 29.9 s (852) | 30.9 s | 1.9 | 0.89 |
+| CRECK 114 | burning | 1,000 | 3.3 s | 7.52 s (2,752) | 37.9 s | 4.35 s (826) | 4.14 s | 1.8 | 1.3 |
+| CRECK 114 | burning | 4,000 | 12.9 s | 21.3 s (3,005) | 49 s | 13.6 s (826) | 13.5 s | 1.6 | 1 |
+| CRECK 114 | burning | 16,000 | 51.7 s | 77.8 s (2,794) | 64.5 s | 50.3 s (826) | 49.9 s | 1.6 | 0.97 |
+| CRECK 114 | mixed | 1,000 | 0.373 s | 0.849 s (286) | 4.49 s | 1.46 s (450) | 1.2 s | 0.71 | 2.3 |
+| CRECK 114 | mixed | 4,000 | 1.34 s | 4.89 s (685) | 11.3 s | 2.21 s (650) | 1.88 s | 2.6 | 1.4 |
+| CRECK 114 | mixed | 16,000 | 5.16 s | 35.3 s (1,309) | 29.6 s | 2.97 s (830) | 2.9 s | 12 | 0.56 |
+
+What it shows:
+
+- **On the Fatehi workload, option A with `WarpBatch` and option C at age 20
+  tie**: 3.78 s against 3.68 s for the three steps, 3.2 to 3.3 times faster
+  than 16 EPYC threads. The two options trade wins by half step. C is ahead
+  on the easy first halves (0.23 to 0.29 s against 0.45 to 0.56 s), where
+  its states finish in a few steps. A is ahead on the hard second halves
+  (0.71 to 0.81 s against 0.86 to 1.04 s), where the whole batch shares 73 to
+  81 steps and the slowest states need 66 to 80 anyway. C's errors against
+  the CPU are equal or smaller (27 against 152 on 134066, half 2).
+- **On the Fatehi data, `WarpBatch` gained 1.4× over the thread kernels in
+  option A** (5.29 → 3.78 s). That moved A from 1.4× behind C at age 20 to
+  level with it.
+- **On the synthetic batches, option C is ahead on 30 of 36 points.** A warp
+  wins on CRECK 114 mixed at 1000 states, GRI mixed at 1000, GRI burning at
+  16,000, and H2/CO ignition at 4000 and 16,000 and burning at 16,000. A's
+  shared step size still costs it most on the mixed batches: CRECK 114 at
+  16,000 takes 35 s with A against 2.9 s with C.
+- **`WarpBatch` beats the thread kernels on 27 of 36 synthetic points.** The
+  gain is largest where there are few states for many species: CRECK 114
+  ignition and burning at 1000 states run 5× faster (30.4 → 5.8 s), and at
+  4000, 2.3 to 2.5× faster. The thread kernels stay ahead on CRECK 114 at
+  16,000 states, with chemistry by 10 to 20% (ignition 49.8 against 56.6 s),
+  and with H2/CO at 16,000. This is what the per-call sweep predicted
+  (`docs/cvode_batch.md`, "On the A30").
+- **The GPU beats the CPU on 11 of 36 synthetic points**: every GRI 3.0 and
+  CRECK 114 cold batch, H2/CO cold at 16,000, CRECK
+  114 at 16,000 states (ignition, burning and mixed, all with C), and H2/CO
+  burning at 16,000.
+- **Jacobian age 20 does not win everywhere.** It is better on the Fatehi
+  data (3.68 against 4.72 s) and on the mixed batches. It is much worse on
+  H2/CO ignition at 16,000 states (10.4 against 4.3 s at age 1).
+- **Run-to-run noise on node-c-2 is still there.** For example, C at age 1 on
+  GRI mixed at 16,000 took 6.96, 0.763 and 0.740 s. Compare jobs only through
+  minima of several runs.
+
+## Options A and C on CRECK 368 and 621, A30 (2026-11-18)
+
+Job 652729 ran on node-c-2 (A30, driver 565.57.01, Release, sm_80), on the
+same build as job 652698. It ran GPU only:
+
+- **Option A:** `test_cvode_batch --solver lu --lanes 32`.
+- **Option C:** `test_rosw_batch --twin 0`, at Jacobian age 1 and 20.
+
+Each method ran twice, and the table takes the faster run. The tolerances
+are those of `run_ode_bench.sh` (rtol 1e-7, atol_Y 1e-12, atol_T 1e-6). The
+datasets and the CPU times come from the 2026-11-05 jobs on the same node
+(`ode_node-c-2_20261105-1826.csv`, `-2030.csv`), which used the same RHS:
+
+- **Best CPU:** 16 threads of serial CVODE, dense, with a difference-quotient
+  Jacobian, the faster of with and without Y >= 0.
+- **A thread, 11-05:** option A on the thread kernels as of that day,
+  repeated here for reference only. It was not rerun.
+
+CRECK 621 at 16,000 states was not run. A would need about 24 GB, and no
+dataset exists. The peak GPU memory was 13.8 GB, for A on CRECK 368 at
+16,000. The data are in `bench/results/ode_large_652729/` (git-ignored),
+together with `table.md`.
+
+| Mechanism | n | Batch | Best CPU | A thread, 11-05 | A warp (steps) | C age 1 (max steps) | C age 20 | A warp / best C | Best GPU / CPU |
+|---|---|---|---|---|---|---|---|---|---|
+| CRECK 368 | 1,000 | cold | 3.68 s | 1.85 s | 0.50 s (3) | 0.32 s (1) | 0.28 s | 1.79 | 13.2 |
+| CRECK 368 | 1,000 | ignition | 19.7 s | 247 s | 40.1 s (1805) | 31.0 s (698) | 31.4 s | 1.29 | 0.63 |
+| CRECK 368 | 1,000 | burning | 29.9 s | 341 s | 57.1 s (2709) | 41.1 s (676) | 39.2 s | 1.46 | 0.76 |
+| CRECK 368 | 1,000 | mixed | 4.22 s | 26.5 s | 4.75 s (190) | 8.81 s (369) | 7.99 s | 0.59 | 0.89 |
+| CRECK 368 | 4,000 | cold | 14.6 s | 2.05 s | 0.81 s (3) | 0.60 s (1) | 0.79 s | 1.35 | 24.2 |
+| CRECK 368 | 4,000 | ignition | 75.6 s | 242 s | 147 s (1853) | 81.2 s (698) | 82.5 s | 1.81 | 0.93 |
+| CRECK 368 | 4,000 | burning | 117 s | 414 s | 201 s (2655) | 131 s (676) | 127 s | 1.59 | 0.92 |
+| CRECK 368 | 4,000 | mixed | 15.4 s | 90.1 s | 47.0 s (580) | 13.4 s (533) | 12.7 s | 3.69 | 1.21 |
+| CRECK 368 | 16,000 | cold | 58.1 s | 3.16 s | 3.27 s (3) | 2.60 s (1) | 2.61 s | 1.26 | 22.4 |
+| CRECK 368 | 16,000 | ignition | 301 s | 426 s | 529 s (1974) | 286 s (698) | 286 s | 1.85 | 1.05 |
+| CRECK 368 | 16,000 | burning | 463 s | 595 s | 710 s (2767) | 489 s (676) | 469 s | 1.51 | 0.99 |
+| CRECK 368 | 16,000 | mixed | 60.3 s | 286 s | 380 s (1219) | 19.7 s (680) | 18.6 s | 20.4 | 3.24 |
+| CRECK 621 | 1,000 | cold | 11.1 s | 4.15 s | 0.62 s (3) | 0.44 s (1) | 0.47 s | 1.41 | 25.1 |
+| CRECK 621 | 1,000 | ignition | 61.3 s | 502 s | 93.2 s (1706) | 65.9 s (645) | 66.7 s | 1.41 | 0.93 |
+| CRECK 621 | 1,000 | burning | 91.6 s | 683 s | 144 s (2654) | 98.3 s (626) | 95.2 s | 1.51 | 0.96 |
+| CRECK 621 | 1,000 | mixed | 12.8 s | 62.4 s | 12.3 s (211) | 16.9 s (338) | 15.6 s | 0.78 | 1.04 |
+| CRECK 621 | 4,000 | cold | 44.4 s | 4.57 s | 2.07 s (3) | 1.78 s (1) | 1.72 s | 1.21 | 25.8 |
+| CRECK 621 | 4,000 | ignition | 235 s | 553 s | 338 s (1805) | 198 s (645) | 202 s | 1.71 | 1.19 |
+| CRECK 621 | 4,000 | burning | 356 s | 800 s | 478 s (2446) | 324 s (626) | 319 s | 1.50 | 1.12 |
+| CRECK 621 | 4,000 | mixed | 47.2 s | 162 s | 98.7 s (486) | 26.8 s (489) | 26.8 s | 3.68 | 1.76 |
+
+What it shows:
+
+- **Option C is ahead of A on 18 of 20 points.** It is 1.2 to 1.9 times
+  faster on cold, ignition and burning, and 3.7 to 20 times faster on the
+  mixed batches at 4000 states and above. A wins only on the mixed batches
+  at 1000 states (0.59 and 0.78).
+- **At this size, the Jacobian age does not matter.** Age 20 and age 1 are
+  within 6% of each other everywhere, inside the node's noise. Age 20 is
+  slightly ahead on burning (469 against 489 s on CRECK 368 at 16,000).
+  Reusing `J` saves only its evaluation: `I - gamma J` is still factored at
+  every attempt, and at 37,000 to 71,000 LU entries the factor dominates.
+- **Against 16 EPYC threads, the GPU wins clearly only on cold and mixed.**
+  Cold runs 13 to 26 times faster, in one step. Mixed runs 1.2 to 3.2 times
+  faster at 4000 states and above. Ignition and burning are a tie at best
+  (0.63 to 1.19), even though the CPU runs dense LU with a difference-quotient
+  Jacobian on 369 and 622 unknowns.
+- **`WarpBatch` helps option A at 1000 and 4000 states, not at 16,000.**
+  Against the 11-05 thread kernels, ignition at 1000 drops from 247 to 40 s.
+  At 16,000, A warp is slower than they were (529 against 426 s on ignition,
+  380 against 286 s on mixed). This repeats the CRECK 114 finding of job
+  652698, with the caveat that the 11-05 times come from another day and
+  build.
+- **The errors against the CPU are of the same order for every GPU method**,
+  and as large as on 11-05: 9e3 to 1.7e4 tolerance units on ignition and
+  burning. C is about 1.1 times A there, and up to 6 times A on the mixed
+  batches. No run failed.
+- **Noise:** the median ratio between the two runs is 1.03. The largest
+  ratios are all on cold batches, where a run takes a second or two: 3.8 for
+  C at age 20 on CRECK 621 at 4000 (1.72 against 6.50 s), and 2.7 for A and
+  for C at age 1 on CRECK 368 at 1000. Part of a short run is fixed cost (job
+  652750 below).
+
+## Nsight Systems on the A30: fixed costs and launch shapes (2026-11-18)
+
+Job 652750 used the Nsight Systems of CUDA 12.6 with `--trace=cuda`
+(the A30 refuses counters, so ncu cannot run there). It ran right after
+job 652729, on node-c-2, with the same build. The log is in
+`bench/results/nsys_c_652750/`. The `sqlite/` subdirectory holds the four
+traces read for the timeline.
+
+A script bug: `prof` reused the global `r` as its report loop variable. As
+a result, the report files of C at age 1 and A on the Fatehi runs are named
+`…-rcuda_api_sum`, and the second repetition overwrote the first. The
+statistics were printed to the log before each overwrite, so every number
+below is from the log.
+
+**Fatehi, step 134065, run's tolerances.** All times are in seconds:
+
+| Half | Method | Wall | Kernels | Copies | Rest |
+|---|---|---|---|---|---|
+| 1 | C age 20 | 0.376, 0.336 | 0.304, 0.280 | 0.007 | 0.065, 0.049 |
+| 1 | C age 1 | 0.435, 0.402 | 0.351, 0.335 | 0.007 | 0.077, 0.060 |
+| 1 | A warp | 0.693, 0.534 | 0.453, 0.433 | 0.024 | 0.22, 0.08 |
+| 2 | C age 20 | 1.103, 1.001 | 1.022, 0.976 | 0.007 | 0.074, 0.018 |
+| 2 | C age 1 | 1.621, 1.452 | 1.309, 1.319 | 0.007 | 0.305, 0.126 |
+| 2 | A warp | 1.174, 0.825 | 0.698, 0.683 | 0.028 | 0.45, 0.11 |
+
+- **Option C's "rest" is mostly CUDA's lazy module loading.** In the four
+  traces read (`sqlite/`), the CUDA API timeline shows one gap of 15 to
+  186 ms per call, after the uploads of
+  `rosw_batch` and before `WarpStateTables`. That gap is `warp_launch`'s
+  `cudaOccupancyMaxActiveBlocksPerMultiprocessor`. It is the first use of
+  `rosw_warp_kernel`, so CUDA 12 loads the module there (the cubin is
+  sm_80, so there is no JIT). The other runs' rest, up to 0.31 s for C at
+  age 1 on half 2, was not traced apart. The gap varies from run to run: 147 ms on H2/CO
+  cold at 4000, whose kernel takes 2.5 ms of a 152 ms wall time, and 15 ms
+  on a Fatehi half. Everything else in `rosw_batch` takes about 4 ms:
+  allocations, the tables, the copies of the state.
+- A probably pays the same cost at its first kernel launch: the longest
+  `cudaLaunchKernel` takes 28 to 95 ms. Its remaining host time is the synchronous copies and
+  synchronizations of CVODE.
+- **This is a cost per process, not per call.** A solver that calls the
+  chemistry at every time step pays it once. The benchmarks start a process
+  per run, so it inflates the small cases: H2/CO and GRI at 1000 states, the
+  easy Fatehi halves, and the first of the repeated runs.
+  `CUDA_MODULE_LOADING=EAGER`, or a warm-up call, would move it out of the
+  timed region.
+- **Option A on `WarpBatch`, per kernel** (half 2, 81 steps, 18 setups, 2
+  Jacobians):
+
+  | Kernel | Share of A's GPU time | Per call |
+  |---|---|---|
+  | `rhs_warp_kernel` | 33% | 2.2 ms |
+  | `lu_factor_warp_kernel` | 27% | 10 ms |
+  | `lu_solve_warp_kernel` | 16% | 1.1 ms |
+  | SUNDIALS' `scaleAddIKernelBCSR` (forms `I - gamma J` before each factor) | 13% | 4.5 to 5.8 ms |
+  | `jacobian_warp_kernel` | 6% | — |
+  | CVODE's vector kernels | about 4% | — |
+
+  On half 1, `scaleAddI` is 16% of the GPU time: forming `I - gamma J` costs
+  half as much as factoring it.
+
+**Option C's launch on the A30.** These are the cold batches at 4000 states
+at Jacobian age 20, read from `cuda_gpu_trace`. The A30 has 56 SMs and 64
+warps per SM.
+
+| Mechanism | Lanes | Block | Grid (per SM) | Registers per thread | Shared memory per block | Warps per SM | Limited by |
+|---|---|---|---|---|---|---|---|
+| H2/CO | 8 | 128 | 112 (2) | 202 | 17 KB | 8 | registers |
+| GRI 3.0, Solid-gas-88 | 32 | 128 | 112 (2) | 186 | 10 KB, 17 KB | 8 | registers |
+| CRECK 368 | 32 | 64 | 224 (4) | 186 | 35 KB | 8 | shared memory |
+| CRECK 621 | 32 | 32 | 280 (5) | 186 | 30 KB | 5 | shared memory |
+
+At 186 registers, a warp takes 6144 of an SM's 65,536 registers. That leaves
+room for 10 warps, but 4-warp blocks round it down to 8. At 368 and 621
+species, the 8(6 ns + 3) bytes of shared memory per state limit occupancy
+first, against the A30's 164 KB per SM. Either way, an SM runs 5 to 8 warps
+out of 64. The trace cannot say whether that limits speed: that question
+needs stall counters, which this node does not expose. CRECK 114 is
+missing because its trace CSV came out empty. Its kernel took 73 ms, against
+a wall time of 130 ms.

@@ -116,8 +116,15 @@ Since 2026-11-17 option C runs warp-per-state with adaptive Jacobian reuse
 (`docs/rosenbrock.md`, "Optimizations (2026-11-17)"). On the A30 (job
 652421, fastest of three runs, a noisy node: see there) it takes 0.32 s on
 half 1 and 0.98 s on half 2 of step 134065 at jacobian age 20, 1.30 s for
-the step: ahead of option A's 1.66 s above. Not yet repeated side by side
-with option A in one job.
+the step: ahead of option A's 1.66 s above.
+
+Side by side in one job (2026-11-18, job 652698, fastest of three runs; table
+in `bench/README.md`, "Option A warp-per-state against option C and the CPU"),
+with option A on `WarpBatch`: the six halves of steps 134064-66 take 3.78 s
+with option A, 3.68 s with option C at age 20, 5.29 s with option A on the
+thread kernels and 12.25 s on the CPU (16 threads). Option C wins the easy
+first halves, option A the hard second ones. Point 1 below is about the
+thread-per-state kernels of both options.
 
 ## What it shows
 
