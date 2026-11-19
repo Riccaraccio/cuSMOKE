@@ -1,4 +1,6 @@
-# cuSMOKE
+<h1 align="center">
+  <img src="assets/banner.svg" alt="cuSMOKE: GPU-accelerated chemical kinetics, inspired by the OpenSMOKE library, built for CUDA" width="100%">
+</h1>
 
 GPU batch chemistry for the OpenSMOKE++ suite. Given many states `(T, P, Y[Ns])`,
 cuSMOKE computes species formation rates and heat release on the GPU (Phase 1).
@@ -59,4 +61,5 @@ src/               library sources (.cu / .cpp) and internal headers
 tests/             CTest executables, CPU references, test mechanisms
 bench/             benchmarks against the CPU, results and plots (README.md)
 docs/              design notes (layout.md: data layout and kernel conventions)
+assets/            logo and banner (SVG; banner.png is the GitHub social preview)
 ```

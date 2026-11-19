@@ -62,6 +62,7 @@ The configure step prints `cuSMOKE: nvcc <version> at <path>`; check it to confi
 - `CUDA_CHECK` lives in `src/cuCommon.cuh`.
 - `tests/kinetics/<mech>/` holds mechanism inputs (CHEMKIN `.CKI`/`.TMD`/`.TRA`, `input.dic`) and the OpenSMOKE++ preprocessor output in `kinetics-compiled/` (`kinetics.xml`, `reaction_names.xml`). Tests on real mechanisms are named `<program>_<mechanism>` and run for every mechanism in `CUSMOKE_TEST_MECHANISMS` (`CMakeLists.txt`) whose `kinetics-compiled/` exists; the two large CRECK outputs are git-ignored and must be regenerated with the preprocessor.
 - `cusmoke_sundials` (INTERFACE target, only with `CUSMOKE_USE_SUNDIALS`) links CVODE, NVECTOR_CUDA, SPGMR, SUNMatrix_cuSparse and cuSolverSp batch QR, all static. `tests/test_sundials.cu` checks the toolchain on a linear batch with an exact solution.
+- `assets/` holds the logo (`logo.svg`) and the banner (`banner.svg`, shown at the top of `README.md`; `banner.png`, 2560x1280, is the GitHub social preview, set by hand in the repository settings). The design PDF's title page uses `docs/figures/logo.pdf`, converted from `logo.svg` with Inkscape (command in `docs/cusmoke-design.tex`).
 - `bench/bench_kinetics` times `formation_rates` against OpenSMOKE++ (serial and OpenMP); `bench/run_bench.sh` runs it on every mechanism and writes `bench/results/` (git-ignored).
 
 ## Rules
