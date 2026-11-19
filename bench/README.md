@@ -909,8 +909,10 @@ warps per SM.
 | CRECK 368 | 32 | 64 | 224 (4) | 186 | 35 KB | 8 | shared memory |
 | CRECK 621 | 32 | 32 | 280 (5) | 186 | 30 KB | 5 | shared memory |
 
-At 186 registers, a warp takes 6144 of an SM's 65,536 registers. That leaves
-room for 10 warps, but 4-warp blocks round it down to 8. At 368 and 621
+At 186 registers, a warp takes 6144 of an SM's 65,536 registers. The register
+file is split into four quarters of 16,384, one per scheduler, and a warp
+cannot straddle two, so each quarter holds 2 warps: 8 per SM, whatever the
+block size (one-warp blocks give 8 too, `docs/profiling.md`). At 368 and 621
 species, the 8(6 ns + 3) bytes of shared memory per state limit occupancy
 first, against the A30's 164 KB per SM. Either way, an SM runs 5 to 8 warps
 out of 64. The trace cannot say whether that limits speed: that question

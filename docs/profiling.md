@@ -548,9 +548,11 @@ fixed costs and launch shapes", with the data in
   process pays it once. The benchmarks pay it on every run, so short runs
   need `CUDA_MODULE_LOADING=EAGER` or a warm-up call before they can be
   compared.
-- **Option C runs 5 to 8 warps per SM, out of 64.** At 186 registers, the
-  4-warp blocks fit two per SM: 8 warps, where the register file would hold
-  10. At 368 and 621 species, shared memory limits it first: 8(6 ns + 3)
+- **Option C runs 5 to 8 warps per SM, out of 64.** At 186 registers a warp
+  takes 6,144 registers, and the register file is split into four quarters
+  of 16,384, one per scheduler, which a warp cannot straddle: 2 warps per
+  quarter, 8 per SM, whatever the block size (one-warp blocks measured
+  2026-11-19, below). At 368 and 621 species, shared memory limits it first: 8(6 ns + 3)
   bytes per state against 164 KB, which gives 8 warps on CRECK 368 and 5 on
   CRECK 621. Whether this limits speed needs stall counters, which only the
   laptop gives, and its FP64 is 1:32.
@@ -562,6 +564,66 @@ fixed costs and launch shapes", with the data in
 
 Done 2026-11-19: `I - gamma J` assembled inside the factor
 (`docs/cvode_batch.md`, "Fused setup"; 11% on a Fatehi half on the laptop).
-Open (the kernels are the user's): fewer registers
-(`__launch_bounds__`), or one-warp blocks, `ROSW_WARPS_PER_BLOCK=1`, for 10
-warps; level scheduling of the LU rows (above).
+Tried 2026-11-19, laptop (GTX 1650 Ti, Release, Fatehi 134065-2 at the
+run's tolerances): one-warp blocks (`-DROSW_WARPS_PER_BLOCK=1`) change
+nothing. ncu gives 8 warps per SM either way (Block Limit Registers 8 blocks
+of one warp), and the wall time is 5.16 to 5.19 s against 5.16 to 5.18 s (3
+runs each, same counters). On the same run, ncu: no eligible warp in 91.5%
+of cycles, 72% of the cycles between issues in Long Scoreboard (L1TEX), DRAM
+throughput 19%, L1 hit rate 59%, L2 79%, 11.5 of 32 bytes used per global
+load sector, no local memory (`STACK:0 LOCAL:0`): latency-bound on global
+loads, not bandwidth-bound.
+
+Fewer registers, same day and laptop: `-DROSW_MIN_BLOCKS_PER_SM=B` puts
+`__launch_bounds__(ROSW_WARPS_PER_BLOCK * 32, B)` on `rosw_warp_kernel`
+(`src/RoswBatch.cu`, off by default). Three variants:
+
+| Build flags | Registers | Stack | Warps/SM, Solid-gas-88 |
+|---|---|---|---|
+| none (baseline) | 187 (202 at 8, 16 lanes) | 0 | 8 |
+| `MIN_BLOCKS=3` | 168 | 0 | 12 |
+| `MIN_BLOCKS=4` | 128 | 120 to 128 B | 12 (shared memory: 3 blocks of 4 warps) |
+| `WARPS_PER_BLOCK=1 MIN_BLOCKS=16` | 128 | 120 to 128 B | 15 (shared memory) |
+
+Wall times, fastest of 3 alternated runs, `CUDA_MODULE_LOADING=EAGER`, same
+steps, attempts and errors in every variant (Fatehi at the run's tolerances,
+the others at rtol 1e-7):
+
+| Workload | Baseline | 168 registers | 128, one-warp blocks |
+|---|---|---|---|
+| Fatehi 134065-2, Solid-gas-88 | 5.18 s | 4.38 s (-15%) | 4.22 s (-19%) |
+| H2/CO ignition, 4,000 states (8 lanes) | 11.97 s | 11.17 s (-7%) | 10.93 s (-9%) |
+| GRI burning, 4,000 states | 16.60 s | 14.94 s (-10%) | 15.64 s (-6%) |
+| CRECK 114 ignition, 1,000 states | 11.95 s | 12.02 s (+1%) | 11.27 s (-6%) |
+
+`MIN_BLOCKS=4` with 4-warp blocks (12 warps, with spills) ran 4.46 to
+4.52 s on Fatehi, slower than 168 registers. On CRECK 114 shared memory
+already limits 4-warp blocks to 8 warps, so 168 registers change nothing
+there; one-warp blocks reach 11. Both kept variants pass the 12 warp-kernel
+`rosw_batch` tests on H2/CO and GRI (twin step for step). A30 not measured.
+
+Then the shared scratch aliased (same day; `docs/layout.md`, "Per-state
+work of option C"): `c`, `g`, `h`, `row` and `z` share one region of `3 ns`
+doubles, `8 (4 ns + 1)` bytes per state instead of `8 (6 ns + 3)`. Same
+counters and errors, all 35 `rosw` ctests pass. On its own it changes nothing
+where registers limit (4-warp blocks, uncapped); with one-warp blocks and 128
+registers, shared memory no longer limits on the laptop: 16 warps per SM on
+Solid-gas-88 (was 15) and CRECK 114 (was 11). Fastest of 3 alternated runs,
+that variant before and after:
+
+| Workload | Before | Aliased | Against the uncapped 4-warp baseline above |
+|---|---|---|---|
+| Fatehi 134065-2 | 4.25 s | 4.19 s (-1%) | -19% |
+| H2/CO ignition, 4,000 | 10.92 s | 10.86 s (-1%) | -9% |
+| GRI burning, 4,000 | 15.31 s | 14.40 s (-6%) | -13% |
+| CRECK 114 ignition, 1,000 | 11.09 s | 10.39 s (-6%) | -13% |
+
+On the A30 (164 KB of shared memory per SM) the formula gives CRECK 368 about
+12 warps per SM instead of 8 and CRECK 621 about 7 instead of 5; not
+measured.
+
+Open (the kernels are the user's): the register cap as a default (which
+variant, and on the A30); the LU factor's chain of
+dependent index loads per elimination (`lu_idx[p]`, then `diag[k]` and
+`lu_ptr[k+1]`, then `lu_idx[q]` and `a[q]`); level scheduling of the LU rows
+(above).

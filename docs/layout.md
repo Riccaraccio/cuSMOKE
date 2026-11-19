@@ -467,18 +467,23 @@ group of 32):
 | Array | Size per warp | Where | Layout |
 |---|---|---|---|
 | `y`, `P`, `rho`, `cp` | (of the current state) | global | the `batch_rhs` layout; the lanes read and write `y` of their state contiguously |
-| `c`, `g/RT`, `h/RT` | `ns` each | shared | species `k` at `[k]` |
-| `pinv` (`1/u_ii`), `row` (the row being factored), `z` (the solve's permuted vector) | `ns+1` each | shared | dense, by column |
+| `pinv` (`1/u_ii`) | `ns+1` | shared | dense, by column |
+| `c`, `g/RT`, `h/RT`; or `row` (the row being factored); or `z` (the solve's permuted vector) | `3 ns`, one region | shared | `c` at `[k]`, `g` at `[ns + k]`, `h` at `[2 ns + k]`; `row`, `z` dense by column from `[0]` |
 | `q` (rates of progress), chunk sums of `wdot` | `nr + nch + 1` | global | contiguous per warp |
 | `J` | `nnz(J)` | global | contiguous per warp (stride 1) |
 | `a` | `nnz(L+U)` | global | contiguous per warp (stride 1) |
 | `f0`, `f`, `Y`, `err`, `u_1..u_4` | `8(ns+1)` | global | contiguous per warp |
 | status and counters | 4 ints per state | global, `RoswBatchDeviceStats[n]` | written by lane 0 when the state is done |
 
-Shared memory per group is `8 (6 ns + 3)` bytes (4.2 KB for Solid-gas-88, 30 KB
-for CRECK 621); a block has `ROSW_WARPS_PER_BLOCK` (4) warps of `32/G` groups
-each, fewer warps if the device's shared memory per block is short (with G =
-8, four groups of CRECK 621 need 120 KB: `rosw_batch` refuses it). On the GTX 1650 Ti (sm_75,
+Shared memory per group is `8 (4 ns + 1)` bytes (2.8 KB for Solid-gas-88,
+19.9 KB for CRECK 621). Since 2026-11-19 one region holds `c`, `g`, `h`, `row`
+and `z` in turn: each is dead outside its call (RHS or Jacobian, factor,
+solve), and each call ends with `ln.sync()`; only `pinv` lives from the factor
+through the stages, across their RHS calls. Before, every buffer had its own
+space, `8 (6 ns + 3)` bytes (4.2 KB and 30 KB). A block has
+`ROSW_WARPS_PER_BLOCK` (4) warps of `32/G` groups each, fewer warps if the
+device's shared memory per block is short (with G = 8, four groups of CRECK
+621 need 80 KB: `rosw_batch` refuses it). Before the aliasing, on the GTX 1650 Ti (sm_75,
 Release, Nsight Compute, Solid-gas-88): 186 registers per thread allow 2
 blocks of 4 warps per SM, shared memory (16.8 KB per block) 3, so registers
 set the occupancy at 25%; the grid is 32 blocks, 128 warps. The read-only tables

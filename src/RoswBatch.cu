@@ -70,6 +70,15 @@ __device__ inline double rosw_initial_step_device(int size, const double* y, con
 #ifndef ROSW_WARPS_PER_BLOCK
 #define ROSW_WARPS_PER_BLOCK 4  // warp-per-state: warps of a block, fewer if shared memory is short
 #endif
+// Experiment (2026-11-19, docs/profiling.md): -DROSW_MIN_BLOCKS_PER_SM=B caps
+// the warp kernel's registers so that B blocks of ROSW_WARPS_PER_BLOCK warps
+// fit on an SM. Off by default.
+#ifdef ROSW_MIN_BLOCKS_PER_SM
+#define ROSW_WARP_LAUNCH_BOUNDS \
+  __launch_bounds__(ROSW_WARPS_PER_BLOCK * 32, ROSW_MIN_BLOCKS_PER_SM)
+#else
+#define ROSW_WARP_LAUNCH_BOUNDS
+#endif
 
 // Backoff of Jacobian reuse after a failed reuse, in accepted steps: the
 // values of ros34pw2::BACKOFF_FIRST and BACKOFF_MAX in tests/rosw_method.h.
@@ -323,7 +332,13 @@ void launch_rosw_batch(MechanismView m, ThermoView th, int n, double t0, double 
 //
 // Per group, global memory, contiguous (stride 1): q [nr + nch + 1], J
 // [nnz(J)], a [nnz(L+U)], and the vectors f0, f, Y, err, u_1..u_4 [ns+1 each].
-// Shared memory, per group: c, g, h [ns each], pinv, row, z [ns+1 each].
+// Shared memory, per group: pinv [ns+1], then one region of 3 ns doubles
+// that holds, in turn, c, g, h [ns each] (inside an RHS or Jacobian call), row
+// [ns+1] (inside the factor) and z [ns+1] (inside a solve). pinv lives from
+// the factor through the stages' solves, across their RHS calls; each of the
+// other buffers is dead outside its call, and every call ends with ln.sync(),
+// so the next one may overwrite the region. 4 ns + 1 doubles (6 ns + 3
+// before 2026-11-19).
 
 namespace ws = warp_state;
 
@@ -490,13 +505,11 @@ __device__ inline RoswBatchDeviceStats rosw_integrate_warp(
 // Persistent grid: group w of the grid owns the scratch at w, and integrates
 // the states it draws from *next until there are none left.
 template <int G>
-__global__ void rosw_warp_kernel(const MechanismView m, const ThermoView th, const int n,
-                                 const double t0, const double t1, double* y,
-                                 const RoswBatchOptions o, RoswBatchDeviceStats* status,
-                                 const double* Pv, const double* rhov, const double* cpv,
-                                 const int* ptr, const int* idx, const ws::WarpTables tb,
-                                 const LuScheduleView lu, double* q, double* J, double* a,
-                                 double* vec, int* next) {
+__global__ void ROSW_WARP_LAUNCH_BOUNDS rosw_warp_kernel(
+    const MechanismView m, const ThermoView th, const int n, const double t0, const double t1,
+    double* y, const RoswBatchOptions o, RoswBatchDeviceStats* status, const double* Pv,
+    const double* rhov, const double* cpv, const int* ptr, const int* idx, const ws::WarpTables tb,
+    const LuScheduleView lu, double* q, double* J, double* a, double* vec, int* next) {
   extern __shared__ double smem[];
   const ws::Lanes<G> ln = ws::Lanes<G>::of(threadIdx.x);
   const int gb = threadIdx.x / G;  // group of the block
@@ -504,13 +517,13 @@ __global__ void rosw_warp_kernel(const MechanismView m, const ThermoView th, con
   const int ns = m.ns, nv = ns + 1;
 
   WarpScratch sc;
-  double* sh = smem + (std::size_t)gb * (3 * ns + 3 * nv);
-  sc.c = sh;
-  sc.g = sh + ns;
-  sc.h = sh + 2 * ns;
-  sc.pinv = sh + 3 * ns;
-  sc.row = sc.pinv + nv;
-  sc.z = sc.row + nv;
+  double* sh = smem + (std::size_t)gb * (nv + 3 * ns);
+  sc.pinv = sh;
+  sc.c = sh + nv;  // the shared region: c g h, or row, or z
+  sc.g = sc.c + ns;
+  sc.h = sc.g + ns;
+  sc.row = sc.c;
+  sc.z = sc.c;
   sc.q = q + gw * ((std::size_t)m.nr + tb.nch + 1);
   sc.J = J + gw * lu.nnz_a;
   sc.a = a + gw * lu.nnz_lu;
@@ -554,8 +567,8 @@ static WarpLaunch warp_launch(int ns, int n) {
   CUDA_CHECK(cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, dev));
   CUDA_CHECK(cudaDeviceGetAttribute(&max_shared, cudaDevAttrMaxSharedMemoryPerBlock, dev));
   const std::size_t per_group =
-      sizeof(double) * (3 * (std::size_t)ns + 3 * (ns + 1));  // c g h pinv row z
-  const int per_warp = ws::kWarp / G;                         // groups
+      sizeof(double) * ((std::size_t)ns + 1 + 3 * (std::size_t)ns);  // pinv; c g h | row | z
+  const int per_warp = ws::kWarp / G;                                // groups
   const int warps =
       (int)std::min<std::size_t>(ROSW_WARPS_PER_BLOCK, max_shared / (per_group * per_warp));
   if (warps < 1)
