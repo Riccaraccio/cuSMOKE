@@ -37,7 +37,6 @@ inline std::vector<std::string> species_names_from_opensmoke(
 
 // Radiation for the mechanism of kinetics.xml, enabled, with the surroundings
 // at T_env [K] (radiation_from_names).
-inline Radiation radiation_from_opensmoke(const boost::property_tree::ptree& ptree,
-                                          double T_env) {
+inline Radiation radiation_from_opensmoke(const boost::property_tree::ptree& ptree, double T_env) {
   return radiation_from_names(species_names_from_opensmoke(ptree), T_env);
 }
