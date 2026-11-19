@@ -73,9 +73,11 @@ __global__ void jacobian_warp_kernel(const int n, const double* y, const double*
 }
 
 // Shared per group: row, pinv [ns+1 each]; pinv is copied out for the solves.
-template <int G>
-__global__ void lu_factor_warp_kernel(const int n, const LuScheduleView lu, const double* M,
-                                      double* a, double* pinv, int* pivot_ok) {
+// FromJ false: M holds I - gamma J in the pattern of J (gamma unused); true: M
+// holds J and the kernel assembles I - gamma J itself (lu_setup).
+template <int G, bool FromJ>
+__global__ void lu_factor_warp_kernel(const int n, const LuScheduleView lu, const double gamma,
+                                      const double* M, double* a, double* pinv, int* pivot_ok) {
   extern __shared__ double smem[];
   const Group<G> gr = Group<G>::here();
   const std::size_t nv = lu.n;
@@ -83,7 +85,10 @@ __global__ void lu_factor_warp_kernel(const int n, const LuScheduleView lu, cons
   double* pv = row + nv;
   for (std::size_t s = gr.index; s < (std::size_t)n; s += gr.count) {
     double* as = a + s * lu.nnz_lu;
-    ws::warp_scatter_lu(lu, M + s * lu.nnz_a, as, gr.ln);
+    if (FromJ)
+      ws::warp_assemble_lu(lu, gamma, M + s * lu.nnz_a, as, gr.ln);
+    else
+      ws::warp_scatter_lu(lu, M + s * lu.nnz_a, as, gr.ln);
     const bool ok = ws::warp_factor_rows(lu, as, pv, row, gr.ln);
     for (int i = gr.ln.lane; i < lu.n; i += G)
       pinv[s * nv + i] = pv[i];
@@ -139,11 +144,12 @@ WarpBatch::Launch launch_for(Kernel kernel, const int G, const std::size_t per_g
 
 template <int G>
 void launches(const int ns, WarpBatch::Launch& rhs, WarpBatch::Launch& jac,
-              WarpBatch::Launch& fac, WarpBatch::Launch& sol) {
+              WarpBatch::Launch& fac, WarpBatch::Launch& facj, WarpBatch::Launch& sol) {
   const std::size_t d = sizeof(double), nv = ns + 1;
   rhs = launch_for(rhs_warp_kernel<G>, G, 2 * ns * d, "RHS");
   jac = launch_for(jacobian_warp_kernel<G>, G, 3 * ns * d, "Jacobian");
-  fac = launch_for(lu_factor_warp_kernel<G>, G, 2 * nv * d, "LU factor");
+  fac = launch_for(lu_factor_warp_kernel<G, false>, G, 2 * nv * d, "LU factor");
+  facj = launch_for(lu_factor_warp_kernel<G, true>, G, 2 * nv * d, "LU setup");
   sol = launch_for(lu_solve_warp_kernel<G>, G, nv * d, "LU solve");
 }
 
@@ -158,11 +164,11 @@ WarpBatch::WarpBatch(const MechanismView& m, const ThermoView& th, const SparseP
                      const LuScheduleView& lu, const int lanes)
     : m_(m), th_(th), lu_(lu), tables_(m, pattern, lu), lanes_(lanes), nnz_j_(pattern.nnz()) {
   if (lanes == 8)
-    launches<8>(m.ns, rhs_l_, jac_l_, fac_l_, sol_l_);
+    launches<8>(m.ns, rhs_l_, jac_l_, fac_l_, facj_l_, sol_l_);
   else if (lanes == 16)
-    launches<16>(m.ns, rhs_l_, jac_l_, fac_l_, sol_l_);
+    launches<16>(m.ns, rhs_l_, jac_l_, fac_l_, facj_l_, sol_l_);
   else if (lanes == 32)
-    launches<32>(m.ns, rhs_l_, jac_l_, fac_l_, sol_l_);
+    launches<32>(m.ns, rhs_l_, jac_l_, fac_l_, facj_l_, sol_l_);
   else
     throw std::invalid_argument("WarpBatch: lanes must be 8, 16 or 32");
 
@@ -225,22 +231,39 @@ void WarpBatch::jacobian(int n, const double* y, const double* P, const double* 
   CUDA_CHECK(cudaGetLastError());
 }
 
+namespace {
+
+template <bool FromJ>
+void factor_launch(const WarpBatch::Launch& l, const int lanes, const int n,
+                   const LuScheduleView& lu, const double gamma, const double* M, double* a,
+                   double* pinv, int* pivot_ok, cudaStream_t stream) {
+  const int blocks = blocks_for(l, n), threads = l.groups_per_block * lanes;
+  if (lanes == 8)
+    lu_factor_warp_kernel<8, FromJ>
+        <<<blocks, threads, l.shared_bytes, stream>>>(n, lu, gamma, M, a, pinv, pivot_ok);
+  else if (lanes == 16)
+    lu_factor_warp_kernel<16, FromJ>
+        <<<blocks, threads, l.shared_bytes, stream>>>(n, lu, gamma, M, a, pinv, pivot_ok);
+  else
+    lu_factor_warp_kernel<32, FromJ>
+        <<<blocks, threads, l.shared_bytes, stream>>>(n, lu, gamma, M, a, pinv, pivot_ok);
+  CUDA_CHECK(cudaGetLastError());
+}
+
+}  // namespace
+
 void WarpBatch::lu_factor(int n, const double* M, double* a, double* pinv, int* pivot_ok,
                           cudaStream_t stream) const {
   if (n <= 0)
     return;
-  const Launch& l = fac_l_;
-  const int blocks = blocks_for(l, n), threads = l.groups_per_block * lanes_;
-  if (lanes_ == 8)
-    lu_factor_warp_kernel<8><<<blocks, threads, l.shared_bytes, stream>>>(n, lu_, M, a, pinv,
-                                                                          pivot_ok);
-  else if (lanes_ == 16)
-    lu_factor_warp_kernel<16><<<blocks, threads, l.shared_bytes, stream>>>(n, lu_, M, a, pinv,
-                                                                           pivot_ok);
-  else
-    lu_factor_warp_kernel<32><<<blocks, threads, l.shared_bytes, stream>>>(n, lu_, M, a, pinv,
-                                                                           pivot_ok);
-  CUDA_CHECK(cudaGetLastError());
+  factor_launch<false>(fac_l_, lanes_, n, lu_, 0., M, a, pinv, pivot_ok, stream);
+}
+
+void WarpBatch::lu_setup(int n, double gamma, const double* J, double* a, double* pinv,
+                         int* pivot_ok, cudaStream_t stream) const {
+  if (n <= 0)
+    return;
+  factor_launch<true>(facj_l_, lanes_, n, lu_, gamma, J, a, pinv, pivot_ok, stream);
 }
 
 void WarpBatch::lu_solve(int n, const double* a, const double* pinv, const double* b, double* x,

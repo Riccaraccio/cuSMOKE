@@ -56,7 +56,15 @@ public:
   void lu_factor(int n, const double* M, double* a, double* pinv, int* pivot_ok = nullptr,
                  cudaStream_t stream = 0) const;
 
-  // x = M^{-1} b with the factors of lu_factor; b, x [n * (ns+1)] state-major.
+  // lu_factor with M = I - gamma J assembled inside the kernel (as
+  // batch_lu_setup does) from J in the pattern of J, state-major (the layout
+  // of jacobian). Same factors as lu_factor on M = -gamma J + I formed
+  // elementwise, bit for bit up to the sign of zeros. Spares CVODE's
+  // SUNMatScaleAddI and its copies of J (cvode_batch, CvodeDirectLu::fused_setup).
+  void lu_setup(int n, double gamma, const double* J, double* a, double* pinv,
+                int* pivot_ok = nullptr, cudaStream_t stream = 0) const;
+
+  // x = M^{-1} b with the factors of lu_factor or lu_setup; b, x [n * (ns+1)] state-major.
   // x may be b.
   void lu_solve(int n, const double* a, const double* pinv, const double* b, double* x,
                 cudaStream_t stream = 0) const;
@@ -80,5 +88,5 @@ private:
   int* ptr_d_ = nullptr;  // the pattern of J on the device
   int* idx_d_ = nullptr;
   double* q_d_ = nullptr;  // rates of progress and chunk sums, per resident group
-  Launch rhs_l_, jac_l_, fac_l_, sol_l_;
+  Launch rhs_l_, jac_l_, fac_l_, facj_l_, sol_l_;
 };

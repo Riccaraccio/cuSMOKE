@@ -79,6 +79,12 @@ done
 
 export OMP_PROC_BIND="${OMP_PROC_BIND:-close}"
 export OMP_PLACES="${OMP_PLACES:-cores}"
+# Load every CUDA module when the context is created, before the timed
+# region, instead of at a kernel's first use inside it: lazy loading (CUDA
+# 12's default) put 15 to 186 ms per process into the A30 walls (job 652750,
+# bench/README.md, "Nsight Systems on the A30"); a solver that stays in one
+# process pays it once. Since 2026-11-19; earlier results include it.
+export CUDA_MODULE_LOADING="${CUDA_MODULE_LOADING:-EAGER}"
 threads="${OMP_NUM_THREADS:-$(nproc)}"
 host="$(hostname -s)"
 stamp="$(date +%Y%m%d-%H%M)"

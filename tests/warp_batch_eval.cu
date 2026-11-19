@@ -121,6 +121,9 @@ WarpEval eval_warp_batch(const MechanismView& m, const ThermoView& th, const Spa
   double *a_t = dev<double>(nlu), *a_w = dev<double>(nlu), *pinv = dev<double>(ny);
   double *x_t = dev<double>(ny), *x_w = dev<double>(ny), *x_i = dev<double>(ny);
   int *ok_t = dev<int>(n), *ok_w = dev<int>(n);
+  double *a_f = dev<double>(nlu), *pinv_f = dev<double>(ny), *x_fw = dev<double>(ny),
+         *x_ft = dev<double>(ny);
+  int *ok_fw = dev<int>(n), *ok_ft = dev<int>(n);
 
   batch_rhs(0., n, y_d, f_t, P_d, rho_d, cp_d, m, th);
   wb.rhs(0., n, y_d, f_w, P_d, rho_d, cp_d);
@@ -137,6 +140,10 @@ WarpEval eval_warp_batch(const MechanismView& m, const ThermoView& th, const Spa
   wb.lu_solve(n, a_w, pinv, b_d, x_w);
   CUDA_CHECK(cudaMemcpy(x_i, b_d, sizeof(double) * ny, cudaMemcpyDeviceToDevice));
   wb.lu_solve(n, a_w, pinv, x_i, x_i);
+  wb.lu_setup(n, gamma, J_t, a_f, pinv_f, ok_fw);
+  wb.lu_solve(n, a_f, pinv_f, b_d, x_fw);
+  batch_lu_setup(n, lu, gamma, J_t, nnz, 1, a_f, 1, n, ok_ft);
+  batch_lu_solve(n, lu, a_f, 1, n, b_d, x_ft);
   CUDA_CHECK(cudaDeviceSynchronize());  // reports execution errors here
 
   WarpEval r;
@@ -152,11 +159,15 @@ WarpEval eval_warp_batch(const MechanismView& m, const ThermoView& th, const Spa
   r.ok_w = down(ok_w, n);
   const std::vector<double> xi = down(x_i, ny);
   r.in_place_same = std::memcmp(xi.data(), r.x_w.data(), sizeof(double) * ny) == 0;
+  r.x_fw = down(x_fw, ny);
+  r.x_ft = down(x_ft, ny);
+  r.ok_fw = down(ok_fw, n);
+  r.ok_ft = down(ok_ft, n);
 
   for (double* p : {y_d, P_d, rho_d, cp_d, b_d, f_t, f_w, fr_t, fr_w, J_t, J_w, M, a_t, a_w, pinv,
-                    x_t, x_w, x_i})
+                    x_t, x_w, x_i, a_f, pinv_f, x_fw, x_ft})
     CUDA_CHECK(cudaFree(p));
-  for (int* p : {ptr_d, idx_d, diag_d, ok_t, ok_w})
+  for (int* p : {ptr_d, idx_d, diag_d, ok_t, ok_w, ok_fw, ok_ft})
     CUDA_CHECK(cudaFree(p));
   return r;
 }

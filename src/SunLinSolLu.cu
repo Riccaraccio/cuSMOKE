@@ -1,7 +1,8 @@
 // SUNLinearSolver on the fixed-pattern sparse LU (SunLinSolLu.h).
 //
 // The contract (sundials_linearsolver.h, CVODE's cvode_ls.c):
-//   setup(S, A)          A holds M = I - gamma J (CVODE formed it). Return 0,
+//   setup(S, A)          A holds M = I - gamma J (CVODE formed it), or J with
+//                        gamma at *gamma (the fused setup). Return 0,
 //                        a positive SUNLS_* code for a recoverable failure
 //                        (CVODE retries with a smaller step), or a negative
 //                        one for an unrecoverable failure.
@@ -31,6 +32,7 @@ struct LuContent {
                       // each sector), WarpBatch state-major (a[s*nnz_lu + p])
   double* pinv;       // device, [n * lu.n], WarpBatch only: 1/u_ii, state-major
   int* pivot_ok;      // device, [n]: per-state pivot flag of the last setup
+  const double* gamma;  // host; nullptr: A holds M; else A holds J, gamma here
   sunindextype last_flag;
   std::vector<int> ok_host;  // [n] host copy of pivot_ok
 };
@@ -52,8 +54,9 @@ SUNErrCode lu_initialize(SUNLinearSolver S) {
   return SUN_SUCCESS;
 }
 
-// Factor M = I - gamma J, which CVODE has formed in A: block s (state s) holds
-// the nnz values of its matrix in the Jacobian pattern's order, contiguous.
+// Factor M = I - gamma J, which CVODE has formed in A, or which the kernel
+// assembles from J in A and *gamma (fused setup): block s (state s) holds the
+// nnz values of its matrix in the Jacobian pattern's order, contiguous.
 // The pivot flags come back to the host (n ints, a synchronizing copy): setup
 // runs once per Jacobian or gamma update, not per Newton iteration.
 int lu_setup(SUNLinearSolver S, SUNMatrix A) {
@@ -61,7 +64,12 @@ int lu_setup(SUNLinearSolver S, SUNMatrix A) {
   const double* M = SUNMatrix_cuSparse_Data(A);
   const std::size_t nnz = SUNMatrix_cuSparse_BlockNNZ(A);
 
-  if (c->warp != nullptr)
+  if (c->gamma != nullptr) {
+    if (c->warp != nullptr)
+      c->warp->lu_setup(c->n, *c->gamma, M, c->a, c->pinv, c->pivot_ok);
+    else
+      batch_lu_setup(c->n, c->lu, *c->gamma, M, nnz, 1, c->a, 1, c->n, c->pivot_ok);
+  } else if (c->warp != nullptr)
     c->warp->lu_factor(c->n, M, c->a, c->pinv, c->pivot_ok);
   else
     batch_lu_factor(c->n, c->lu, M, nnz, 1, c->a, 1, c->n, c->pivot_ok);
@@ -117,7 +125,7 @@ SUNErrCode lu_free(SUNLinearSolver S) {
 }  // namespace
 
 SUNLinearSolver SUNLinSol_cuSmokeLU(int n, const LuScheduleView& lu, SUNContext ctx,
-                                    const WarpBatch* warp) {
+                                    const WarpBatch* warp, const double* gamma) {
   SUNLinearSolver S = SUNLinSolNewEmpty(ctx);
   if (S == nullptr)
     return nullptr;
@@ -131,7 +139,7 @@ SUNLinearSolver SUNLinSol_cuSmokeLU(int n, const LuScheduleView& lu, SUNContext 
   S->ops->free = lu_free;
 
   LuContent* c =
-      new (std::nothrow) LuContent{n, lu, warp, nullptr, nullptr, nullptr, SUN_SUCCESS, {}};
+      new (std::nothrow) LuContent{n, lu, warp, nullptr, nullptr, nullptr, gamma, SUN_SUCCESS, {}};
   if (c == nullptr) {
     SUNLinSolFreeEmpty(S);
     return nullptr;

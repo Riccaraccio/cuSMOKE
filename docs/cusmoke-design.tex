@@ -1,0 +1,1057 @@
+% cuSMOKE: design, algorithms and layout.
+% Build: cd docs && pdflatex cusmoke-design && pdflatex cusmoke-design
+% Figure figures/lu_pattern_gri30.pdf: docs/figures/lu_pattern.py (instructions inside).
+% Sources: the Markdown pages of docs/ as of 2026-11-19. Every number below is
+% copied from them, with the GPU it was measured on.
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc,shapes.geometric,decorations.pathreplacing}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.16}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage[nameinlink]{cleveref}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\emergencystretch=3em
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\file}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\ns}{n_s}
+\newcommand{\nr}{n_r}
+\renewcommand{\vec}[1]{\boldsymbol{#1}}
+
+\definecolor{cA}{HTML}{1F4E79}
+\definecolor{cB}{HTML}{D1495B}
+\definecolor{cC}{HTML}{2E8B57}
+\definecolor{cD}{HTML}{E09F3E}
+\definecolor{cG}{HTML}{6C757D}
+
+\tikzset{
+  box/.style={draw, rounded corners=2pt, align=center, font=\small, inner sep=4pt, fill=white},
+  host/.style={box, fill=cA!8},
+  dev/.style={box, fill=cC!10},
+  integ/.style={box, fill=cD!15},
+  ext/.style={box, dashed, fill=cG!8},
+  arr/.style={-{Stealth[length=2mm]}, thick},
+}
+
+\title{cuSMOKE: design, algorithms and memory layout\\[2pt]
+\large Batched chemistry and stiff batch-reactor integration on the GPU}
+\author{}
+\date{State of the repository on 19 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+cuSMOKE is a standalone CUDA library for batched gas-phase chemistry. Given
+many thermochemical states $(T, P, \vec Y)$, it computes species formation
+rates and heat release on the GPU (Phase~1). It then integrates many
+independent constant-pressure batch reactors over a time interval $\Delta t$,
+the chemistry substep of an operator-split CFD solver (Phase~3).
+This document collects the main design choices behind the code: how the
+mechanism and the states are laid out in GPU memory, how the right-hand side,
+its Jacobian and a fixed-pattern sparse LU are evaluated, the two stiff
+integrators that were built (one CVODE over the batch, option~A; a per-state
+Rosenbrock-W method, option~C), how GPU threads are mapped to states, and how
+every layer is validated. Mathematical steps are listed but not derived. The
+detailed measurements live in the Markdown pages of \file{docs/}, which this
+document cites by name.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{Purpose and overall structure}
+\label{sec:overview}
+
+\subsection{What the library does}
+
+A reacting-flow solver that splits chemistry from transport has to advance, at
+every time step, each cell of the mesh as an isolated reactor:
+\begin{equation}
+  \frac{d\vec y}{dt} = \vec f(\vec y), \qquad \vec y = (Y_1,\dots,Y_{\ns},T), \qquad t\in[0,\Delta t],
+  \label{eq:ivp}
+\end{equation}
+for thousands to millions of cells at once. The cells are independent, so the
+problem is a \emph{batch} of small, stiff ODE systems, $n = \ns+1$ unknowns
+each, with $\ns$ between 21 (H$_2$/CO) and 621 (CRECK 2003 with soot and
+NO$_x$). cuSMOKE solves that batch on the GPU, with the physics and the
+numbers of the CPU code OpenSMOKE++, against which it is validated.
+
+The project is organised in phases, each with one consumer in mind:
+\begin{enumerate}
+  \item \textbf{Phase 1}: batched formation rates $\dot\omega_k$ and heat release $Q$ (kinetics only).
+  \item \textbf{Phase 2}: the premixed 1D flame as consumer (not covered here).
+  \item \textbf{Phase 3}: batched stiff integration of~\eqref{eq:ivp}. Two integrators are built and compared.
+  \item \textbf{Phase 4}: the Basilisk chemistry step, through a CUDA-free C API (\file{include/cusmoke/}, still empty).
+\end{enumerate}
+
+\subsection{Map of the code}
+
+\Cref{fig:architecture} shows the layers. Everything that touches the device
+lives in \file{src/} and builds the static library \code{cusmoke} (plus
+\code{cusmoke_cvode} when SUNDIALS is enabled). Four rules shape the code:
+\begin{itemize}
+  \item \textbf{Host and device are separated.} Tables are built as plain host
+    vectors (\code{MechanismTables}, \code{ThermoTables}, CUDA-free),
+    validated and uploaded once into a single device allocation, and kernels
+    receive a trivially copyable \emph{view} (\code{MechanismView},
+    \code{ThermoView}, \code{BatchView}) by value.
+  \item \textbf{Device formulas are header-only} (\file{*Device.cuh}), with no
+    separable compilation. Each formula works on one state, through a base
+    pointer and strides. The batch kernels and the integrators call the same
+    functions with their own layouts and thread mappings.
+  \item \textbf{OpenSMOKE++ stays outside the library.} Only the header-only
+    adapters in \file{src/opensmoke/} include it, and only from host
+    \file{.cpp} files of tests and tools.
+  \item \textbf{No fast math}, and every index is computed in \code{size_t}:
+    validation asks for about $10^{-10}$ relative agreement with OpenSMOKE++, and
+    $k\cdot\mathit{ld}+s$ overflows \code{int} at CRECK scale.
+\end{itemize}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=5mm and 6mm]
+  % inputs
+  \node[ext] (ck) {CHEMKIN files\\ \file{.CKI .TMD}};
+  \node[ext, right=of ck] (pre) {OpenSMOKE++\\preprocessor};
+  \node[ext, right=of pre] (xml) {\file{kinetics.xml}};
+  \node[host, right=of xml] (adapt) {adapters\\ \file{src/opensmoke/}};
+  \draw[arr] (ck) -- (pre); \draw[arr] (pre) -- (xml); \draw[arr] (xml) -- (adapt);
+  % host tables
+  \node[host, below=9mm of adapt, xshift=-38mm] (tabs) {\code{MechanismTables}, \code{ThermoTables}\\ host vectors, validated};
+  \node[host, right=of tabs] (pat) {\code{JacobianPattern}\\ pattern, ordering,\\ symbolic LU};
+  \draw[arr] (adapt.south) -- ++(0,-3mm) -| (tabs.north);
+  \draw[arr] (tabs) -- (pat);
+  % device tables
+  \node[dev, below=7mm of tabs] (views) {\code{Mechanism}, \code{Thermo}: one allocation each\\ kernels get \code{MechanismView}, \code{ThermoView}};
+  \node[dev, below=7mm of pat] (lus) {\code{LuSchedule}\\ \code{LuScheduleView}};
+  \draw[arr] (tabs) -- (views); \draw[arr] (pat) -- (lus);
+  % device functions
+  \node[dev, below=8mm of views, xshift=18mm, text width=11.6cm] (devf)
+    {\textbf{per-state device functions} (header-only)\\
+     \file{ThermoDevice.cuh} $\to$ \file{KineticsDevice.cuh} $\to$ \file{ReactorDevice.cuh} $\to$ \file{JacobianDevice.cuh}, \file{LUFactorDevice.cuh}\\
+     \file{WarpStateDevice.cuh}: the same work shared by 8, 16 or 32 lanes};
+  \draw[arr] (views) -- (views|-devf.north);
+  \draw[arr] (lus) -- (lus|-devf.north);
+  % kernels
+  \node[dev, below=7mm of devf, xshift=-40mm, text width=5.0cm] (kern)
+    {\textbf{batch kernels}\\ \code{formation_rates}, \code{batch_rhs},\\ \code{batch_jacobian}, \code{batch_lu_*},\\ \code{WarpBatch}};
+  \node[integ, right=8mm of kern, text width=3.0cm] (optA) {\textbf{option A}\\ \code{cvode_batch}\\ CVODE BDF\\ over the batch};
+  \node[integ, right=6mm of optA, text width=3.0cm] (optC) {\textbf{option C}\\ \code{rosw_batch}\\ ROS34PW2\\ per state};
+  \draw[arr] (devf.south -| kern) -- (kern);
+  \draw[arr] (kern) -- (optA);
+  \draw[arr] (devf.south -| optC) -- (optC);
+  \node[ext, below=6mm of optA, xshift=17mm, text width=7.2cm] (cons) {consumers: 1D flame (Ph.\,2), GPU batch reactor (Ph.\,3), Basilisk C API (Ph.\,4)};
+  \draw[arr] (optA) -- (optA|-cons.north);
+  \draw[arr] (optC) -- (optC|-cons.north);
+  \draw[arr] (kern.south) |- (cons.west);
+\end{tikzpicture}
+\caption{Layers of cuSMOKE. Blue: host side, built once per mechanism.
+Green: device data and code. Orange: the two integrators of Phase~3. Dashed:
+outside the library.}
+\label{fig:architecture}
+\end{figure}
+
+\Cref{tab:files} lists where each piece lives.
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l X l@{}}
+\toprule
+Component & Files & Milestone \\
+\midrule
+Batch of states (SoA) & \file{BatchState.cuh/.cu} & M1.1 \\
+Mechanism tables & \file{MechanismTables.h}, \file{MechanismView.cuh/.cu}, \file{DeviceTables.h} & M1.2 \\
+Thermodynamics & \file{ThermoTables.h}, \file{ThermoView.cuh/.cu}, \file{ThermoDevice.cuh} & M1.3 \\
+Formation rates & \file{Kinetics.cuh/.cu}, \file{KineticsDevice.cuh} & M1.4--1.5 \\
+Launch configuration & \file{LaunchConfig.cuh} (\code{block_size_for}) & M1.7 \\
+Reactor RHS & \file{Reactor.cuh/.cu}, \file{ReactorDevice.cuh}, \file{Radiation.h/.cuh} & M3.1 \\
+Pattern, ordering, symbolic LU & \file{JacobianPattern.h/.cpp} (CUDA-free) & M3.4 \\
+Device Jacobian & \file{Jacobian.cuh/.cu}, \file{JacobianDevice.cuh} & M3.4 \\
+Device LU & \file{LuScheduleView.cuh/.cu}, \file{LUFactor.cuh/.cu}, \file{LUFactorDevice.cuh} & M3.5 \\
+Option A & \file{CvodeBatch.h/.cu}, \file{SunLinSolLu.h/.cu} & M3.3, M3.5 \\
+Option C & \file{RoswBatch.h/.cu} & M3.6 \\
+Warp-per-state & \file{WarpStateDevice.cuh}, \file{WarpStateTables.cuh/.cu}, \file{WarpBatch.cuh/.cu} & M3.6 \\
+\bottomrule
+\end{tabularx}
+\caption{Where things are (all in \file{src/}).}
+\label{tab:files}
+\end{table}
+
+%======================================================================
+\section{Chemistry on the device}
+\label{sec:chemistry}
+
+\subsection{Mechanism tables}
+
+All tables of a mechanism live in \emph{one} \code{cudaMalloc}. They are packed
+back to back, each starting at the next 256-byte aligned byte offset, so
+\code{int} and \code{double} tables share the buffer and every table is
+aligned for its type. Only the \code{Mechanism} object knows the offsets.
+Conventions the kernels rely on:
+\begin{itemize}
+  \item Arrhenius parameters for every reaction: $\ln A$, $\beta$, $E/R$.
+  \item Reactants and products as CSR over reactions (\code{reac_ptr},
+    \code{reac_idx}, \code{reac_nu}).
+  \item Three \emph{families}: third body, falloff, PLOG. A reaction belongs
+    to at most one, and each family is a strictly increasing list of reaction
+    indices. A kernel walking the reactions in order therefore keeps one
+    counter per family instead of searching.
+  \item Third-body efficiencies are stored as $\epsilon_j-1$, so that
+    $M = c_\mathrm{tot} + \sum_j(\epsilon_j-1)c_j$.
+  \item Falloff: the reaction's own parameters are $k_0$, the family stores
+    $k_\infty$ and five Troe/SRI parameters.
+\end{itemize}
+Sizes range from 10\,KB (H$_2$/CO, 21 species, 62 reactions) to 2.9\,MB
+(CRECK 621, 27\,829 reactions).
+
+\subsection{Thermodynamics}
+
+NASA-7 polynomials, raw coefficients, low or high set chosen by
+$T > T_\mathrm{mid}$ (strictly, as in OpenSMOKE++). Per state the caller
+computes $1/T$ and $\ln T$ once, so no species needs a division or a
+logarithm. Polynomials are evaluated in Horner form:
+\begin{align*}
+  \frac{c_{p,k}}{R} &= a_1 + T(a_2 + T(a_3 + T(a_4 + T a_5))),\\
+  \frac{h_k}{RT} &= a_1 + T\left(\tfrac{a_2}{2} + T\left(\tfrac{a_3}{3} + \dots\right)\right) + \frac{a_6}{T},\qquad
+  \frac{s_k}{R} = a_1\ln T + \dots + a_7 .
+\end{align*}
+The selection between the two sets picks an \emph{address}, not a code path,
+so lanes on both sides of $T_\mathrm{mid}$ do not diverge. The device functions
+keep no state: a kernel computes $g_k/RT$ for all species once per state and
+reuses it.
+
+\subsection{Rates of progress, formation rates and heat release}
+\label{sec:kinetics}
+
+For every reaction $r$, in order (\code{state_formation_rates},
+\file{KineticsDevice.cuh}):
+\begin{enumerate}
+  \item rate constant $k = \exp(\ln A + \beta\ln T - (E/R)/T)$;
+  \item pressure dependence:
+    third body $k \leftarrow kM$;
+    falloff $k = k_\infty \frac{P_r}{1+P_r}F$ with $P_r = k_0 M/k_\infty$ and $F$ = 1 (Lindemann), Troe or SRI;
+    PLOG: interpolation in $\ln P$ between levels;
+  \item rate of progress
+    \begin{equation}
+      q_r = k\Bigl(\prod_j c_j^{\nu'_{jr}} - [\text{reversible}]\,\frac{1}{K_c}\prod_j c_j^{\nu''_{jr}}\Bigr),
+      \qquad \frac{1}{K_c} = \exp\Bigl(\Delta\frac{g}{RT} - \Delta n \ln\frac{P_\mathrm{atm}}{RT}\Bigr);
+    \end{equation}
+  \item scatter: $\dot\omega_k \mathrel{-}= \nu'_{kr} q_r$, $\dot\omega_k \mathrel{+}= \nu''_{kr} q_r$.
+\end{enumerate}
+Then $Q = -\sum_k \dot\omega_k h_k$. Concentrations come from
+$c_k = \rho Y_k/W_k$. Units are OpenSMOKE++'s (kmol, m$^3$, s, K).
+
+No per-reaction array is kept: each reaction is finished and scattered before
+the next one. Per state the kernel needs $c$, $g/RT$ and $\dot\omega$, $\ns$ doubles
+each. They are local arrays sized by a template parameter \code{MaxNs}
+(instances 32, 64, 128, 256, 640; the host picks the smallest that fits).
+
+\subsection{The batch-reactor right-hand side}
+\label{sec:rhs}
+
+Phase~3 integrates constant-pressure reactors, with $\rho$ and $c_p$ frozen
+over the interval as in Basilisk's chemistry step (\code{batch_rhs},
+\file{ReactorDevice.cuh}):
+\begin{equation}
+  T \leftarrow \mathrm{clamp}(T, 200, 5000\,\mathrm K), \quad
+  Y_k \leftarrow \min(Y_k, 1), \quad
+  \frac{dY_k}{dt} = \frac{W_k\dot\omega_k}{\rho}, \quad
+  \frac{dT}{dt} = \frac{Q + \dot q_\mathrm{rad}}{\rho c_p}.
+  \label{eq:rhs}
+\end{equation}
+Two choices here deserve a note.
+\begin{itemize}
+  \item \textbf{No lower bound on $Y_k$ (signed concentrations).} The first
+    version clipped $Y_k$ at 0, as Basilisk does. Then a species that an
+    integrator pushes slightly below zero loses its consumption terms, its
+    Jacobian column becomes zero, and the negative value stays. With the
+    direct LU this stalled CVODE's Newton iteration on H$_2$/CO, or left
+    $-10^{-8}$ of a species and the matching mass in others. With signed
+    concentrations a negative species keeps consuming itself and decays back
+    to zero. The story is in \file{docs/cvode_batch.md}, ``How the RHS bounds were settled''.
+  \item \textbf{Optional optically thin radiation} (\file{Radiation.h}):
+    $\dot q_\mathrm{rad} = -4\sigma k_P (T^4 - T_\mathrm{env}^4)$, with the
+    Planck mean absorption coefficient $k_P = P\sum_i K_i(T)x_i$ over 11
+    radiating species. This is OpenSMOKE++'s \code{kPlanckMix}, which the Basilisk
+    reactor uses. Off by default.
+\end{itemize}
+
+%======================================================================
+\section{Memory layout}
+\label{sec:layout}
+
+The layout follows from one rule: \emph{the addresses that the lanes of a warp
+touch at the same instant must be contiguous}. Which addresses those are
+depends on the thread mapping (\cref{sec:mapping}), so the same array can
+have different layouts in different kernels. \Cref{fig:layouts} summarises the
+three that appear in the code.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=5.2mm,y=5.2mm, cell/.style={draw, minimum size=5.2mm, inner sep=0, font=\scriptsize}]
+  \def\colA{cA!35}\def\colB{cB!35}\def\colC{cC!35}\def\colD{cD!45}
+  % ---------- state-major ----------
+  \node[anchor=west, font=\small\bfseries] at (-0.5,3.3) {state-major: $y[s(\ns{+}1)+k]$};
+  \foreach \s/\c in {0/\colA,1/\colB,2/\colC,3/\colD} {
+    \foreach \k in {0,...,3} {
+      \pgfmathtruncatemacro{\x}{4*\s+\k}
+      \node[cell, fill=\c] at (\x,2) {$_{\k}$};
+    }
+  }
+  \draw[decorate,decoration={brace,mirror,amplitude=3pt}] (-0.5,1.4) -- (3.5,1.4)
+     node[midway,below=3pt,font=\scriptsize,align=center] {one state: read by a lane group\\(warp-per-state)};
+  % ---------- entry-major ----------
+  \node[anchor=west, font=\small\bfseries] at (-0.5,-1.6) {entry-major: $J[e\,n+s]$, $a[p\,n+s]$};
+  \foreach \k in {0,...,3} {
+    \foreach \s/\c in {0/\colA,1/\colB,2/\colC,3/\colD} {
+      \pgfmathtruncatemacro{\x}{4*\k+\s}
+      \node[cell, fill=\c] at (\x,-2.9) {$_{\k}$};
+    }
+  }
+  \draw[decorate,decoration={brace,mirror,amplitude=3pt}] (-0.5,-3.5) -- (3.5,-3.5)
+     node[midway,below=3pt,font=\scriptsize,align=center] {entry 0 of every state: read by a warp\\(thread-per-state)};
+  % ---------- SoA with ld -------
+  \node[anchor=west, font=\small\bfseries] at (18.2,3.3) {\code{BatchState}: SoA rows of $\mathit{ld}$};
+  \foreach \r/\lab in {0/T,1/P,2/Y_1,3/\vdots,4/Y_{n_s},5/\dot\omega,6/Q} {
+    \node[font=\scriptsize, anchor=east] at (18.6,2-\r*0.85) {$\lab$};
+    \foreach \s in {0,...,5} {
+      \ifnum\s<4 \def\fc{cA!15}\else\def\fc{cG!30}\fi
+      \node[cell, minimum height=4.4mm, fill=\fc] at (19+\s,2-\r*0.85) {};
+    }
+  }
+  \node[font=\scriptsize, align=center] at (21.5,-4.4) {$n$ states, then padding\\up to $\mathit{ld} = 32\lceil n/32\rceil$ (grey)};
+  % legend
+  \foreach \s/\c in {0/\colA,1/\colB,2/\colC,3/\colD} {
+    \node[cell, fill=\c] at (1+3.2*\s,-6.4) {};
+    \node[font=\scriptsize, anchor=west] at (1.4+3.2*\s,-6.4) {state \s};
+  }
+\end{tikzpicture}
+\caption{Layouts used in the code, on 4 states of 4 entries. The number in
+each cell is the entry (species, Jacobian entry or LU position), the colour
+the state. Thread-per-state kernels want entry-major arrays. Warp-per-state
+kernels want state-major arrays, which is also CVODE's layout.}
+\label{fig:layouts}
+\end{figure}
+
+\subsection{Phase 1: the batch of states}
+
+\code{BatchState} holds \emph{all} per-state arrays in one allocation of
+$\mathit{ld}(3+2\ns)$ doubles, as species-major rows of $\mathit{ld}$:
+$[T \mid P \mid Y \mid \dot\omega \mid Q]$, with $Y_k$ of state $s$ at
+$k\,\mathit{ld}+s$. With one thread per state, lane $s$ reads $Y[k\,\mathit{ld}+s]$, so
+every species access of a warp is one coalesced run. A toy memory-bound kernel
+on the laptop GPU measured the gain of this SoA layout over AoS at
+1.0$\times$ for 10 species, 1.9$\times$ for 53 and 5.1$\times$ for 621. The gap grows
+once a state's row spans many cache lines.
+\begin{itemize}
+  \item $\mathit{ld}$ is $n$ rounded up to a multiple of 32, so every row starts
+    256-byte aligned.
+  \item Padding states hold a benign valid state ($T = 1000$\,K, $P = 1$\,atm,
+    $Y_k = 1/\ns$), so kernels may compute them without producing inf or NaN.
+  \item The caller passes AoS. \code{upload} and \code{download} repack on the
+    host through staging buffers allocated once.
+\end{itemize}
+
+\subsection{Phase 3: the ODE vector}
+
+The integrators work on the vector of~\eqref{eq:ivp}, laid out
+\textbf{state-major}, $y[s(\ns+1)+k]$ with $T$ last, exactly $n$ states and
+no padding. This is the layout of a CVODE vector, which has no room for
+padding, and it keeps one state contiguous, which is what a per-state
+integrator works on. $P$, $\rho$ and $c_p$ are separate per-state arrays.
+
+The large per-state arrays (the Jacobian $J$, the LU factors $a$, the Rosenbrock
+stages) get the layout that their kernel's mapping wants:
+\begin{itemize}
+  \item \textbf{thread-per-state kernels}: entry-major, $J[e\,n+s]$,
+    $a[p\,n+s]$. A warp reads the same entry of 32 neighbouring states,
+    256 contiguous bytes. On GRI at 16\,000 states, Nsight Compute on the
+    laptop measured \code{lu_factor} going from 47.3 to 3.6\,\textmu s per state, and
+    \code{batch_jacobian} from 25.0 to 3.8\,\textmu s, when they moved from
+    state-major to entry-major;
+  \item \textbf{warp-per-state kernels}: state-major, contiguous per state,
+    because the lanes of a group work on entries of the same state. This is
+    also CVODE's own matrix layout (a block-diagonal
+    \code{SUNMatrix_cuSparse}), so option A on warp kernels needs no transpose.
+\end{itemize}
+
+%======================================================================
+\section{Jacobian and fixed-pattern sparse LU}
+\label{sec:jacobian}
+
+Both integrators solve many linear systems
+\begin{equation}
+  (I - \gamma J)\,\vec x = \vec b, \qquad J = \frac{\partial \vec f}{\partial \vec y},
+  \label{eq:newton}
+\end{equation}
+one per state, with $\gamma$ proportional to the step size. The sparsity
+pattern of $J$ depends only on the mechanism, so all symbolic work is done
+once on the host (\file{JacobianPattern.h}, CUDA-free). Only numeric work is
+repeated on the device.
+
+\subsection{Formulation: the fixed-molar-mass Jacobian}
+
+Concentrations depend on all mass fractions through the mixture molar mass:
+\begin{equation*}
+  c_k = \frac{\rho Y_k}{W_k},\quad \rho = \frac{P W_\mathrm{mix}}{RT},\quad
+  \frac{\partial c}{\partial Y} = D - \vec c\,\vec v^{\,T},\quad
+  D = \mathrm{diag}\!\left(\frac{\rho}{W_m}\right),\ v_m = \frac{W_\mathrm{mix}}{W_m}.
+\end{equation*}
+With $J_c$ the Jacobian of $\vec f$ with respect to the concentrations, the species block is
+\begin{equation}
+  J_{YY} = J_c D - (J_c \vec c)\,\vec v^{\,T}:
+\end{equation}
+a sparse matrix plus a \emph{dense} rank-one term. cuSMOKE uses only the
+sparse part $J_cD$, the \textbf{FixedMW} Jacobian (the Jacobian with
+$W_\mathrm{mix}$ held at its current value). Its $T$ row and column are exact.
+Dropping the rank-one term keeps $J$ sparse:
+\begin{itemize}
+  \item for a Rosenbrock-W method an approximate Jacobian costs no accuracy
+    (\cref{sec:optionC});
+  \item for CVODE's Newton iteration it costs a little convergence speed. At
+    the test states the contraction factor of Newton with the FixedMW against
+    the full Jacobian was at most 0.16.
+\end{itemize}
+
+\subsection{Pattern}
+
+\code{jacobian_pattern} gives a CSR pattern, with the diagonal always present:
+\begin{itemize}
+  \item species row $k$, species column $m$: some reaction with a nonzero
+    \emph{net} coefficient of $k$ whose rate depends on $m$ (a reactant, a
+    product of a reversible reaction, or a species with efficiency $\ne 1$ in
+    its third-body or falloff list);
+  \item species row $k$, $T$ column: $k$ has a net coefficient in some reaction;
+  \item $T$ row: the union of the species rows, since $Q = -\sum_k h_k\dot\omega_k$.
+\end{itemize}
+A test checks the pattern against the RHS itself: every $y_m$ is moved by a
+large step and every $f_k$ that changes must be in the pattern.
+
+\subsection{Ordering, symbolic factorization, elimination schedule}
+
+The LU is computed \textbf{without pivoting}, so its structure is fixed and can
+be planned once:
+\begin{enumerate}
+  \item \textbf{Ordering}: exact minimum degree on $A + A^T$, giving a
+    permutation $P$ and the matrix $B = PAP^T$.
+  \item \textbf{Symbolic LU} of $B$ (exact for unsymmetric $B$): row $i$ of
+    $L+U$ is row $i$ of $B$ plus, for each $k<i$ in it (in increasing order),
+    the $U$ part of row $k$.
+  \item \textbf{Elimination schedule} (\code{LuSymbolic}): the values $a[\,]$
+    in LU order, row by row (IKJ Doolittle). Each lower entry $(i,k)$ is
+    divided by the pivot $a_{kk}$, then $a_{ij} \mathrel{-}= a_{ik}a_{kj}$ over
+    the $U$ part of row $k$, with the destinations precomputed in
+    \code{upd_dst}. A map \code{from_a} scatters $J$ into the LU positions,
+    so assembling $I-\gamma J$ is a single pass.
+\end{enumerate}
+\Cref{fig:lu-pattern} shows the result on GRI~3.0 and
+\cref{fig:lu-flops} on all five test mechanisms. With minimum degree,
+$\mathrm{nnz}(L+U)$ is only 1.01 to 1.21 times $\mathrm{nnz}(J)$, and the
+factorization costs 1.6$\times$ (H$_2$/CO) to 23$\times$ (CRECK 621) fewer
+FLOPs than in the natural order. SciPy's SuperLU, given the same order,
+reproduces the counts exactly. Its own minimum-degree ordering is within 1.3\%
+in nnz, and its default COLAMD is much worse on these matrices.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/lu_pattern_gri30.pdf}
+\caption{GRI 3.0 ($n = 54$, third body exact): pattern of $J$, the same
+matrix in minimum-degree order, and the factors $L+U$ with the fill-in in red.
+Produced by \file{docs/figures/lu_pattern.py} from \code{test_jacobian_fd --mtx},
+which checks the fill against \code{LuSymbolic}.}
+\label{fig:lu-pattern}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  ybar, bar width=7pt, width=0.95\textwidth, height=5.6cm,
+  ymode=log, log origin=infty, ymin=1e3, ymax=5e8,
+  symbolic x coords={H2/CO (22),GRI 3.0 (54),CRECK 114 (115),CRECK 368 (369),CRECK 621 (622)},
+  xtick=data, x tick label style={font=\small},
+  ylabel={FLOPs per factorization}, ylabel style={font=\small},
+  legend style={at={(0.02,0.97)}, anchor=north west, font=\small, draw=none, fill=none},
+  enlarge x limits=0.13, ymajorgrids, grid style={cG!25},
+]
+\addplot[fill=cB!70, draw=none] coordinates {(H2/CO (22),3411) (GRI 3.0 (54),99572) (CRECK 114 (115),870956) (CRECK 368 (369),31043228) (CRECK 621 (622),148273265)};
+\addplot[fill=cA!80, draw=none] coordinates {(H2/CO (22),2107) (GRI 3.0 (54),25321) (CRECK 114 (115),181130) (CRECK 368 (369),2524505) (CRECK 621 (622),6498914)};
+\legend{natural order, minimum degree}
+\end{axis}
+\end{tikzpicture}
+\caption{Cost of one numeric LU of $I-\gamma J$, natural order against minimum
+degree (\code{LuSymbolic}, \file{docs/jacobian.md}). In parentheses, $n = \ns+1$.}
+\label{fig:lu-flops}
+\end{figure}
+
+\paragraph{Why no pivoting is safe here.} The matrix is $I - \gamma J$ with
+small $\gamma$, close to the identity in the directions that matter. On random
+physical states of every mechanism, and on the 8 H$_2$/CO and GRI test
+batches, at $\gamma$ from $10^{-8}$ to $10^{-4}$\,s, the worst relative residual
+$\|M\vec x-\vec b\|/(\|M\|\|\vec x\|)$ was below $10^{-17}$. The smallest pivot
+relative to its row was $2\times10^{-11}$. Stiff rows have off-diagonal
+entries far above 1, but that does no harm. A zero or non-finite pivot is still
+detected and reported per state, and the integrator then rejects the step.
+
+\subsection{Analytic device Jacobian}
+
+\code{batch_jacobian} writes the FixedMW Jacobian of every state into the
+pattern, with caller-given strides (state- or entry-major). Per reaction:
+\begin{itemize}
+  \item species columns from mass action, forward and reverse, plus
+    $\frac{\partial k}{\partial M}(\epsilon_m-1)(\text{fwd}-\text{rev})$ for third body and falloff;
+  \item the $T$ column at fixed $Y$:
+    $\frac{dk}{dT}(\text{fwd}-\text{rev}) - k\,\text{rev}\,\frac{d\ln(1/K_c)}{dT}$,
+    plus a $-1/T$ term because every concentration scales as $1/T$ (Euler's
+    theorem on the mass-action products);
+  \item rate-constant derivatives: Arrhenius
+    $d\ln k/dT = (\beta + (E/R)/T)/T$; falloff through
+    $d\ln k/d\ln P_r = 1/(1+P_r) + d\ln F/d\ln P_r$; PLOG by the same
+    $\ln P$ interpolation;
+  \item a final pass converts the species rows from concentrations to mass
+    fractions and builds the $T$ row from $-\sum_k H_k J_{km}/(\rho c_p)$.
+\end{itemize}
+The Jacobian is the derivative of the RHS \emph{as evaluated}: a column whose
+variable is outside its bound (\cref{eq:rhs}) is zero, since the RHS does not
+depend on it there.
+
+\subsection{Device LU}
+
+\file{LUFactorDevice.cuh} holds the three steps for one state, every array
+addressed through strides: \code{assemble_lu} ($I-\gamma J$ into the LU
+positions), \code{factor_lu} (the schedule above, returns false on a bad
+pivot) and \code{solve_lu} (forward and backward substitution in permuted
+indices). Batched kernels run them one thread per state. The warp versions
+(\cref{sec:warp}) split each step over the lanes of a group.
+
+%======================================================================
+\section{Integrating the batch}
+\label{sec:integrators}
+
+Each chemistry call integrates every state of~\eqref{eq:ivp} from $0$ to
+$\Delta t$. The states are independent, but their stiffness can differ by
+orders of magnitude: a cold cell needs one step, an igniting one a thousand.
+Three designs were considered (\file{docs/literature-phase3.md}):
+\begin{description}
+  \item[Option A] one ODE integrator over the whole batch, treated as a
+    single system of $n(\ns+1)$ unknowns (what PelePhysics and Zero-RK do on
+    the GPU);
+  \item[Option B] option A on groups of states sorted by expected cost
+    (Zero-RK's recipe);
+  \item[Option C] an adaptive integrator per state, inside one kernel.
+\end{description}
+A and C were built. B was not (\cref{sec:decision}).
+
+\subsection{Option A: CVODE over the batch}
+\label{sec:optionA}
+
+\code{cvode_batch} runs SUNDIALS CVODE (BDF, variable order) on an
+\code{NVECTOR_CUDA} vector holding the whole batch, with \code{batch_rhs} as
+$\vec f$. Each BDF step solves the implicit stage with a modified Newton
+iteration on $M = I - \gamma J$, $\gamma = h\beta_0$:
+\begin{equation*}
+  M\,\delta^{(m)} = -G(\vec y^{(m)}), \qquad \vec y^{(m+1)} = \vec y^{(m)} + \delta^{(m)},
+\end{equation*}
+and CVODE keeps $J$ and the factors of $M$ across steps. It recomputes $J$
+when Newton converges badly and refactors when $\gamma$ changes by more than
+30\% or every 20 steps. On one of the real batches below (8071 cells, 81
+steps) that meant 2 Jacobians and 18 factorizations in all.
+
+\paragraph{Linear solver.} The batch's matrix is block diagonal, so each
+block can be factored on its own.
+\code{SUNLinSol_cuSmokeLU} (\file{SunLinSolLu.cu}) does that with the
+fixed-pattern LU of \cref{sec:jacobian}:
+\begin{itemize}
+  \item it is a \code{SUNLINEARSOLVER_DIRECT} solver with a block-CSR
+    \code{SUNMatrix_cuSparse}, so CVODE calls its setup only when it wants a
+    new factorization. A matrix-embedded solver would refactor at every
+    Newton iteration;
+  \item a flagged pivot is returned as a recoverable failure, and CVODE retries with
+    a smaller step;
+  \item \textbf{fused setup} (default since 2026-11-19): \code{cvode_batch}
+    provides its own linear-system function, keeps $J$ in CVODE's matrix and
+    assembles $I-\gamma J$ inside the factor kernel. This removes SUNDIALS'
+    \code{SUNMatScaleAddI} (13 to 16\% of option A's GPU time on the A30 trace) and
+    CVODE's copies of $J$. On the laptop it saved 11\% on a real batch;
+  \item the RHS, $J$ and the LU run on \code{WarpBatch}'s warp-per-state kernels
+    (32 lanes) by default. Thread-per-state kernels remain selectable.
+\end{itemize}
+Matrix-free SPGMR (no preconditioner) is still available as a low-memory
+fallback. It was slower on every batch with chemistry.
+
+\paragraph{The weakness: step inflation.} One integrator means one step size
+and one error norm for the whole batch. At every moment of $\Delta t$ the batch
+takes the step of its stiffest state (\cref{fig:inflation}). Its cost is set by
+the inflation
+\begin{equation}
+  I = \frac{\text{batch steps}}{\text{mean steps per state}} .
+\end{equation}
+Measured values of $I$: 2 to 3.4 on real Basilisk cells, which are
+quasi-steady over a call and whose fine-step phases coincide; 14 to 18 on the
+synthetic ignition and burning batches. A related artefact comes from judging
+the batch with one weighted RMS norm over $n(\ns+1)$ components: a single state
+can reach about $\sqrt{n(\ns+1)}$ tolerance units while the norm still passes.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=11cm, y=5mm]
+  \def\row#1#2#3{\draw[cG] (0,#1) -- (1,#1); \node[anchor=east, font=\small] at (-0.01,#1) {#2};
+    \foreach \t in {#3} \draw[thick] (\t,#1-0.35) -- (\t,#1+0.35);}
+  \node[font=\small\bfseries, anchor=west] at (0,9.2) {option C: each state takes its own steps};
+  \row{8}{cold}{0,1}
+  \row{7}{burning}{0,0.2,0.4,0.55,0.7,0.85,1}
+  \row{6}{igniting}{0,0.1,0.18,0.24,0.29,0.33,0.36,0.385,0.405,0.42,0.435,0.45,0.465,0.48,0.5,0.53,0.57,0.62,0.7,0.8,0.9,1}
+  \node[font=\small\bfseries, anchor=west] at (0,4.2) {option A: the batch takes the union of the fine phases};
+  \foreach \y/\lab in {3/cold,2/burning,1/igniting} {
+    \row{\y}{\lab}{0,0.1,0.18,0.2,0.24,0.29,0.33,0.36,0.385,0.4,0.405,0.42,0.435,0.45,0.465,0.48,0.5,0.53,0.55,0.57,0.62,0.7,0.8,0.85,0.9,1}
+  }
+  \draw[arr] (0,-0.2) -- (1.03,-0.2) node[right, font=\small] {$t$};
+  \node[below, font=\small] at (0,-0.2) {0}; \node[below, font=\small] at (1,-0.2) {$\Delta t$};
+\end{tikzpicture}
+\caption{Schematic of step inflation (not measured data). Option C pays
+$\sum_s(\text{steps}_s)$. Option A pays $n$ times the number of batch steps,
+and that number is at least the largest per-state count.}
+\label{fig:inflation}
+\end{figure}
+
+\subsection{Option C: a Rosenbrock-W method per state}
+\label{sec:optionC}
+
+Option C integrates each state with its own step size and error norm using
+\textbf{ROS34PW2}, a 4-stage, order-3 Rosenbrock-W method with an embedded
+order-2 solution (Rang and Angermann). The reasons for this choice:
+\begin{itemize}
+  \item \textbf{One-step and non-iterative.} Each attempt costs a fixed amount
+    of work: 1 factorization, 3 RHS evaluations, 4 solves. There is no Newton loop, so
+    states running side by side in a warp take the same code path.
+  \item \textbf{W property.} The order holds for \emph{any} matrix in place of
+    $J$. The FixedMW Jacobian, which drops a rank-one term, and a Jacobian
+    reused for several steps are both legal. A classical Rosenbrock method
+    needs the exact $J$. A unit test (\code{rosw_order}, Kaps problem)
+    checks that the observed order is 3 with exact, perturbed, frozen and zero
+    Jacobians.
+  \item \textbf{L-stable and stiffly accurate}, so cold and equilibrated
+    states take large steps.
+\end{itemize}
+
+\paragraph{The step} is written in the transformed form (Hairer and Wanner,
+IV.7), which needs no Jacobian-vector products: $J$ enters only through the
+matrix. With $\vec u_i = \sum_j \Gamma_{ij}\vec k_j$:
+\begin{align}
+  (I - h\gamma J)\,\vec u_i &= h\gamma\, \vec f\Bigl(\vec y + \sum_{j<i} a_{ij}\vec u_j\Bigr) + \gamma\sum_{j<i} c_{ij}\vec u_j, \qquad i = 1,\dots,4, \\
+  \vec y_\mathrm{new} &= \vec y + \sum_i m_i \vec u_i, \qquad
+  \vec e = \sum_i (m_i - \hat m_i)\,\vec u_i,
+\end{align}
+with $a = A\Gamma^{-1}$, $c = \mathrm{diag}(1/\gamma) - \Gamma^{-1}$,
+$m = b^T\Gamma^{-1}$, $\gamma = 0.43586652150845900$. All four stages share one
+factorization of $I - h\gamma J$.
+
+\paragraph{Step-size control.} The error is a weighted RMS norm per state, with
+weights $\mathrm{atol}_j + \mathrm{rtol}\max(|y_j|, |y_{\mathrm{new},j}|)$.
+The new step is $h\cdot\mathrm{clamp}(0.9E^{-1/3}, 0.2, 5)$, with no growth
+right after a rejection. After a bad pivot or a non-finite value the step is
+cut to $h/4$. The first step is $h_0 = 0.01\|\vec y\|/\|\vec f(\vec y)\|$, and
+the last step lands exactly on $\Delta t$.
+
+\paragraph{Jacobian reuse.} With \code{jacobian_age} $= K$, a state keeps its
+$J$ for up to $K$ accepted steps (default 20). A fixed cap alone was bad on
+burning states, where a stale $J$ fails at its first reuse. Two rules make
+the reuse adapt per state:
+\begin{itemize}
+  \item \textbf{retry}: a rejection on a reused $J$ retries the same $h$ with a
+    fresh $J$, instead of cutting $h$;
+  \item \textbf{backoff}: after a failed reuse, a fresh $J$ for the next
+    \emph{wait} accepted steps. \emph{wait} starts at 8, doubles on every
+    further failure up to 512, and is halved on every accepted step that used
+    a reused $J$.
+\end{itemize}
+
+\begin{algorithm}[t]
+\caption{Option C on one state (\file{tests/rosw_method.h}; kernel in \file{src/RoswBatch.cu})}
+\label{alg:rosw}
+\begin{algorithmic}[1]
+\State $t\gets 0$, $h \gets h_0$, $\vec f_0 \gets \vec f(\vec y)$, $J \gets J(\vec y)$
+\While{$t < \Delta t$}
+  \State $h \gets \min(h, \Delta t - t)$
+  \If{\textbf{not} \Call{Factor}{$I - h\gamma J$}} $h \gets h/4$; \textbf{continue} \EndIf
+  \State $\vec u_1..\vec u_4 \gets$ \Call{Stages}{$\vec y, \vec f_0, h$} \Comment{3 RHS, 4 solves}
+  \State $E \gets \|\vec e\|_\mathrm{WRMS}$
+  \If{$E \le 1$}
+    \State $\vec y \gets \vec y_\mathrm{new}$, $t \gets t + h$, $\vec f_0 \gets \vec f(\vec y)$
+    \State refresh $J$ if its age reached $K$ or the backoff asks for it
+  \ElsIf{$J$ was reused}
+    \State $J \gets J(\vec y)$; start or double the backoff; retry the same $h$
+    \State \textbf{continue}
+  \EndIf
+  \State $h \gets h\cdot\mathrm{clamp}(0.9E^{-1/3}, 0.2, 5)$ \Comment{no growth after a rejection}
+\EndWhile
+\end{algorithmic}
+\end{algorithm}
+
+\paragraph{Port to the GPU, call for call.} The CPU method is written against
+an interface of four calls (\code{RoswProblem}: \code{rhs}, \code{jacobian},
+\code{factor}, \code{solve}), each matching one device function. The GPU
+kernel therefore makes the same decisions, and the GPU test requires the
+kernel to take the CPU twin's accepted and rejected steps within 2\%. In
+practice they match to 0.00\% on every test batch (\cref{sec:validation}).
+
+%======================================================================
+\section{Thread mappings}
+\label{sec:mapping}
+
+\subsection{Thread-per-state}
+
+One thread integrates or evaluates one state. Warps are uniform by
+construction: all lanes walk the same reaction list, so table reads are
+warp-uniform and branches on the reaction family never diverge. Per-state
+temporaries are local arrays, which CUDA interleaves by lane (coalesced for
+free). The large arrays are entry-major (\cref{sec:layout}).
+
+\paragraph{Block size.} \code{block_size_for} (\file{LaunchConfig.cuh}) is
+\emph{wave-aware}: among the block sizes that keep the maximum resident threads per SM
+(from the occupancy API), it picks the one that puts the fewest threads on the
+busiest SM, since blocks go to SMs as whole units. The answer is cached per kernel
+and device. On the CRECK 621 rates kernel at 16\,384 states on the laptop, this
+raised SM activity from 67\% to 99\% and cut the kernel from 843 to 582\,ms.
+
+\paragraph{Limits.} A state is a long serial chain: one thread walks all
+reactions, then all eliminations, step after step. The batch takes as long as
+its slowest state, and the lanes of states that finished early sit idle. On a
+batch with 1\% igniting states, Nsight measured 1.27 active lanes out of 32.
+
+\subsection{Warp-per-state}
+\label{sec:warp}
+
+A group of $G = 8$, 16 or 32 lanes integrates one state together
+(\file{WarpStateDevice.cuh}). For option C the grid is \emph{persistent}: as
+many groups as fit on the GPU at once, each drawing the next state from a
+global atomic counter (\cref{fig:warp}). Idle lanes are recovered without
+compaction, and the per-state work arrays exist once per resident group, not
+once per state. The method and its decisions are unchanged: every reduction is
+an \texttt{xor} butterfly whose result is identical on all lanes, so the group
+takes every branch together.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\small]
+  \node[box, minimum width=8.5cm, minimum height=7mm, fill=cD!15] (q) {states $0,1,2,\dots,n-1$ \quad (next $\gets$ \code{atomicAdd(&counter, 1)})};
+  \foreach \i in {0,1,2} {
+    \node[draw, rounded corners=2pt, minimum width=3.3cm, minimum height=2.5cm, fill=cG!6, below=12mm of q, xshift=(\i-1)*3.8cm] (sm\i) {};
+    \node[anchor=north] at (sm\i.north) {SM \i};
+    \foreach \w in {0,1} {
+      \node[draw, fill=cC!15, minimum width=2.8cm, minimum height=5mm, anchor=north] (w\i\w) at ($(sm\i.north)+(0,-0.55-\w*0.75)$) {};
+    }
+    \draw[arr, cG] (q.south) -- (sm\i.north);
+  }
+  % lane groups detail in SM0 warp 0: four groups of 8
+  \foreach \g/\c in {0/cA,1/cB,2/cC,3/cD} {
+    \node[fill=\c!50, minimum width=6.6mm, minimum height=4mm, inner sep=0] at ($(w00.west)+(0.4+\g*0.67,0)$) {};
+  }
+  \node[font=\scriptsize] at (w01) {one state, $G=32$};
+  \node[font=\scriptsize, below=1mm of sm0.south, align=center] {$G=8$: four states per warp};
+  \node[font=\scriptsize, below=1mm of sm2.south, align=center] {shared memory per group: $c$, $g/RT$,\\ $h/RT$, pivots, row, solve vector};
+\end{tikzpicture}
+\caption{Option C warp-per-state: a persistent grid. Each lane group takes a
+state from a global queue, integrates it over $\Delta t$ and takes the next. Small
+mechanisms use $G = 8$, so four states share a warp.}
+\label{fig:warp}
+\end{figure}
+
+How the lanes split each part of the work:
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l X X@{}}
+\toprule
+Part & Lanes take & Made possible by (host tables, \code{WarpStateTables}) \\
+\midrule
+rates of progress & reactions, in an order sorted by code path (family, falloff type, PLOG levels, reversibility) & reaction order and family index \\
+$\dot\omega$ & chunks of 16 reactions per species, then species: a gather, no atomics, deterministic & stoichiometry by species, chunk index \\
+scatter into $J$ & reactions; \code{atomicAdd} into precomputed positions & (reaction, column) $\to$ position map \\
+$J$ to mass fractions, $T$ row & entries of the species rows & row and $T$-row position of each entry \\
+LU factor & updates of one elimination, on a dense copy of the row in shared memory; one division per row ($1/u_{ii}$) & $L$ and $U$ by columns \\
+LU solve & by columns: once $z_i$ is known, the rows below (above) it & \\
+\bottomrule
+\end{tabularx}
+\caption{Work sharing inside a lane group (\file{docs/rosenbrock.md}, ``Warp-per-state'').}
+\label{tab:warp}
+\end{table}
+
+Each line of \cref{tab:warp} came from a profile. Two lessons stand out:
+\begin{itemize}
+  \item \textbf{Redundant FP64 work is expensive.} On a GPU with FP64 at 1:32 of
+    FP32, a division or a shuffle reduction that all 32 lanes repeat costs as
+    much as 32 different ones. Row-oriented solves and one division per
+    elimination had to go.
+  \item \textbf{Divergence between reactions.} Neighbouring lanes taking
+    reactions of different families ran with 8 to 12 of 32 lanes active,
+    until the reactions were sorted by code path (then 23 to 29).
+\end{itemize}
+
+\paragraph{Lanes per state.} 62 reactions (H$_2$/CO) leave about 2 per lane in a
+warp of 32, while the serial parts (the LU's row loop, the step control) cost
+the same. So the default is \code{auto_lanes}: 8 lanes below 128 reactions,
+32 otherwise. It was the fastest variant, or within 4.1\% of it, in every case
+measured on the laptop.
+
+\paragraph{Option A on warp kernels.} \code{WarpBatch} reuses the same device
+functions for option A's four batch operations (RHS, $J$, factor, solve), with
+every array state-major, CVODE's own layout. There the grid is not a queue,
+since every state does the same work in a call. Thread kernels win at very
+large batches of small mechanisms. Warp kernels win at the batch sizes of the
+real workload. On the A30 at 8071 real cells, the warp kernels were faster for
+all four operations: RHS 1.30$\times$, $J$ 2.17$\times$, factor 2.02$\times$,
+solve 1.53$\times$.
+
+%======================================================================
+\section{Validation}
+\label{sec:validation}
+
+Every layer is checked against an independent reference before the next one
+is built on it (\cref{fig:validation}). Two habits recur:
+\begin{itemize}
+  \item \textbf{Error scales that survive cancellation.} Rates are compared
+    relative to the \emph{gross} rates ($|$forward$|+|$backward$|$), because
+    net rates cancel near equilibrium. Third-body terms are also divided by
+    the condition number of $M$.
+  \item \textbf{Checking the check.} A test's thresholds are validated by
+    injecting known defects and requiring them to fail, while acceptable
+    variants must pass. Examples: a Jacobian computed at $T(1+10^{-10})$ must
+    pass and one at $T(1+10^{-8})$ must fail; an LU that skips the last update
+    of each row must fail; a stale $J$ in the Rosenbrock twin must fail the
+    step-count check.
+\end{itemize}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\small, every node/.append style={text width=2.6cm}]
+  \tikzset{ann/.style={font=\scriptsize, text width=3.1cm, align=center}}
+  \node[dev] (t) at (0,0) {tables\\ round trip};
+  \node[dev] (k) at (3.6,0) {$\dot\omega$, $Q$, $q_r$};
+  \node[dev] (r) at (7.2,0) {reactor RHS};
+  \node[dev] (j) at (10.8,0) {Jacobian};
+  \node[integ] (ct) at (0,-2.6) {option C\\(CPU twin)};
+  \node[integ] (c) at (3.6,-2.6) {option C\\(GPU)};
+  \node[dev] (l) at (7.2,-2.6) {sparse LU};
+  \node[integ] (a) at (10.8,-2.6) {option A};
+  \draw[arr] (t)--(k); \draw[arr] (k)--(r); \draw[arr] (r)--(j);
+  \draw[arr] (j)--(l); \draw[arr] (l)--(a); \draw[arr] (l)--(c);
+  \draw[arr, dashed] (ct)--(c);
+  \node[ann, above=1mm of t] {OpenSMOKE++ interface};
+  \node[ann, above=1mm of k] {OpenSMOKE++, $<10^{-10}$};
+  \node[ann, above=1mm of r] {CPU RHS on OpenSMOKE++};
+  \node[ann, above=1mm of j] {finite differences; both layouts bit-equal};
+  \node[ann, below=1mm of ct] {Kaps order test; steps against CVODE};
+  \node[ann, below=1mm of c] {reference datasets; twin step for step};
+  \node[ann, below=1mm of l] {CPU schedule, backward error};
+  \node[ann, below=1mm of a] {reference datasets};
+\end{tikzpicture}
+\caption{Validation chain. Each box is a ctest family, and the annotation is what it is compared with. Solid arrows: built on. Dashed: the CPU twin is the GPU kernel's step-count reference.}
+\label{fig:validation}
+\end{figure}
+
+\subsection{Kinetics and RHS}
+
+\code{test_kineticsload} compares $q_r$, $\dot\omega_k$ and $Q$ with OpenSMOKE++
+on 1000 random states per mechanism: $T$ from 300 to 3000\,K, $P$ from
+$10^{-3}$ to $10^3$\,atm, four kinds of composition. The worst errors on the
+laptop GPU are $1.4\times10^{-13}$ (GRI) to $2.6\times10^{-13}$ (CRECK 368),
+against a target of $10^{-10}$. Injected bugs (Lindemann skipped, PLOG not
+interpolated, Troe term dropped) give errors of 0.2 or more. The RHS test adds
+states outside the bounds: clamped $T$, $Y_k > 1$ and negative $Y_k$.
+
+\subsection{Reference datasets}
+
+Integrators are checked on reference datasets: the same states integrated one
+at a time by serial CVODE on the CPU, at very tight tolerances
+($\mathrm{rtol}=10^{-12}$, $\mathrm{atol}_Y = 10^{-16}$), on the CPU twin of
+the RHS. The batches are designed to stress different regimes:
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l X@{}}
+\toprule
+Batch & States \\
+\midrule
+\code{cold} & fresh fuel/air at 300--800\,K: nothing happens over $\Delta t$ \\
+\code{ignition} & states that ignite within $\Delta t = 10^{-5}$\,s, taken from 1100--1500\,K ignition trajectories \\
+\code{burning} & the same trajectories after ignition: steep rise and approach to equilibrium \\
+\code{mixed} & 99\% cold + 1\% igniting, shuffled: the worst case for a shared step \\
+\code{snapshot} & gas cells of a real Basilisk run (\code{make_reference --cells}) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The error of a state is measured in tolerance units with a max norm, species
+clamped to $[0,1]$:
+\begin{equation}
+  e_s = \max_k \frac{|y_k - y_k^\mathrm{ref}|}{\mathrm{rtol}\,|y_k^\mathrm{ref}| + \mathrm{atol}_k}.
+\end{equation}
+Near ignition the \emph{global} error of any integrator is far above one
+tolerance unit, because thermal runaway amplifies timing errors. Run through
+the same test, OpenSMOKE++'s own BDF solver ends at $5.8\times10^4$ units on
+H$_2$/CO ignition. Limits are therefore set per batch at ten times what a
+correct solver reaches. They catch failures (no ignition, NaN, a wrong RHS),
+not small inaccuracies.
+
+\subsection{The step-for-step twin}
+
+A W-method converges with any Jacobian, so a kernel with a wrong or stale $J$
+still reaches reference accuracy: it only takes more steps. Accuracy alone
+cannot catch it. The option C GPU test therefore runs the CPU method over the
+same states (\code{RoswTwin}) and requires the batch's accepted steps and
+attempts to be within 2\% of the twin's. Measured: every state takes
+\emph{exactly} the twin's accepted steps, rejections and Jacobians on all
+H$_2$/CO, GRI and CRECK 114 batches, on the laptop (sm\_75) and on the A30
+(sm\_80), with thread- and warp-per-state, at Jacobian age 1 and 20. A stale
+$J$ in the twin, by contrast, adds 8\% to 1181\% steps.
+
+%======================================================================
+\section{Performance and the integrator decision}
+\label{sec:decision}
+
+All numbers are wall times including transfers, Release builds, taken from
+the pages on the integrator choice, on option~C and on option~A in \file{docs/}. The production-like GPU is an NVIDIA A30 (sm\_80,
+FP64 at 1:2 of FP32). The development laptop has a GTX 1650 Ti Max-Q (sm\_75,
+FP64 at 1:32), so its timings say little about FP64-heavy code.
+
+\subsection{The real workload}
+
+The reference workload is a Basilisk run of a biomass pellet burning in air
+(the ``Fatehi case'': Solid-gas-88 mechanism, 87 species, 1328 reactions). Its
+chemistry calls were dumped and replayed: 3 time steps, Strang split, so 6
+halves of about 8071 gas cells each, at the run's tolerances
+($\mathrm{rtol} = 1.19\times10^{-5}$, $\mathrm{atol} = 10^{-10}$).
+\begin{itemize}
+  \item The second half of each step (after transport) costs about twice the
+    first.
+  \item The gate that skips frozen cells removes under 1\% of them.
+  \item Steps per cell are moderate: no thousand-step chains as in the
+    synthetic ignition batch.
+\end{itemize}
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lrl@{}}
+\toprule
+Method (A30, job 652698, fastest of three runs) & Six halves & \\
+\midrule
+CPU: serial CVODE per state, 16 threads of an EPYC 9684X & 12.25 s & \\
+Option A, thread-per-state kernels & 5.29 s & \\
+Option A, \code{WarpBatch} kernels & 3.78 s & \\
+Option C, warp-per-state, Jacobian age 20 & \textbf{3.68 s} & 3.3$\times$ the CPU \\
+\bottomrule
+\end{tabular}
+\caption{Fatehi replays, 8071 cells per half.}
+\end{table}
+
+On this workload A and C tie. C is faster on the easy first halves, A on the
+hard second halves, and the node's run-to-run scatter is larger than the
+difference.
+
+\subsection{The thread-to-warp step}
+
+On the A30, moving option C from one thread to one warp per state gained
+3.3$\times$ to 18$\times$ at Jacobian age 1. The gain was largest on the bigger
+mechanisms: CRECK 114 ignition went from 55.0 to 3.43\,s on 200 states. The
+A30's FP64 does not bind; the length of one state's serial chain does, and
+the warp shortens it.
+
+\subsection{Decision (M3.7): option C for Phase 4}
+
+Phase 4 uses option C (ROS34PW2, warp-per-state, \code{auto_lanes}, Jacobian
+age 20). Option A stays as baseline and fallback. Option B is not built.
+\begin{enumerate}
+  \item \textbf{A's cost depends on how alike the states are; C's does not.}
+    A pays the inflation $I$ (2 to 3.4 on real cells, 14 to 18 on synthetic
+    burning/ignition). C has none.
+  \item \textbf{A's losses are unbounded, C's are not.} Where A wins, it wins by
+    at most 2.5$\times$. On mixed batches of 4000 states and more, C wins by 1.6
+    to 20$\times$ (CRECK 368 mixed at 16\,000 states: 380\,s for A, 18.6\,s for C).
+    Over all synthetic points C is ahead on 30 of 36 (up to CRECK 114) and 18
+    of 20 (CRECK 368 and 621).
+  \item \textbf{C's memory does not grow with the batch.} Its work arrays exist
+    once per resident lane group. A keeps $J$ and its factors for every state:
+    13.8\,GB at CRECK 368 with 16\,000 states. CRECK 621 at that size would not
+    fit on the A30.
+  \item \textbf{Accuracy is the same}, and no run of either option failed.
+\end{enumerate}
+B (one CVODE per group of states with similar cost) would at best land between
+A and C, so building it would not change the decision.
+
+\paragraph{Jacobian age.} Age 20 makes the real workload 22\% faster than age 1
+(3.68 against 4.72\,s). It makes no difference on CRECK 368 and 621, where the
+LU factor dominates. It is worse on many igniting H$_2$/CO states (10.4
+against 4.3\,s at 16\,000 states): there, pass age 1.
+
+\subsection{Open items}
+
+\begin{itemize}
+  \item An ignition or devolatilization snapshot from Basilisk (M4.2). That is
+    A's bad case, but it has not been measured.
+  \item Occupancy of option C: 5 to 8 warps per SM on the A30, limited by registers
+    (186 to 202 per thread) and, from CRECK 368 up, by shared memory.
+  \item Level scheduling of the LU rows, so that independent rows run on
+    different lanes. The LU factor is now the largest part of the warp kernel.
+  \item Reaching the run's physics: $\rho$ and $c_p$ are frozen over a call, and
+    radiation is now available in the RHS but not yet in the Jacobian.
+  \item The C API (\file{include/cusmoke/}) with persistent device buffers.
+\end{itemize}
+
+%======================================================================
+\appendix
+\section{Building and testing}
+
+\begin{verbatim}
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+      -DCUSMOKE_USE_SUNDIALS=ON -DSUNDIALS_ROOT=<prefix>   # Phase 3
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+ctest --test-dir build -R _gri30 --output-on-failure      # one mechanism
+\end{verbatim}
+
+\begin{itemize}
+  \item SUNDIALS must be built with CUDA, 32-bit indices and static libraries
+    (\file{docs/sundials.md}).
+  \item \code{CUSMOKE_WITH_OPENSMOKE} (default on) builds the validation
+    tests, which need OpenSMOKE++, Eigen and Boost.
+  \item Tests on real mechanisms are named
+    \code{<program>_<mechanism>}, for H$_2$/CO, GRI 3.0 and CRECK
+    114/368/621.
+  \item Reference datasets for H$_2$/CO and GRI are generated by ctest
+    fixtures into \file{build/reference/}.
+\end{itemize}
+
+\section{Where to read more}
+
+\begin{tabularx}{\textwidth}{@{}l X@{}}
+\file{docs/layout.md} & every device array, its layout and why \\
+\file{docs/jacobian.md} & pattern, ordering, symbolic LU, device Jacobian and LU checks \\
+\file{docs/cvode_batch.md} & option A: counters, direct LU, warp kernels, fused setup \\
+\file{docs/rosenbrock.md} & option C: CPU method, tests, warp-per-state, Jacobian reuse, lanes \\
+\file{docs/reference.md} & reference datasets, error metric, achievable accuracy \\
+\file{docs/snapshot.md} & real Basilisk cells, replay on laptop and A30 \\
+\file{docs/integrator-choice.md} & the M3.7 decision and its measurements \\
+\file{docs/profiling.md} & Nsight findings and before/after numbers \\
+\file{docs/literature-phase3.md} & literature review behind options A, B, C \\
+\file{docs/sundials.md} & SUNDIALS build and toolchain test \\
+\end{tabularx}
+
+\end{document}

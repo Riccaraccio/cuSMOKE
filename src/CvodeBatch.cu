@@ -57,6 +57,8 @@ struct UserData {
   ThermoView th;
   double* J_entry = nullptr;  // device, [nnz * n], direct LU, thread kernels only: J entry-major
   const WarpBatch* warp = nullptr;  // direct LU with lanes > 0: the warp-per-state kernels
+  double gamma = 0.;  // fused setup: gamma of the last linear system, for SUNLinSol_cuSmokeLU
+  long jac_evals = 0;  // fused setup: Jacobian evaluations (CVODE counts only its own linsys's)
 };
 
 // f(t, y) for CVODE.
@@ -98,6 +100,27 @@ int jac(sunrealtype, N_Vector y, N_Vector, SUNMatrix Jac, void* user, N_Vector, 
                  ud->J_entry, 1, ud->n);
   entry_to_state_major(ud->n, nnz, ud->J_entry, ud->n, SUNMatrix_cuSparse_Data(Jac));
   return 0;
+}
+
+// The linear system for CVODE (direct LU, fused setup), in place of CVODE's
+// default (cvLsLinSys in cvode_ls.c), which copies J into a saved matrix,
+// copies it back when J is reused and forms M = I - gamma J in A with
+// SUNMatScaleAddI. Here A holds J from one evaluation to the next (nothing
+// else writes it: the direct solver ignores A in solve), and gamma goes to
+// SUNLinSol_cuSmokeLU through UserData, whose setup assembles M inside the
+// factor kernel. jok: J may be reused; jcur: whether J was evaluated.
+int linsys(sunrealtype t, N_Vector y, N_Vector fy, SUNMatrix A, sunbooleantype jok,
+           sunbooleantype* jcur, sunrealtype gamma, void* user, N_Vector t1, N_Vector t2,
+           N_Vector t3) {
+  UserData* ud = static_cast<UserData*>(user);
+  ud->gamma = gamma;
+  if (jok) {
+    *jcur = SUNFALSE;
+    return 0;
+  }
+  *jcur = SUNTRUE;
+  ++ud->jac_evals;
+  return jac(t, y, fy, A, user, t1, t2, t3);
 }
 
 }  // namespace
@@ -199,9 +222,13 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
     } else {
       CUDA_CHECK(cudaMalloc(&ud.J_entry, sizeof(double) * pat.nnz() * n));
     }
-    ls = not_null(SUNLinSol_cuSmokeLU(n, *direct->lu, ctx, ud.warp), "SUNLinSol_cuSmokeLU");
+    ls = not_null(SUNLinSol_cuSmokeLU(n, *direct->lu, ctx, ud.warp,
+                                      direct->fused_setup ? &ud.gamma : nullptr),
+                  "SUNLinSol_cuSmokeLU");
     SUN_CHECK(CVodeSetLinearSolver(cv, ls, A));
     SUN_CHECK(CVodeSetJacFn(cv, jac));
+    if (direct->fused_setup)
+      SUN_CHECK(CVodeSetLinSysFn(cv, linsys));
   }
   // When to redo the setup (a new factorization with the direct LU); 0 keeps
   // CVODE's defaults (CvodeTolerances).
@@ -233,6 +260,8 @@ CvodeStats cvode_batch(const MechanismView& m, const ThermoView& th, int n, doub
   SUN_CHECK(CVodeGetNumLinIters(cv, &stats.linear_iters));
   SUN_CHECK(CVodeGetNumLinConvFails(cv, &stats.linear_fails));
   SUN_CHECK(CVodeGetNumJacEvals(cv, &stats.jac_evals));
+  if (direct != nullptr && direct->fused_setup)
+    stats.jac_evals = ud.jac_evals;
   SUN_CHECK(CVodeGetNumLinSolvSetups(cv, &stats.lin_setups));
   SUN_CHECK(CVodeGetNumConstraintFails(cv, &stats.constraint_fails));
   SUN_CHECK(CVodeGetNumConstraintCorrections(cv, &stats.constraint_corrections));

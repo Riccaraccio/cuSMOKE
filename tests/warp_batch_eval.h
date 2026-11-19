@@ -21,6 +21,11 @@ struct WarpEval {
   std::vector<double> x_t, x_w;    // x = M^{-1} b, M = I - gamma J_t (both factor the same M)
   std::vector<int> ok_t, ok_w;     // pivot flags
   bool in_place_same = false;      // WarpBatch::lu_solve with x = b gives x_w bit for bit
+  // The fused setups, I - gamma J assembled in the factor kernel from J_t
+  // (WarpBatch::lu_setup, batch_lu_setup), then the same solves: x = M^{-1} b
+  // again, and their pivot flags.
+  std::vector<double> x_fw, x_ft;
+  std::vector<int> ok_fw, ok_ft;
 };
 
 // y[n * (ns+1)], P, rho, cp [n] as batch_rhs; b like y. jp: the pattern of J

@@ -230,11 +230,14 @@ Other options: `--rtol`, `--atol-Y`, `--atol-T`, `--states N`, `--threads T`
 `--warp 0|1` (thread- or warp-per-state, default warp), `--share-jacobian
 0|1` (thread-per-state; default off with the twin, on without).
 
-Besides `rosw_batch_<batch>_<mech>` (warp-per-state, age 1, every batch),
-ctest runs `rosw_batch_thread_ignition_<mech>` (thread-per-state, age 1) and,
-on the burning batches, `rosw_batch_reuse_burning_<mech>` and
-`rosw_batch_thread_reuse_burning_<mech>` (age 20, the Jacobian reuse of
-"Optimizations (2026-11-17)").
+Besides `rosw_batch_<batch>_<mech>` (warp-per-state, every batch, at the
+default Jacobian age: 1 until 2026-11-18, 20 since 2026-11-19), ctest runs
+`rosw_batch_thread_ignition_<mech>` (thread-per-state, age 1) and, on the
+burning batches, `rosw_batch_age1_burning_<mech>` (warp-per-state, age 1) and
+`rosw_batch_thread_reuse_burning_<mech>` (thread-per-state, age 20, the
+Jacobian reuse of "Optimizations (2026-11-17)"). The check of the check runs
+at age 1: its stale-`J` stand-in is only told apart from a correct kernel when
+`J` is fresh at every step.
 
 ### First results (2026-11-13)
 
@@ -354,7 +357,8 @@ controller aims at an error norm of about 0.73 on every step.
 
 Device and twin agree at age 20 to 0.00% of steps and attempts on all six H2/CO
 and GRI batches with chemistry, thread- and warp-per-state (ctests
-`rosw_batch_reuse_burning_<mech>`, `rosw_batch_thread_reuse_burning_<mech>`).
+`rosw_batch_reuse_burning_<mech>`, now `rosw_batch_<batch>_<mech>` at the
+default age, and `rosw_batch_thread_reuse_burning_<mech>`).
 
 ### Warp-per-state
 
@@ -483,7 +487,8 @@ synthetic points and 18 of 20 large-mechanism points. Age 20 against age 1:
 - **H2/CO ignition at 16,000 states:** age 20 is much worse (10.4 against
   4.3 s).
 
-`RoswBatchOptions::jacobian_age` still defaults to 1. The A30 trace (job
+`RoswBatchOptions::jacobian_age` defaults to 20 since 2026-11-19 (the M3.7
+decision, `docs/integrator-choice.md`). The A30 trace (job
 652750, `docs/profiling.md`) shows that `rosw_batch`'s wall time includes
 15 to 186 ms of CUDA lazy module loading per process.
 

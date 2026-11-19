@@ -387,23 +387,23 @@ if(CUSMOKE_WITH_OPENSMOKE)
           if(mech STREQUAL "hydrogen" AND (batch STREQUAL "ignition" OR batch STREQUAL "burning"))
             add_test(NAME rosw_batch_check_${batch}_${mech}
                      COMMAND test_rosw_batch ${dir} ${ref} --max ${rosw_max_${batch}}
-                             --states 50 --check-the-check)
+                             --states 50 --check-the-check --jacobian-age 1)
             set_tests_properties(rosw_batch_check_${batch}_${mech} PROPERTIES
                                  FIXTURES_REQUIRED reference_${batch}_${mech}
                                  SKIP_RETURN_CODE 77)
           endif()
-          # Jacobian reuse (age 20: the retry and the backoff of
-          # rosw_method.h) against the twin, on the batches where reuse fails
-          # often, warp-per-state (the default) and thread-per-state (with the
-          # warp-shared refresh off: the twin cannot do it).
+          # Jacobian age 1 (a fresh J every step) against the twin, and
+          # Jacobian reuse (age 20, the default: the retry and the backoff of
+          # rosw_method.h) thread-per-state (with the warp-shared refresh off:
+          # the twin cannot do it), on the batches where reuse fails often.
           if(batch STREQUAL "burning")
-            add_test(NAME rosw_batch_reuse_${batch}_${mech}
+            add_test(NAME rosw_batch_age1_${batch}_${mech}
                      COMMAND test_rosw_batch ${dir} ${ref} --max ${rosw_max_${batch}}
-                             --jacobian-age 20)
+                             --jacobian-age 1)
             add_test(NAME rosw_batch_thread_reuse_${batch}_${mech}
                      COMMAND test_rosw_batch ${dir} ${ref} --max ${rosw_max_${batch}}
                              --jacobian-age 20 --share-jacobian 0 --warp 0)
-            set_tests_properties(rosw_batch_reuse_${batch}_${mech}
+            set_tests_properties(rosw_batch_age1_${batch}_${mech}
                                  rosw_batch_thread_reuse_${batch}_${mech} PROPERTIES
                                  FIXTURES_REQUIRED reference_${batch}_${mech}
                                  SKIP_RETURN_CODE 77)
@@ -420,7 +420,8 @@ if(CUSMOKE_WITH_OPENSMOKE)
           # Thread-per-state at age 1, on the batches with the most steps.
           if(batch STREQUAL "ignition")
             add_test(NAME rosw_batch_thread_${batch}_${mech}
-                     COMMAND test_rosw_batch ${dir} ${ref} --max ${rosw_max_${batch}} --warp 0)
+                     COMMAND test_rosw_batch ${dir} ${ref} --max ${rosw_max_${batch}} --warp 0
+                             --jacobian-age 1)
             set_tests_properties(rosw_batch_thread_${batch}_${mech} PROPERTIES
                                  FIXTURES_REQUIRED reference_${batch}_${mech}
                                  SKIP_RETURN_CODE 77)

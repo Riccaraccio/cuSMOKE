@@ -12,7 +12,8 @@
 // Options:
 //   --rtol R --atol-Y A --atol-T A   tolerances (default 1e-7, 1e-12, 1e-6 K:
 //                  RoswBatchOptions, the same as options A's and the twin's)
-//   --jacobian-age K  accepted steps one J may serve (default 1), for both
+//   --jacobian-age K  accepted steps one J may serve (default: RoswBatchOptions,
+//                  20), for both
 //   --warp 0|1     RoswBatchOptions::warp_per_state: one warp per state (default 1)
 //                  or one thread per state
 //   --lanes G      RoswBatchOptions::lanes_per_state with --warp 1: 8, 16 or 32,

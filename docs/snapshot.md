@@ -128,6 +128,10 @@ thread-per-state kernels of both options.
 
 ## What it shows
 
+Superseded on 2026-11-18 by the warp-per-state kernels of both options,
+which tie on this workload: `docs/integrator-choice.md` (M3.7). The points
+below are about the thread-per-state kernels of 2026-11-13.
+
 1. **On this workload option A wins, on the A30 and on the laptop.** All
    cells share 38 to 81 batch steps, few enough that one step size for the
    whole batch costs little, and option A's kernels run with full warps.

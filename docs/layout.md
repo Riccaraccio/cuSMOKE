@@ -501,9 +501,14 @@ entry-major gave the thread-per-state kernels.
 |---|---|---|---|
 | `y`, `dy`, `b`, `x` | `ns+1` | `batch_rhs` layout, `[s*(ns+1) + i]` | the same |
 | `J` (`WarpBatch::jacobian`) | `nnz(J)` | **state-major** `J[s*nnz(J) + e]`, CVODE's block `SUNMatrix_cuSparse` | `batch_jacobian` entry-major, then `entry_to_state_major` |
-| `M = I - gamma J` (CVODE's) | `nnz(J)` | state-major, as CVODE forms it | the same |
+| `M = I - gamma J` (CVODE's, only with `fused_setup` off) | `nnz(J)` | state-major, as CVODE forms it | the same |
 | `a` (factors) | `nnz(L+U)` | **state-major** `a[s*nnz(L+U) + p]` | entry-major `a[p*n + s]` |
 | `pinv` (`1/u_ii`) | `ns+1` | state-major `[s*(ns+1) + i]`, written by the factor for the solves | none: the thread solve divides |
+
+With `CvodeDirectLu::fused_setup` (the default since 2026-11-19) CVODE's
+matrix holds `J` from one evaluation to the next, and `WarpBatch::lu_setup`
+assembles `I - gamma J` into `a` directly (`docs/cvode_batch.md`, "Fused
+setup"); no `M` exists.
 
 Scratch: shared memory per group, `c`, `g/RT` (RHS), plus `h/RT`
 (Jacobian), `row` and `pinv` (factor), `z` (solve); `q` and the chunk sums

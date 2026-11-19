@@ -6,6 +6,7 @@
 //   test_cvode_batch <kinetics-folder> <reference> [--rtol R] [--atol-Y A]
 //                    [--atol-T A] [--max E] [--out FILE] [--solver lu|spgmr]
 //                    [--nonnegative 1] [--dgmax G] [--msbp K] [--lanes 0|8|16|32]
+//                    [--fused 0|1]
 //
 // --solver: lu (default) the direct sparse LU of M3.5 (CvodeDirectLu), on
 // the Jacobian pattern with third bodies exact and its minimum-degree LU;
@@ -15,6 +16,8 @@
 // steps (CvodeTolerances::dgmax_lsetup, lsetup_frequency; default CVODE's).
 // --lanes: the kernels of the direct LU (CvodeDirectLu::lanes): 8, 16 or 32
 // lanes per state with WarpBatch (default 32), 0 the thread-per-state ones.
+// --fused: CvodeDirectLu::fused_setup, 1 (default) the LU setup assembles
+// I - gamma J in its kernel, 0 CVODE forms it with SUNMatScaleAddI.
 //
 // Default tolerances: CvodeTolerances. Fails if some state's error exceeds
 // --max tolerance units (default 10; CMake passes a limit per batch, since
@@ -44,7 +47,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr,
                  "usage: %s <kinetics-folder> <reference> [--rtol R] [--atol-Y A] "
                  "[--atol-T A] [--max E] [--out FILE] [--solver lu|spgmr] [--nonnegative 1]\n"
-                 "       [--dgmax G] [--msbp K] [--lanes 0|8|16|32]\n",
+                 "       [--dgmax G] [--msbp K] [--lanes 0|8|16|32] [--fused 0|1]\n",
                  argv[0]);
     return 2;
   }
@@ -52,6 +55,7 @@ int main(int argc, char** argv) {
   double max_units = 10.;
   std::string out, solver = "lu";
   int lanes = CvodeDirectLu{}.lanes;
+  bool fused = CvodeDirectLu{}.fused_setup;
   for (int i = 3; i + 1 < argc; i += 2) {
     const std::string a = argv[i], v = argv[i + 1];
     if (a == "--rtol")
@@ -74,6 +78,8 @@ int main(int argc, char** argv) {
       tol.lsetup_frequency = std::atoi(v.c_str());
     else if (a == "--lanes")
       lanes = std::atoi(v.c_str());
+    else if (a == "--fused")
+      fused = (v == "1");
     else {
       std::fprintf(stderr, "unknown option %s\n", a.c_str());
       return 2;
@@ -110,10 +116,12 @@ int main(int argc, char** argv) {
       direct.pattern = &pattern;
       direct.lu = &lu_view;
       direct.lanes = lanes;
-      std::printf("cvode_batch: direct sparse LU, nnz(J) %d, nnz(L+U) %d, %s\n", pattern.nnz(),
-                  lu_view.nnz_lu,
+      direct.fused_setup = fused;
+      std::printf("cvode_batch: direct sparse LU, nnz(J) %d, nnz(L+U) %d, %s, %s\n",
+                  pattern.nnz(), lu_view.nnz_lu,
                   lanes == 0 ? "thread-per-state"
-                             : (std::to_string(lanes) + " lanes per state").c_str());
+                             : (std::to_string(lanes) + " lanes per state").c_str(),
+                  fused ? "I - gamma J in the LU setup" : "I - gamma J by CVODE");
     }
 
     std::vector<double> y = ref.y0;

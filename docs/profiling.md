@@ -560,7 +560,8 @@ fixed costs and launch shapes", with the data in
   rest: RHS 28 to 33%, factor 27 to 34%, solve 12 to 16%, Jacobian 5 to 6%,
   CVODE's vector kernels about 4%.
 
-Open (the kernels are the user's): assembling `I - gamma J` inside the
-factor, as `assemble_lu` does for the thread kernels; fewer registers
+Done 2026-11-19: `I - gamma J` assembled inside the factor
+(`docs/cvode_batch.md`, "Fused setup"; 11% on a Fatehi half on the laptop).
+Open (the kernels are the user's): fewer registers
 (`__launch_bounds__`), or one-warp blocks, `ROSW_WARPS_PER_BLOCK=1`, for 10
 warps; level scheduling of the LU rows (above).

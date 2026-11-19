@@ -65,7 +65,10 @@ ctest. The design, from CVODE's `cvode_ls.c` (SUNDIALS 7.9):
   state-major), keeps a copy of `J` and reuses it over steps, forms `M = I -
   gamma J` with `SUNMatScaleAddI` (the pattern has the diagonal), and scales
   the solution by `2 / (1 + gamrat)` when `gamma` has changed since the last
-  setup (BDF, matrix-based solvers).
+  setup (BDF, matrix-based solvers). Since 2026-11-19 `cvode_batch` replaces
+  that default linear system with its own (`CvodeDirectLu::fused_setup`,
+  "Fused setup" below): `J` stays in the matrix and the LU setup assembles
+  `M` itself.
 - **`jac` writes `J` entry-major into a scratch buffer** (`n × nnz(J)`
   doubles) and `entry_to_state_major` (`src/Jacobian.cuh`) copies it into
   the state-major matrix: `batch_jacobian` accumulates every reaction into
@@ -300,3 +303,44 @@ the CPU". On the Fatehi replays `WarpBatch` takes option A from 5.29 s to
 3.78 s (option C at age 20: 3.68 s). On the synthetic batches it wins 27 of
 36 points against the thread kernels, by up to 5× (CRECK 114 at 1000 states).
 The thread kernels stay ahead on CRECK 114 at 16,000 states with chemistry.
+
+### Fused setup (2026-11-19)
+
+The A30 trace of job 652750 put SUNDIALS' `scaleAddIKernelBCSR` at 13 to 16%
+of option A's GPU time on the Fatehi cells, half the cost of the factor, only
+to form `M = I - gamma J` (`bench/README.md`, "Nsight Systems on the A30").
+CVODE's default linear system (`cvLsLinSys`) also copies `J` into a saved
+matrix after every evaluation and back into `A` at every setup that reuses
+it: one more kernel per setup.
+
+`cvode_batch` now gives CVODE its own linear-system function
+(`CVodeSetLinSysFn`, `linsys` in `src/CvodeBatch.cu`). It evaluates `J` into
+`A` only when CVODE asks for a fresh one (`jok` false), leaves `A` alone
+otherwise (nothing else writes it: the direct solver ignores `A` in solve),
+and stores `gamma` in `UserData`. `SUNLinSol_cuSmokeLU`, given that address,
+assembles `I - gamma J` inside the factor kernel: `WarpBatch::lu_setup`
+(`warp_assemble_lu`, the assembly option C uses) or `batch_lu_setup` for the
+thread kernels. CVODE does not count Jacobian evaluations made by a user's
+linear-system function, so `cvode_batch` counts them itself for
+`CvodeStats::jac_evals`. `CvodeDirectLu::fused_setup` (default true;
+`test_cvode_batch --fused 0`) restores CVODE's path.
+
+The factors are the same up to rounding: nvcc contracts the elementwise
+`-gamma J + 1` of the diagonal to an FMA, the fused assembly rounds twice.
+`test_warp_batch` checks the fused setups by the same backward-error bound as
+the factor of `M` (ctest `warp_batch_<mech>`, all five mechanisms pass).
+
+Fatehi half 134065-2 (8071 cells, Solid-gas-88, run's tolerances), laptop
+(GTX 1650 Ti Max-Q, Release, WSL2), 32 lanes, three runs each, alternating:
+
+| Setup | Wall (min of 3) | Runs | Steps | Setups | Jacobians |
+|---|---|---|---|---|---|
+| fused | 4.98 s | 5.03, 4.98, 4.99 s | 81 | 18 | 2 |
+| CVODE's `SUNMatScaleAddI` | 5.60 s | 5.60, 5.62, 5.61 s | 81 | 18 | 2 |
+
+11% less wall time, same counters. On the GRI burning reference batch (200
+states) the laptop's run-to-run scatter (3.8 to 7.9 s for the same setup)
+hides the difference; there, even the counters change from run to run,
+because `NVECTOR_CUDA`'s reductions sum with atomics, in no fixed order. The
+A30 is not measured yet.
+

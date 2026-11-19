@@ -123,6 +123,17 @@ default both without the `Y >= 0` constraint (`--nonnegative 1`: both with):
 | `gpu_rosw` | option C, `rosw_batch` (`test_rosw_batch --twin 0`): a Rosenbrock-W integrator per state, never constrained; wall time including device allocations and transfers. `steps` holds the accepted steps of the slowest state, the longest chain one thread runs (`--rosw 0`: skipped; since 2026-11-13) |
 | `max_err_vs_cpu` | GPU end states against the CPU's, in tolerance units: an agreement check between two runs at the same loose tolerance, not an accuracy measure |
 
+Since 2026-11-19 the script exports `CUDA_MODULE_LOADING=EAGER` (unless set):
+CUDA loads every module when the context is created, before the timed region,
+instead of at a kernel's first use inside it. Earlier GPU walls include 15 to
+186 ms of lazy loading per run on the A30 ("Nsight Systems on the A30" below;
+about 12 ms on H2/CO cold on the laptop), which matters only for runs of a
+few tenths of a second. Since the same day the `gpu_lu` rows use option A's
+fused setup (`docs/cvode_batch.md`, "Fused setup"). The `gpu_rosw` rows are
+unchanged: the script passes option C's Jacobian age itself (`--rosw-age`,
+default 1), although `rosw_batch`'s own default is now 20
+(`docs/integrator-choice.md`).
+
 The datasets it builds stay in `bench/results/ode_data_<stamp>/`. At these
 tolerances `make_reference`'s element-drift check (1e-10, meant for the
 tight reference) can fail (up to 6.7e-10 measured): the script accepts that.

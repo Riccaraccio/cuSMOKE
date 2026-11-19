@@ -47,7 +47,11 @@ inline const char* rosw_batch_status_name(int s) {
 struct RoswBatchOptions {
   double rtol = 1e-7, atol_Y = 1e-12, atol_T = 1e-6;
   int max_steps = 100000;  // per state, accepted + rejected
-  int jacobian_age = 1;    // accepted steps one J may serve; 1: a fresh J every step
+  // Accepted steps one J may serve; 1: a fresh J every step. 20 since
+  // 2026-11-19 (M3.7, docs/integrator-choice.md): 22% faster on the Fatehi
+  // replays, neutral on CRECK 368/621, but 2.4x slower on H2/CO ignition at
+  // 16,000 states (bench/README.md, job 652698).
+  int jacobian_age = 20;
   // Thread-per-state with jacobian_age > 1: when one state of a warp
   // evaluates its J, the others refresh theirs too (the warp waits for that
   // lane anyway). The CPU twin (rosw_integrate) cannot do this, so

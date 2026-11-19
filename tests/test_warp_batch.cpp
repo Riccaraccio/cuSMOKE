@@ -22,6 +22,10 @@
 //              (batch_lu_factor + batch_lu_solve), or 4 (ns+1) u (u = 2^-53,
 //              the order of the LU's backward-error bound); the same pivot
 //              flags; lu_solve in place (x = b) bit for bit out of place. The
+//              same bound and flags for the fused setups (WarpBatch::lu_setup,
+//              batch_lu_setup: I - gamma J assembled in the factor kernel,
+//              not bit for bit the elementwise M, which nvcc contracts to an
+//              FMA on the diagonal). The
 //              forward difference |x_w - x_t| is printed, not checked: the two
 //              LUs round differently (pivot reciprocals, the order of the
 //              backward pass), and a stiff M amplifies that (1e-8 relative on
@@ -225,10 +229,11 @@ int main(int argc, char** argv) {
         }
         return std::isnan(rmax) ? INFINITY : rmax / smax;
       };
-      double e_x = 0., be_t = 0., be_w = 0.;
+      double e_x = 0., be_t = 0., be_w = 0., be_fw = 0., be_ft = 0.;
       int flags = 0, failed = 0;
       for (int s = 0; s < nstates; ++s) {
         flags += r.ok_t[s] != r.ok_w[s];
+        flags += (r.ok_fw[s] != r.ok_w[s]) + (r.ok_ft[s] != r.ok_t[s]);
         failed += !r.ok_t[s];
         if (!r.ok_t[s])
           continue;
@@ -243,6 +248,8 @@ int main(int argc, char** argv) {
         e_x = std::max(e_x, scaled_error(dmax, 0., xmax));
         be_t = std::max(be_t, backward(r.x_t, s));
         be_w = std::max(be_w, backward(r.x_w, s));
+        be_fw = std::max(be_fw, backward(r.x_fw, s));
+        be_ft = std::max(be_ft, backward(r.x_ft, s));
       }
       std::printf("  LU solve, gamma %.0e (%d singular): |x_w - x_t| / max|x_t| %.2e "
                   "(information), backward error thread %.2e\n",
@@ -250,6 +257,10 @@ int main(int argc, char** argv) {
       check("  backward error, warp", be_w, std::max(10 * be_t, 4. * N * (DBL_EPSILON / 2)));
       check("  pivot flags differ", flags, 0);
       check("  in place = out of place", r.in_place_same ? 0. : INFINITY, 0.);
+      check("  backward error, fused setup, warp", be_fw,
+            std::max(10 * be_t, 4. * N * (DBL_EPSILON / 2)));
+      check("  backward error, fused setup, thread", be_ft,
+            std::max(10 * be_t, 4. * N * (DBL_EPSILON / 2)));
     }
   }
 

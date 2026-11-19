@@ -63,6 +63,11 @@ struct CvodeDirectLu {
   const SparsePattern* pattern = nullptr;  // host: jacobian_pattern(mt, ThirdBody::Exact)
   const LuScheduleView* lu = nullptr;      // device: LuSchedule(symbolic_lu(*pattern, perm)).view()
   int lanes = 32;
+  // true: cvode_batch's linear-system function keeps J in the matrix and the
+  // LU setup assembles I - gamma J in its kernel (SunLinSolLu.h); false:
+  // CVODE's default, which copies J and forms I - gamma J with
+  // SUNMatScaleAddI before every setup. Same factors either way.
+  bool fused_setup = true;
 };
 
 // Advances n reactors over dt with one CVODE (BDF) on the GPU.
