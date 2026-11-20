@@ -76,6 +76,45 @@ ctest --test-dir ~/src/zero-rk-build-cpu -j2  # 145/145 passed
   `cvode_num_retries 3` (with a 0.1 atol adjustment per retry): set them all
   explicitly in the benchmark.
 
+## Two more CPU builds, for the parity check (2026-11-20)
+
+Same source commit, same configure line as above plus `-DZERORK_EXP_LIBC=ON`:
+
+| Prefix | Source | Purpose |
+|---|---|---|
+| `~/opt/zerork-cpu` | stock | timings (Zero-RK as its users run it) |
+| `~/opt/zerork-cpu-libcexp` | stock, libc `exp` | shows the fast `exp` is not what differs |
+| `~/opt/zerork-cpu-osmconst` | `make_parity_source.py` copy, libc `exp` | parity with OpenSMOKE++ |
+
+```bash
+rsync -a --exclude .git ~/src/zero-rk/ ~/src/zero-rk-osmconst/
+python3 bench/zerork/make_parity_source.py ~/src/zero-rk-osmconst
+cmake -S ~/src/zero-rk-osmconst -B ~/src/zero-rk-build-osmconst ... -DZERORK_EXP_LIBC=ON \
+  -DCMAKE_INSTALL_PREFIX=$HOME/opt/zerork-cpu-osmconst
+```
+
+The parity build reads the **original** CHEMKIN files: it converts calories
+itself, so `match_opensmoke_calorie.py`'s output would scale the activation
+energies twice. Each prefix needs its own `zerork_batch` build
+(`-DZERORK_ROOT=...`): the driver finds the library by its RPATH.
+
+What it showed (GRI 3.0, 200 states, constant volume, rtol 1e-12, atol 1e-14;
+`opensmoke_vs_zerork.sh --rtols ""`), Zero-RK sparse against OpenSMOKE++ with
+the analytic Jacobian:
+
+| Zero-RK | end T, median | end T, largest | largest dY per state, median | largest dY |
+|---|---|---|---|---|
+| stock, original CHEMKIN | 1.5e-4 K | 15.4 K | 3.0e-8 | 2.1e-3 |
+| stock, `match_opensmoke_calorie.py` CHEMKIN | 9.5e-6 K | 1.1 K | 1.8e-9 | 1.5e-4 |
+| libc `exp`, same CHEMKIN | 9.5e-6 K | 1.1 K | 1.8e-9 | 1.5e-4 |
+| parity build, original CHEMKIN | 1.9e-9 K | 2.3e-6 K | 3.5e-13 | 3.1e-10 |
+
+The largest differences are always on the states that ignite at the end of
+`dt` (T0 about 1507-1510 K), where a shift of the ignition time is amplified.
+With OpenSMOKE++'s constants the two codes agree to the tolerance of the tight
+runs: same kinetics, same thermodynamics, and Zero-RK's fast `exp` changes
+nothing visible.
+
 ## GPU
 
 Not built yet. Needs `-DENABLE_GPU=ON -DCMAKE_CUDA_ARCHITECTURES=75` (laptop)

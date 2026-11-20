@@ -169,14 +169,19 @@ Checked in `applications/cfd_plugin/`; "unverified" marks what was not read.
        `tester_example.sh` runs it on our hydrogen and GRI CHEMKIN files.
        Required in every options file: `preconditioner_threshold`, or the
        plugin silently ignores the whole file.
-2. [ ] `bench/zerork/zerork_batch.cpp` (plumbing): reads a dataset, maps
-       species by name, calls `zerork_reactor_solve`, writes `y1` as a
-       dataset, prints the solve time. CMake option `CUSMOKE_WITH_ZERORK`,
-       `ZERORK_ROOT`.
-3. [ ] Parity: Zero-RK vs OpenSMOKE++ at constant volume, rtol 1e-12, H2/CO
-       and GRI; then the CRECK mechanisms.
-4. [ ] Pair 1 (laptop, then the cluster CPU): extended calibration script,
-       rtol sweep, plots.
+2. [x] `bench/zerork/zerork_batch.cpp` (plumbing, 2026-11-20): reads a
+       dataset, maps species by name, calls `zerork_reactor_solve`, writes
+       `y1` as a dataset, prints the solve time. Its own CMake project
+       (`bench/zerork/CMakeLists.txt`, `-DZERORK_ROOT=`), not an option of
+       cuSMOKE's.
+3. [~] Parity: Zero-RK vs OpenSMOKE++ at constant volume, rtol 1e-12. GRI
+       done (RESULTS.md): the codes differ by three constants (calorie,
+       atomic masses, R); with OpenSMOKE++'s patched in, they agree to
+       1.9e-9 K median. To do: H2/CO and the CRECK mechanisms (PLOG).
+4. [~] Pair 1: `opensmoke_vs_zerork.sh` (a script of its own, not the
+       calibration one). GRI on the laptop done (RESULTS.md: OpenSMOKE++ with
+       its analytic J fastest from rtol 1e-6 to 1e-10). To do: CRECK 114 and
+       368 on the laptop, then everything on the cluster CPU; plots.
 5. [ ] Pair 2: Zero-RK CPU in `bench/speedup_bench.sh` as one more CPU
        column, rtol sweep, model-difference table.
 6. [ ] Zero-RK GPU build: laptop (sm_75) smoke test, then bovisa3 (sm_80,
