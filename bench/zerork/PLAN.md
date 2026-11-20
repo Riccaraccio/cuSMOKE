@@ -27,8 +27,9 @@ Checked in `applications/cfd_plugin/`; "unverified" marks what was not read.
   `zerork_reactor_solve(n_cycle, time, dt, n_reactors, T, P, mf, handle)`
   with `mf[k*stride + j]` (reactor-major, as our datasets),
   `zerork_reactor_set_{int,double,string}_option`, `zerork_reactor_free`.
-  Unverified: whether `T`, `P`, `mf` are overwritten in place; whether the
-  option setters take the options-file names.
+  The setters take the options-file names (the tester sets
+  `constant_volume` that way). Units SI (`P` in Pa). Unverified: whether
+  `T`, `P`, `mf` are overwritten in place.
 - **Reactor**: `constant_volume` (default 1 = constant volume; 0 = constant
   pressure). At constant pressure the GPU RHS recomputes the density from
   `T, P, Y` and `cp` at every call (`reactor_constant_pressure_gpu.cu`): it
@@ -162,8 +163,12 @@ Checked in `applications/cfd_plugin/`; "unverified" marks what was not read.
 
 ## Steps
 
-1. [ ] After the speedup run: build Zero-RK CPU on the laptop (`-j2`), with
-       its own SUNDIALS; record versions in `bench/zerork/BUILD.md`.
+1. [x] Build Zero-RK CPU on the laptop (`-j2`), with its own SUNDIALS 5
+       (2026-11-20, `BUILD.md`): 145/145 of its tests pass, its
+       `cfd_plugin_tester` example reproduces `outputs.ref`, and
+       `tester_example.sh` runs it on our hydrogen and GRI CHEMKIN files.
+       Required in every options file: `preconditioner_threshold`, or the
+       plugin silently ignores the whole file.
 2. [ ] `bench/zerork/zerork_batch.cpp` (plumbing): reads a dataset, maps
        species by name, calls `zerork_reactor_solve`, writes `y1` as a
        dataset, prints the solve time. CMake option `CUSMOKE_WITH_ZERORK`,
@@ -186,5 +191,7 @@ Checked in `applications/cfd_plugin/`; "unverified" marks what was not read.
   pins SUNDIALS 5).
 - Mechanism parity on CRECK may need fixes on either side before any timing
   means something.
+- Zero-RK uses a fast `exp` by default (`ZERORK_EXP_LIBC=OFF`): if the parity
+  check stalls above ~1e-10, use a second build with libc's `exp`.
 - Zero-RK's defaults are tuned for its CFD use (tolerances 1e-8 / 1e-20,
   `max_dt` 0.05): set every option explicitly and record it.

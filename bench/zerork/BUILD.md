@@ -1,0 +1,84 @@
+# Building Zero-RK
+
+## CPU, laptop (2026-11-20)
+
+Zero-RK `master` at `672186f548886f4a364cbab414bf65608ae454ec` (2026-10-20),
+cloned to `~/src/zero-rk`, built in `~/src/zero-rk-build-cpu`, installed to
+`~/opt/zerork-cpu`. GCC 13.3, CMake 3.28, Open MPI 4.1 (`/usr/bin/mpicc`;
+MPICH is installed too, so name the wrappers), OpenBLAS 0.3.26 for BLAS and
+LAPACK, no MKL.
+
+```bash
+git clone --depth 1 https://github.com/LLNL/zero-rk.git ~/src/zero-rk
+export CMAKE_BUILD_PARALLEL_LEVEL=2           # the dependencies, built at configure time
+cmake -S ~/src/zero-rk -B ~/src/zero-rk-build-cpu -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=$HOME/opt/zerork-cpu -DENABLE_MPI=ON \
+  -DMPI_C_COMPILER=/usr/bin/mpicc -DMPI_CXX_COMPILER=/usr/bin/mpicxx
+make -C ~/src/zero-rk-build-cpu -j2 && make -C ~/src/zero-rk-build-cpu install
+ctest --test-dir ~/src/zero-rk-build-cpu -j2  # 145/145 passed
+```
+
+- Configure (2 min) downloads and builds SuperLU, SuperLU_DIST and
+  **SUNDIALS 5** into the build tree: it does not touch
+  `~/opt/sundials-7.9.0-cuda`.
+- The libraries are shared (`libzerork_cfd_plugin.so`): executables need
+  `LD_LIBRARY_PATH=$HOME/opt/zerork-cpu/lib` (the example scripts set it).
+- **Fast exponential**: by default Zero-RK uses a platform fast `exp`
+  (`ZERORK_EXP_LIBC=OFF`). That is what its users run, so the timings keep it;
+  for the parity check against OpenSMOKE++ at rtol 1e-12, build a second
+  install with `-DZERORK_EXP_LIBC=ON` if the agreement stalls above ~1e-10.
+
+## Checks
+
+1. Zero-RK's example `share/zerork/examples/cfd_plugin_tester/run.sh` (H2 and
+   DME dense and sparse, n-heptane sparse; 32 reactors, constant volume,
+   20 atm), run on a copy: the mechanism parsing logs match `outputs.ref`
+   apart from date and paths; the histories match to 2.7e-5 (H2) and 3.3e-4
+   (DME) relative, the largest differences at the print time on the ignition
+   front (1833.09 K against 1833.07 K), a shift of the ignition time.
+2. `bench/zerork/tester_example.sh ~/opt/zerork-cpu <out>` on cuSMOKE's own
+   `tests/kinetics/{hydrogen,gri30}` CHEMKIN files: both parse (only the
+   "cp(Tmax) greater than equipartition value" thermo warnings), every run
+   exits 0, constant volume ends hotter than constant pressure, the 1000 K
+   GRI reactors do not ignite in 1 ms, dense and sparse agree to the 6 digits
+   of the history files. Laptop (WSL2, Release), development numbers, not
+   benchmark ones:
+
+   | Run | T end (K) | Solve, 10 calls (s) | Steps (sum of per-call means) |
+   |---|---|---|---|
+   | hydrogen, constant P, dense | 2690.6-2884.2 | 0.578 | 1208 |
+   | hydrogen, constant P, sparse | 2690.6-2884.2 | 0.760 | 868 |
+   | hydrogen, constant V, dense | 2905.6-3016.3 | 0.560 | 1107 |
+   | hydrogen, constant V, sparse | 2905.6-3016.3 | 0.618 | 761 |
+   | gri30, constant P, dense | 1000.0-2777.2 | 1.458 | 663 |
+   | gri30, constant P, sparse | 1000.0-2777.2 | 2.289 | 648 |
+   | gri30, constant V, dense | 1000.0-2929.4 | 1.468 | 687 |
+   | gri30, constant V, sparse | 1000.0-2929.4 | 2.361 | 679 |
+
+## What the first run taught
+
+- **`preconditioner_threshold` is required** in the plugin's options file.
+  Without it the plugin prints `Failed to parse options file, continuing with
+  default options` and ignores *every* option in the file (tolerances, dense
+  or sparse, `max_steps`): the run still succeeds. Grep the output for that
+  line after every run (`tester_example.sh` does).
+- Units are SI: `P` in Pa, `dpdt` in Pa/s, `e_src` in J/kg/s.
+- The tester's compositions are mole fractions; it builds the mixture from
+  `fuel_composition`, `oxidizer_composition` and `phi`.
+- The tester forwards `constant_volume`, `stop_after_ignition` and
+  `delta_temperature_ignition` to the plugin with
+  `zerork_reactor_set_{int,double}_option`, under the options-file names
+  (`zerork_cfd_plugin_tester.cpp:94`): the setters take those names.
+- The tester can read reactor states from files (`state_files`,
+  `state_files_cfd`): a possible shortcut to the `zerork_batch` driver.
+- The plugin also defaults `sort_reactors 1`, `load_balance 1`,
+  `abstol 1e-20`, `max_steps 5000`, `min_mass_fraction 1e-30`,
+  `cvode_num_retries 3` (with a 0.1 atol adjustment per retry): set them all
+  explicitly in the benchmark.
+
+## GPU
+
+Not built yet. Needs `-DENABLE_GPU=ON -DCMAKE_CUDA_ARCHITECTURES=75` (laptop)
+or `80` (A30) and the CUDA 12.6 compiler, SUNDIALS 5 (built by Zero-RK) and
+MAGMA (`ENABLE_MAGMA`, default on with the GPU). A separate prefix
+(`~/opt/zerork-gpu`).
