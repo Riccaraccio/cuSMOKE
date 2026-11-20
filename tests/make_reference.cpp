@@ -14,6 +14,10 @@
 //   burning   states after ignition: the steep rise and the approach to
 //             equilibrium (same trajectories)
 //   mixed     99% cold + 1% ignition, shuffled
+//   sweep     fresh mixture at --phi, T0 evenly spaced from --T-min to
+//             --T-max, P = --P, not shuffled: the states of OpenSMOKE++'s
+//             BatchReactor parametric analysis over temperature (M3.8
+//             calibration, bench/opensmoke_calibration.sh)
 // --from re-integrates the initial states of an existing dataset (other
 // tolerances, or a Basilisk snapshot written in the same format); with --n N,
 // only its first N states (the batches are shuffled, so the first N are a
@@ -40,7 +44,8 @@
 //                  (default 1e-12, 1e-16, 1e-10 K; docs/reference.md)
 //   --fuel NAME    fuel species (default CH4 if the mechanism has it, else H2)
 //   --seed S       random seed (default 20261028)
-//   --P PA         pressure of the --cells states without a .meta file [Pa]
+//   --P PA         pressure of the sweep states, and of the --cells states
+//                  without a .meta file [Pa]
 //                  (default 101325)
 //   --meta FILE|none  the .meta file of --cells (default <name>.meta if it
 //                  exists; none: ignore it)
@@ -51,6 +56,8 @@
 //                  compare_batch and the GPU tests
 //   --threads T    OpenMP threads (default: all)
 //   --max-trajectories M  ignition trajectories at most (default 32)
+//   --phi F --T-min T --T-max T   sweep: equivalence ratio, T0 range [K]
+//                  (default 1, 1000, 1600)
 //   --shuffle 1    with --from: shuffle the states (--seed) before taking the
 //                  first --n (snapshot cells come in the grid's order)
 //   --unconstrained 1     reference without CVODE's Y_k >= 0 constraint (the
@@ -86,6 +93,7 @@ struct Options {
   int n = 200, threads = 1, max_trajectories = 32;
   bool unconstrained = false, shuffle = false;
   double dt = 1e-5, P = P_atm;
+  double phi = 1., T_min = 1000., T_max = 1600.;  // sweep
   Tolerances tol{1e-12, 1e-16, 1e-10};
   std::uint64_t seed = 20261028;
 };
@@ -105,7 +113,8 @@ bool parse(int argc, char** argv, Options& o) {
     o.batch = argv[2];
     o.out = argv[3];
     i = 4;
-    if (o.batch != "cold" && o.batch != "ignition" && o.batch != "burning" && o.batch != "mixed")
+    if (o.batch != "cold" && o.batch != "ignition" && o.batch != "burning" && o.batch != "mixed"
+        && o.batch != "sweep")
       return false;
   }
 #ifdef _OPENMP
@@ -141,6 +150,12 @@ bool parse(int argc, char** argv, Options& o) {
       o.max_trajectories = std::atoi(v.c_str());
     else if (a == "--unconstrained")
       o.unconstrained = (v == "1");
+    else if (a == "--phi")
+      o.phi = std::atof(v.c_str());
+    else if (a == "--T-min")
+      o.T_min = std::atof(v.c_str());
+    else if (a == "--T-max")
+      o.T_max = std::atof(v.c_str());
     else if (a == "--shuffle")
       o.shuffle = (v == "1");
     else
@@ -313,6 +328,18 @@ void parallel_for(std::vector<Worker>& workers, int count, F body) {
 void build_batch(const Options& o, std::vector<Worker>& workers, BatchDataset& d) {
   Worker& w0 = workers[0];
   std::mt19937_64 rng(o.seed);
+
+  if (o.batch == "sweep") {
+    for (int s = 0; s < o.n; ++s) {
+      const double T = o.n > 1 ? o.T_min + (o.T_max - o.T_min) * s / (o.n - 1) : o.T_min;
+      const State y = fresh_mixture(w0, o.fuel, o.phi, T);
+      std::copy(y.begin(), y.end(), &d.y0[s * d.nv()]);
+      d.P[s] = o.P;
+      d.kind[s] = kind_unknown;
+      frozen_properties(w0, &d.y0[s * d.nv()], d.P[s], d.rho[s], d.cp[s]);
+    }
+    return;
+  }
 
   int n_cold = 0, n_ign = 0, n_burn = 0;
   if (o.batch == "cold")
@@ -564,7 +591,7 @@ int main(int argc, char** argv) {
   Options o;
   if (!parse(argc, argv, o)) {
     std::fprintf(stderr,
-                 "usage: %s <kinetics-folder> <cold|ignition|burning|mixed> <out-file> [options]\n"
+                 "usage: %s <kinetics-folder> <cold|ignition|burning|mixed|sweep> <out-file> [options]\n"
                  "       %s <kinetics-folder> --from <dataset> <out-file> [options]\n"
                  "       %s <kinetics-folder> --cells <cells.bin> <out-file> --dt S [options]\n"
                  "options: --n N --dt S --rtol R --atol-Y A --atol-T A --fuel NAME --seed S\n"

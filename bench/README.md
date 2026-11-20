@@ -955,3 +955,52 @@ constant 1.6 to 13 times rtol over seven decades; per-state CVODE's is 10 to
 870 times and grows as the tolerance tightens; option A's does not follow
 its tolerance. On the thermal runaway every method is 10^2 to 10^5 times its
 tolerance, in the states still in their induction period at the end of `dt`.
+
+## Speedup curve (M3.8)
+
+`bench/speedup_bench.sh` (on the A30: `qsub bench/sge_speedup.sh`) measures
+the GPU against the CPU as a function of the number of states N, per
+mechanism and batch, together with the accuracy of every run:
+
+- **One pool per mechanism and batch.** `make_reference <mech> <batch> --n
+  Nmax` at the working tolerances (rtol 1e-7, atol_Y 1e-12, atol_T 1e-6 K, no
+  `Y >= 0` constraint) builds and integrates Nmax states; its integration loop
+  is the CPU time at Nmax. The batches are shuffled, so every smaller N is the
+  pool's first N states (`make_reference --from pool --n N`, which also gives
+  the CPU time at N). A Fatehi replay half is a pool of its cells, shuffled
+  first (`--shuffle 1`): they come in the grid's order.
+- **Times.** CPU: the integration loop of `make_reference` on 16 threads
+  (`OMP_PROC_BIND=close`, `OMP_PLACES=cores`). GPU: the wall time of
+  `test_rosw_batch` (option C, `--twin 0`) and `test_cvode_batch` (option A),
+  setup and transfers included, `CUDA_MODULE_LOADING=EAGER`. A GPU run under
+  20 s is repeated up to three times and the fastest kept.
+- **Accuracy.** A tight reference of the pool's first M states
+  (`make_reference --from pool --n M` at the M3.2 defaults, rtol 1e-12), and
+  every run's first min(M, N) states against it in units of the working
+  tolerances (`compare_batch --states --csv`). Per-state integrators (the CPU,
+  option C) give the same error at every N; option A's depends on the batch.
+- **Plots.** `bench/plot_speedup.py <run-dir>`: `speedup.png`, `time.png`,
+  `accuracy.png` (violins per mechanism), `worst.png` (largest error against
+  N), and `breakeven.csv` (the N where the speedup crosses 1).
+
+**Is the CPU baseline fair?** `bench/opensmoke_calibration.sh` runs the same
+states through `make_reference` and through OpenSMOKE++'s own BatchReactor
+parametric analysis (OpenSMOKEppSolvers `src/batchreactor/BatchReactor.cpp`,
+the `@OdeSolver OpenSMOKE` BDF, constant pressure): a stoichiometric CH4/air
+mixture at T0 evenly spaced from 1000 to 1600 K, 1 atm, dt 1e-3 s, rtol 1e-7
+(OpenSMOKE++ has one atol, 1e-12), one thread each (the laptop's BatchReactor
+build has no OpenMP). OpenSMOKE++'s time is its process time minus that of a
+2-point run (start-up). Laptop, 2026-11-20 (`make_reference` Release):
+
+| Mechanism | States | make_reference | OpenSMOKE++ | OpenSMOKE++ / make_reference | Igniting states |
+|---|---|---|---|---|---|
+| GRI 3.0 | 1000 | 4.84 ms per state | 5.15 ms | 1.06 | 139 and 141 |
+| CRECK 114 | 300 | 35.7 ms | 30.4 ms | 0.85 | 22 and 23 |
+
+The baseline costs what OpenSMOKE++'s own tool costs, within 15%. The end
+temperatures agree to a median of 3e-6 K (GRI) and 6e-5 K (CRECK 114). The
+largest differences, 523 and 568 K, are states that ignite at the end of dt,
+where the physics differ: `make_reference` freezes rho and cp over dt (the
+chemistry step of a CFD code), OpenSMOKE++ updates them, which moves the
+ignition slightly. Results in `bench/results/calibration_laptop_*/`
+(git-ignored).
