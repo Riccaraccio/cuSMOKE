@@ -30,6 +30,26 @@ halves (0.71 to 0.81 s against 0.86 to 1.04 s). The run-to-run scatter on
 node-c-2 is up to 2× for one method; the sums of the medians are 3.98 s (C)
 and 4.00 s (A). On the real workload the two are not distinguishable.
 
+### Update, 2026-11-20 (job 662801)
+
+Both options are faster since then: C runs one-warp blocks capped at 128
+registers, now its default (`docs/profiling.md`, "Option C launch shape on the
+A30"), and A assembles `I - gamma J` inside its LU setup (`docs/cvode_batch.md`,
+"Fused setup"). Same node, one job, fastest of 3 runs per half:
+
+| Fatehi half | C (w1lb16, age 20) | A (fused) |
+|---|---|---|
+| 134064-1 | **0.178 s** | 0.379 s |
+| 134064-2 | 0.667 s | **0.615 s** |
+| 134065-1 | **0.180 s** | 0.353 s |
+| 134065-2 | 0.663 s | **0.604 s** |
+| 134066-1 | **0.171 s** | 0.355 s |
+| 134066-2 | **0.572 s** | 0.599 s |
+| Sum | **2.43 s** | 2.91 s |
+
+C is now 16% faster on the sum. A still wins two of the three hard halves,
+by 8 to 9%. The CPU was not rerun in this job.
+
 ## Why C
 
 1. **Option A's cost depends on how alike the states are; C's does not.**
@@ -68,7 +88,8 @@ and 4.00 s (A). On the real workload the two are not distinguishable.
 - **Mixed batches at 1,000 states** (GRI 0.40, CRECK 114 0.71, CRECK 368
   0.59, CRECK 621 0.78): few states and one stiff group, so A's shared steps
   are few.
-- **The hard Fatehi halves**, by 10 to 25%.
+- **The hard Fatehi halves**, by 10 to 25% in job 652698. With both options'
+  2026-11-20 defaults, A wins two of the three, by 8 to 9% (update above).
 
 ## Jacobian age 20
 
@@ -109,14 +130,11 @@ gate and M3.8's curve. What these jobs show against 16 EPYC threads:
 
 - **An ignition or devolatilization snapshot (M4.2)** where A beats C would
   bring A back for that phase. The expectation is the opposite (point 2).
-- **The kernel optimizations still open** (`docs/profiling.md`; the next
-  step) could move the small-mechanism points either way. C runs 5 to 8
-  warps per SM on the A30, limited by registers (186 to 202 per thread) up
-  to CRECK 114 and by shared memory on CRECK 368 and 621. A spent 13 to 16%
-  of its GPU time in SUNDIALS' `scaleAddIKernelBCSR`; the fused setup of
-  2026-11-19 removes it (11% on a Fatehi half on the laptop, A30 not
-  measured; `docs/cvode_batch.md`, "Fused setup"). A tie on Fatehi can
-  tip either way with changes of that size.
+- **Kernel optimizations** can move the small-mechanism points either way.
+  Two are done since this note (update above): C's register cap (23% on
+  Fatehi on the A30) and A's fused setup (14 to 19%). Still open on C: the
+  LU factor's dependent index loads and level scheduling of its rows
+  (`docs/profiling.md`).
 - **CUDA lazy module loading** (15 to 186 ms per process, `bench/README.md`,
   "Nsight Systems on the A30") inflates the small runs of both options in the
   benchmarks; a solver that calls the chemistry every time step pays it

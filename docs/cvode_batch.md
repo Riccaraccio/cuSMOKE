@@ -341,6 +341,28 @@ Fatehi half 134065-2 (8071 cells, Solid-gas-88, run's tolerances), laptop
 11% less wall time, same counters. On the GRI burning reference batch (200
 states) the laptop's run-to-run scatter (3.8 to 7.9 s for the same setup)
 hides the difference; there, even the counters change from run to run,
-because `NVECTOR_CUDA`'s reductions sum with atomics, in no fixed order. The
-A30 is not measured yet.
+because `NVECTOR_CUDA`'s reductions sum with atomics, in no fixed order.
+
+On the A30 (job 662801, node-c-2, sm_80, Release, 32 lanes,
+`CUDA_MODULE_LOADING=EAGER`; runs alternate, data in
+`bench/results/ode_final_662801/`), fastest of 3 on Fatehi and of 2 on the
+synthetic batches (4,000 states, rtol 1e-7):
+
+| Workload | Fused | `SUNMatScaleAddI` | Fused / unfused | Steps |
+|---|---|---|---|---|
+| Fatehi 134064-1 | 0.379 s | 0.455 s | 0.83 | 43, both |
+| Fatehi 134064-2 | 0.615 s | 0.711 s | 0.86 | 81, both |
+| Fatehi 134065-1 | 0.353 s | 0.427 s | 0.83 | 38, both |
+| Fatehi 134065-2 | 0.604 s | 0.700 s | 0.86 | 81, both |
+| Fatehi 134066-1 | 0.355 s | 0.436 s | 0.81 | 40, both |
+| Fatehi 134066-2 | 0.599 s | 0.699 s | 0.86 | 73, both |
+| GRI ignition | 2.256 s | 2.454 s | 0.92 | 1474 to 1645 |
+| GRI burning | 3.087 s | 3.205 s | 0.96 | 1889 to 2192 |
+| CRECK 114 burning | 19.45 s | 21.02 s | 0.93 | 2817 to 3014 |
+
+On Fatehi the fused setup saves 14 to 19% on the A30, more than the laptop's
+11%: there `scaleAddIKernelBCSR` was 13 to 16% of the GPU time
+(`docs/profiling.md`, "Options A and C on the A30"). The Fatehi steps are the
+same with and without it. On the synthetic batches the steps change from run
+to run (atomics, above), so their ratios are rough.
 

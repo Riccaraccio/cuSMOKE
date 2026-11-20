@@ -535,7 +535,9 @@ cells, Solid-gas-88) at the run's (rtol 1.19e-5, atol 1e-10):
   on one measured mechanism below it (H2/CO) and two above; the A30 may move
   it.
 - Registers (cuobjdump, sm_75): `rosw_warp_kernel<32>` 187, `<16>` and `<8>`
-  202, no stack.
+  202, no stack. Since 2026-11-20 the default launch shape is one-warp blocks
+  capped at 128 registers, 120 B of stack, for every G (`docs/profiling.md`,
+  "Option C launch shape on the A30").
 
 ### What did not pay
 

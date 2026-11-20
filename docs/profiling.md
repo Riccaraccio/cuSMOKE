@@ -600,7 +600,8 @@ the others at rtol 1e-7):
 4.52 s on Fatehi, slower than 168 registers. On CRECK 114 shared memory
 already limits 4-warp blocks to 8 warps, so 168 registers change nothing
 there; one-warp blocks reach 11. Both kept variants pass the 12 warp-kernel
-`rosw_batch` tests on H2/CO and GRI (twin step for step). A30 not measured.
+`rosw_batch` tests on H2/CO and GRI (twin step for step). On the A30: next
+section.
 
 Then the shared scratch aliased (same day; `docs/layout.md`, "Per-state
 work of option C"): `c`, `g`, `h`, `row` and `z` share one region of `3 ns`
@@ -618,12 +619,87 @@ that variant before and after:
 | GRI burning, 4,000 | 15.31 s | 14.40 s (-6%) | -13% |
 | CRECK 114 ignition, 1,000 | 11.09 s | 10.39 s (-6%) | -13% |
 
-On the A30 (164 KB of shared memory per SM) the formula gives CRECK 368 about
-12 warps per SM instead of 8 and CRECK 621 about 7 instead of 5; not
-measured.
+On the A30, all four builds side by side: next section.
 
-Open (the kernels are the user's): the register cap as a default (which
-variant, and on the A30); the LU factor's chain of
+Open (the kernels are the user's): the LU factor's chain of
 dependent index loads per elimination (`lu_idx[p]`, then `diag[k]` and
 `lu_ptr[k+1]`, then `lu_idx[q]` and `a[q]`); level scheduling of the LU rows
 (above).
+
+## Option C launch shape on the A30, 2026-11-19 (job 662801)
+
+Job 662801 (`ode_final.sge` and `build_variants.sh`, both kept with the
+data in `bench/results/ode_final_662801/`, git-ignored) ran four builds of
+`test_rosw_batch` on node-c-2 (A30, sm_80, driver 565.57.01, Release,
+`CUDA_MODULE_LOADING=EAGER`, Jacobian age 20, lanes by `auto_lanes`). No
+other process used the GPU, and the SM clock stayed at 1440 MHz. Registers
+of `rosw_warp_kernel` on sm_80, from cuobjdump:
+
+| Build | Source and flags | Block | Registers | Stack |
+|---|---|---|---|---|
+| prev | 4eb7336 (before the shared-scratch aliasing) | 4 warps | 186 | 0 |
+| base | e43ab85, no flags | 4 warps | 188 | 0 |
+| lb3 | e43ab85, `-DROSW_MIN_BLOCKS_PER_SM=3` | 4 warps | 168 | 0 |
+| w1lb16 | e43ab85, `-DROSW_WARPS_PER_BLOCK=1 -DROSW_MIN_BLOCKS_PER_SM=16` | 1 warp | 128 | 120 B |
+
+Workloads: the six Fatehi halves (Solid-gas-88, 8,071 cells, run's
+tolerances, 3 runs) and the synthetic batches of jobs 652698 and 652729
+(cold, ignition, burning, mixed; rtol 1e-7; 2 runs). The builds alternate
+run by run. Every build gives the same steps, attempts, Jacobians and
+maximum errors on every dataset, so the differences are the kernel's alone.
+Times are the sum, over the group, of each dataset's fastest run; the ratios
+are geometric means of the per-dataset ratios.
+
+| Group | prev | base | lb3 | w1lb16 | base / prev | lb3 / base | w1lb16 / base |
+|---|---|---|---|---|---|---|---|
+| Fatehi, 6 halves | 3.40 s | 3.28 s | 2.86 s | **2.43 s** | 0.96 | 0.89 | **0.77** |
+| H2/CO, 4,000 | 3.63 s | 3.54 s | 3.00 s | **2.64 s** | 1.00 | 0.92 | 0.88 |
+| H2/CO, 16,000 | 13.66 s | 13.10 s | 11.00 s | **9.63 s** | 0.96 | 0.93 | 0.86 |
+| GRI 3.0, 4,000 | 6.09 s | 5.90 s | 5.25 s | **4.77 s** | 1.06 | 0.90 | 0.85 |
+| GRI 3.0, 16,000 | 21.19 s | 20.54 s | 17.67 s | **15.65 s** | 0.98 | 0.94 | 0.87 |
+| CRECK 114, 4,000 | 24.37 s | 23.49 s | 21.35 s | **20.07 s** | 0.96 | 0.91 | 0.87 |
+| CRECK 114, 16,000 | 83.42 s | 80.22 s | 70.83 s | **65.34 s** | 0.96 | 0.92 | 0.88 |
+| CRECK 368, 4,000 | 221.0 s | 186.7 s | **185.8 s** | 188.2 s | 0.86 | 1.02 | 1.03 |
+| CRECK 368, 16,000 | 773.8 s | 643.5 s | **629.8 s** | 638.3 s | 0.85 | 1.01 | 1.02 |
+| CRECK 621, 4,000 | 548.0 s | **427.0 s** | 430.2 s | 437.9 s | 0.81 | 1.00 | 1.03 |
+
+Fatehi per half, fastest of 3 (s):
+
+| Half | prev | base | lb3 | w1lb16 |
+|---|---|---|---|---|
+| 134064-1 | 0.225 | 0.215 | 0.201 | 0.178 |
+| 134064-2 | 0.959 | 0.923 | 0.792 | 0.667 |
+| 134065-1 | 0.233 | 0.226 | 0.206 | 0.180 |
+| 134065-2 | 0.952 | 0.919 | 0.790 | 0.663 |
+| 134066-1 | 0.215 | 0.208 | 0.193 | 0.171 |
+| 134066-2 | 0.817 | 0.787 | 0.680 | 0.572 |
+
+- **w1lb16 is the fastest build up to CRECK 114**: 23% faster than base on
+  Fatehi (19% on the laptop, above) and 12 to 15% on H2/CO, GRI and
+  CRECK 114. On CRECK 368 and 621 it is 2 to 3% slower than base.
+- **The mixed batches go the other way**: w1lb16 is up to 11% slower than
+  base on the mixed batches (CRECK 114 at 16,000: 2.86 against 2.58 s; only
+  H2/CO at 16,000 is 1% faster), and lb3 ranges from 3% faster to 13% slower. They take few attempts for their wall time,
+  so a few slow states at the end set it. Fewer registers and spills make
+  each state slower, which only pays when the extra warps keep the SM busy.
+- **The shared-scratch aliasing (base / prev) pays on the large mechanisms**:
+  14 to 19% on CRECK 368 and 621, about 4% elsewhere. On CRECK 621 it raises
+  the shared-memory limit from 5 warps per SM to 8 (from the formula of
+  `docs/layout.md`, with the A30's 164 KB per SM). On CRECK 368 the limit
+  stays at 8 warps (shared memory before, registers after), so the gain there
+  would have to come from elsewhere. One possibility, not tested, is the L1 cache. On
+  sm_80, L1 and shared memory are one array, so 8 × 11.8 KB of shared memory
+  instead of 8 × 17.7 KB leaves more L1 for the global loads the kernel waits
+  on. The A30 gives no counters to check.
+
+**Default since 2026-11-20: w1lb16.** `ROSW_WARPS_PER_BLOCK` defaults to 1
+and `ROSW_MIN_BLOCKS_PER_SM` to 16 (`src/RoswBatch.cu`; `0` turns the
+register cap off). `-DROSW_WARPS_PER_BLOCK=4 -DROSW_MIN_BLOCKS_PER_SM=0`
+gives back the former default. Fatehi is the Phase 4 workload, and the loss
+on CRECK 368 and 621 is 2 to 3%. Choosing the launch shape at run time by
+mechanism size (two instantiations of the kernel) would recover that loss,
+but it is not done. On the laptop, the new default builds all three lane
+instantiations at 128 registers with 120 B of stack.
+
+The same job timed option A's fused setup on the A30: `docs/cvode_batch.md`,
+"Fused setup".

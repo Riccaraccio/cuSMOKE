@@ -919,3 +919,25 @@ out of 64. The trace cannot say whether that limits speed: that question
 needs stall counters, which this node does not expose. CRECK 114 is
 missing because its trace CSV came out empty. Its kernel took 73 ms, against
 a wall time of 130 ms.
+
+## Option C launch shapes and option A's fused setup, A30 (2026-11-19)
+
+Job 662801 ran on node-c-2 from 16:12 to 19:52 and used the GPU alone. The
+script `ode_final.sge` and `build_variants.sh` are kept with the data in
+`bench/results/ode_final_662801/` (`final_662801.csv`: one row per run; the
+full program output is in `final_662801.log`; the `nvidia-smi` samples are
+in `gpu_662801.log`). It is GPU only, with no CPU baseline, and all 408 runs
+finished.
+
+- **Part 1**: four builds of option C (prev, base, lb3, w1lb16), on the
+  Fatehi halves and on the synthetic batches of jobs 652698 and 652729.
+  w1lb16 (one-warp blocks, 128 registers) is the fastest up to CRECK 114
+  (Fatehi 2.43 s against base's 3.28 s), and 2 to 3% slower on CRECK 368 and
+  621. It is the default since 2026-11-20. The tables are in
+  `docs/profiling.md`, "Option C launch shape on the A30".
+- **Part 2**: option A with and without the fused setup: 14 to 19% faster
+  on Fatehi, with the same steps. The table is in `docs/cvode_batch.md`,
+  "Fused setup".
+
+The launch shapes in the table of the previous section are those of the
+former default (4-warp blocks, no register cap).

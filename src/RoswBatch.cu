@@ -67,13 +67,19 @@ __device__ inline double rosw_initial_step_device(int size, const double* y, con
   return std::fmin(span, 0.01 * d0 / d1);
 }
 
+// Launch shape of the warp kernel (default since 2026-11-20, A30 job 662801,
+// docs/profiling.md, "Option C launch shape on the A30"): one-warp blocks,
+// and __launch_bounds__ asking for 16 of them per SM, which caps the kernel
+// at 128 registers (65,536 / (16 * 32)). The bound is a compiler hint, not a
+// device limit; the grid still comes from the occupancy API (warp_launch).
+// The former default: -DROSW_WARPS_PER_BLOCK=4 -DROSW_MIN_BLOCKS_PER_SM=0.
 #ifndef ROSW_WARPS_PER_BLOCK
-#define ROSW_WARPS_PER_BLOCK 4  // warp-per-state: warps of a block, fewer if shared memory is short
+#define ROSW_WARPS_PER_BLOCK 1  // warp-per-state: warps of a block, fewer if shared memory is short
 #endif
-// Experiment (2026-11-19, docs/profiling.md): -DROSW_MIN_BLOCKS_PER_SM=B caps
-// the warp kernel's registers so that B blocks of ROSW_WARPS_PER_BLOCK warps
-// fit on an SM. Off by default.
-#ifdef ROSW_MIN_BLOCKS_PER_SM
+#ifndef ROSW_MIN_BLOCKS_PER_SM
+#define ROSW_MIN_BLOCKS_PER_SM 16  // 0: no register cap
+#endif
+#if ROSW_MIN_BLOCKS_PER_SM > 0
 #define ROSW_WARP_LAUNCH_BOUNDS \
   __launch_bounds__(ROSW_WARPS_PER_BLOCK * 32, ROSW_MIN_BLOCKS_PER_SM)
 #else

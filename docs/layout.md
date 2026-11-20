@@ -481,12 +481,15 @@ and `z` in turn: each is dead outside its call (RHS or Jacobian, factor,
 solve), and each call ends with `ln.sync()`; only `pinv` lives from the factor
 through the stages, across their RHS calls. Before, every buffer had its own
 space, `8 (6 ns + 3)` bytes (4.2 KB and 30 KB). A block has
-`ROSW_WARPS_PER_BLOCK` (4) warps of `32/G` groups each, fewer warps if the
+`ROSW_WARPS_PER_BLOCK` warps of `32/G` groups each, fewer warps if the
 device's shared memory per block is short (with G = 8, four groups of CRECK
-621 need 80 KB: `rosw_batch` refuses it). Before the aliasing, on the GTX 1650 Ti (sm_75,
-Release, Nsight Compute, Solid-gas-88): 186 registers per thread allow 2
-blocks of 4 warps per SM, shared memory (16.8 KB per block) 3, so registers
-set the occupancy at 25%; the grid is 32 blocks, 128 warps. The read-only tables
+621 need 80 KB: `rosw_batch` refuses it). Since 2026-11-20 a block is one
+warp, and `__launch_bounds__(32, ROSW_MIN_BLOCKS_PER_SM)` with 16 blocks caps
+the kernel at 128 registers (`docs/profiling.md`, "Option C launch shape on
+the A30"). Before, a block was 4 warps with no cap. Before the aliasing, on the GTX 1650 Ti (sm_75,
+Release, Nsight Compute, Solid-gas-88), 186 registers per thread allowed 2
+blocks of 4 warps per SM and shared memory (16.8 KB per block) 3, so registers
+set the occupancy at 25%; the grid was 32 blocks, 128 warps. The read-only tables
 the lanes need (`WarpTables`: reaction order and families, stoichiometry by
 species, the `J` scatter map, L and U by columns) are built on the host once
 per call by `WarpStateTables` (`src/WarpStateTables.cuh`, shared with option
