@@ -39,6 +39,52 @@ states that ignite at the end of `dt`):
   the times can be compared at equal rtol on this mechanism.
 - OpenSMOKE++'s time is a process time minus a 2-point run (start-up, about
   0.8 s); Zero-RK's is the solve call alone.
+- OpenSMOKE++ is the MKL build (see CRECK 114 below).
+
+## Pair 1, CRECK 114: the order flips (2026-11-20)
+
+`... --mech creck2003_c1c3_ht_114 --n 300 --threshold 1.28e-4 --osm-setups
+"analytic fd sparselu bicgstab"`: 300 fresh stoichiometric CH4/air states,
+otherwise as GRI. Zero-RK's `preconditioner_threshold` is its example's value
+for the 159-species n-heptane mechanism. OpenSMOKE++'s BatchReactor is built
+with MKL (`OPENSMOKE_USE_MKL=1`, MKL 2025.3 linked statically: `ldd` does not
+show it), so its kinetics already use MKL's vector math. Time per state,
+fastest of 3:
+
+| rtol | Zero-RK sparse | OpenSMOKE++ analytic J | OpenSMOKE++ FD J | OpenSMOKE++ EigenSparseLU | OpenSMOKE++ BiCGSTAB + ILUT | Zero-RK dense |
+|---|---|---|---|---|---|---|
+| 1e-6 | 25.8 ms | **17.3 ms** | 27.1 ms | 34.2 ms | 48.9 ms | 43.2 ms |
+| 1e-8 | **32.3 ms** | 37.3 ms | 55.4 ms | 53.4 ms | 82.5 ms | 51.9 ms |
+| 1e-10 | **36.0 ms** | 45.9 ms | 58.1 ms | 66.3 ms | 100.7 ms | 64.1 ms |
+| 1e-12 | **63.5 ms** | 121.6 ms | 132.3 ms | 138.0 ms | 227.6 ms | 94.5 ms |
+
+Median error against the code's own tight run, tolerance units: Zero-RK
+sparse 5.42, 16.1, 23.4 at rtol 1e-6, 1e-8, 1e-10; OpenSMOKE++ analytic 5.54,
+22.9, 34.1 (every OpenSMOKE++ setup within 1% of these).
+
+- At 114 species Zero-RK's sparse path (SPGMR, thresholded analytic
+  preconditioner) overtakes OpenSMOKE++'s best setup from rtol 1e-8 down:
+  1.16 times faster at 1e-8, 1.27 at 1e-10, 1.9 at 1e-12, and at least as
+  accurate. OpenSMOKE++ still wins at 1e-6, by 1.49 times.
+- Zero-RK's dense path is now 1.5-1.8 times slower than its sparse one: the
+  crossover between the two lies between 53 and 114 species.
+- OpenSMOKE++'s Eigen sparse solvers are slower than its dense LU at this
+  size.
+- Pardiso (`--osm-setups "analytic pardiso"`, a second run): 2.4-3.0 times
+  slower than OpenSMOKE++'s dense LU at every rtol (1e-6: 137.6 against
+  45.9 ms; 1e-10: 166.6 against 70.6 ms). Too small a matrix for it.
+- **That second run did not reproduce the first one's times**: every setup
+  run twice took 1.3-2.7 times as long (Zero-RK sparse at 1e-6 34.2 against
+  25.8 ms, OpenSMOKE++ analytic 45.9 against 17.3 ms), with bit-identical
+  errors. Another session's cuSMOKE tests were running on the laptop (load
+  about 3, CPU at 1.5 GHz). Setups alternate at every rtol, so ratios within
+  one run are fair; absolute times, and how much each code wins by, need the
+  cluster (or an idle laptop). The first run's load is unknown (0.96 at the
+  start of the GRI run before it).
+- Parity on CRECK 114 (parity build, rtol 1e-12, 300 states): end T median
+  2.75e-9 K, largest 1.4e-4 K (a state igniting at the end of `dt`),
+  non-igniting states within 1.7e-6 K; mass fractions within 3.5e-8. The
+  1037 PLOG reactions are treated the same by both codes.
 
 ## Parity: why the two codes first disagreed
 

@@ -10,6 +10,11 @@
 #   zrk_dense    Zero-RK, CVODE, dense direct, finite-difference J
 #   osm_analytic OpenSMOKE++, its BDF, @AnalyticalJacobian true
 #   osm_fd       OpenSMOKE++, its BDF, finite-difference J
+#   osm_sparselu OpenSMOKE++, analytic J, @SparseSolver EigenSparseLU
+#   osm_bicgstab OpenSMOKE++, analytic J, EigenBiCGSTAB + ILUT preconditioner
+#   osm_pardiso  OpenSMOKE++, analytic J, @SparseSolver Pardiso (MKL builds)
+# (--osm-setups chooses among them, default "analytic fd"; analytic is the
+# OpenSMOKE++ reference, so it always runs.)
 # Both codes take one atol for every variable (--atol, tight: --tight-atol).
 #
 # Time per state: zerork_batch times the solve alone (fastest of --repeat);
@@ -40,7 +45,7 @@ zrk=${2:?usage: $0 <cusmoke-build> <zerork_batch> [options]}
 shift 2
 mech=gri30 n=200 dt=1e-3 tmin=1000 tmax=1600 phi=1 fuel=CH4
 rtols="1e-6 1e-8 1e-10" atol=1e-12 tight=1e-12 tight_atol=1e-14 thr=6.4e-5 repeat=3
-osm_repeat=3 zmech=""
+osm_repeat=3 zmech="" osm_setups="analytic fd"
 osm=$HOME/OpenSMOKEppSolvers/build/OpenSMOKEpp_BatchReactor.sh
 out=""
 while [[ $# -gt 0 ]]; do
@@ -49,7 +54,7 @@ while [[ $# -gt 0 ]]; do
     --T-max) tmax="$2" ;; --phi) phi="$2" ;; --fuel) fuel="$2" ;; --rtols) rtols="$2" ;;
     --atol) atol="$2" ;; --tight) tight="$2" ;; --tight-atol) tight_atol="$2" ;;
     --threshold) thr="$2" ;; --repeat) repeat="$2" ;; --osm-repeat) osm_repeat="$2" ;;
-    --zrk-mech) zmech="$2" ;; --opensmoke) osm="$2" ;; --out) out="$2" ;;
+    --zrk-mech) zmech="$2" ;; --osm-setups) osm_setups="$2" ;; --opensmoke) osm="$2" ;; --out) out="$2" ;;
     *) echo "unknown option $1"; exit 2 ;;
   esac
   shift 2
@@ -86,7 +91,7 @@ zrk_run() {  # zrk_run <sparse|dense> <rtol> <atol>
 }
 
 # --- OpenSMOKE++ ---------------------------------------------------------------
-osm_dict() {  # osm_dict <dir> <points> <analytic true|false> <rtol> <atol>
+osm_dict() {  # osm_dict <dir> <points> <analytic true|false> <rtol> <atol> [sparse lines]
   mkdir -p "$1"
   cat > "$1/input.dic" <<EOF
 Dictionary BatchReactor
@@ -111,7 +116,7 @@ Dictionary ode-parameters
 {
     @OdeSolver          OpenSMOKE;
     @AnalyticalJacobian $3;
-    @AbsoluteTolerance  $5;
+${6:-}    @AbsoluteTolerance  $5;
     @RelativeTolerance  $4;
 }
 Dictionary parametric-analysis
@@ -146,28 +151,40 @@ osm_time() {  # osm_time <dir>: wall seconds of a run, the fastest of --osm-repe
   done
   echo "$best"
 }
-osm_run() {  # osm_run <analytic|fd> <rtol> <atol>
-  local aj=true
-  [[ $1 == fd ]] && aj=false
+osm_run() {  # osm_run <analytic|fd|sparselu|bicgstab|pardiso> <rtol> <atol>
+  local aj=true sp=""
+  case $1 in
+    analytic) ;;
+    fd) aj=false ;;
+    sparselu) sp="    @SparseSolver       EigenSparseLU;"$'\n' ;;
+    pardiso) sp="    @SparseSolver       Pardiso;"$'\n' ;;
+    bicgstab) sp="    @SparseSolver       EigenBiCGSTAB;"$'\n'"    @SparsePreconditioner ILUT;"$'\n' ;;
+    *) echo "unknown OpenSMOKE++ setup $1" >&2; exit 2 ;;
+  esac
   local d=$out/osm_$1_$2
-  osm_dict "$d" "$n" "$aj" "$2" "$3"
-  osm_dict "$d/startup" 2 "$aj" "$2" "$3"
+  osm_dict "$d" "$n" "$aj" "$2" "$3" "$sp"
+  osm_dict "$d/startup" 2 "$aj" "$2" "$3" "$sp"
   local tn t2
   tn=$(osm_time "$d") || exit 1
   t2=$(osm_time "$d/startup") || exit 1
   local t
   t=$(echo "($tn - $t2) * $n / ($n - 2)" | bc -l)
+  if (( $(echo "$t <= 0" | bc -l) )); then
+    echo "WARNING: OpenSMOKE++ $1 at rtol $2: start-up run as slow as the full one; use a larger --n" >&2
+  fi
   echo "opensmoke,$1,$2,$3,$n,$t,$(echo "1000*$t/$n" | bc -l)" >> "$csv"
 }
 
 for r in $tight $rtols; do
   a=$atol
   [[ $r == "$tight" ]] && a=$tight_atol
-  echo "rtol $r atol $a: Zero-RK sparse, dense; OpenSMOKE++ analytic, FD"
+  echo "rtol $r atol $a: Zero-RK sparse, dense; OpenSMOKE++ analytic $osm_setups"
   zrk_run sparse "$r" "$a"
   zrk_run dense "$r" "$a"
   osm_run analytic "$r" "$a"
-  osm_run fd "$r" "$a"
+  for su in $osm_setups; do
+    [[ $su == analytic ]] || osm_run "$su" "$r" "$a"
+  done
 done
 
 # --- accuracy and summary ------------------------------------------------------
