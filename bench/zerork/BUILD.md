@@ -76,6 +76,37 @@ ctest --test-dir ~/src/zero-rk-build-cpu -j2  # 145/145 passed
   `cvode_num_retries 3` (with a 0.1 atol adjustment per retry): set them all
   explicitly in the benchmark.
 
+## CPU, cluster (bovisa3, 2026-11-20)
+
+`bench/zerork/build_zerork_cluster.sh`, copied to and run from
+`/global-scratch/flash_pool/rcaraccio/zerork/` on the login node (the home
+directory's 10 GB quota is nearly full): source in `src/` (same commit),
+build in `build-cpu/`, install in `cpu/`. The login node reaches GitHub, so
+configure downloads SuperLU, SuperLU_DIST and SUNDIALS 5 itself.
+
+- gcc 13.2 (the default gcc is 4.8.5); Open MPI 4.1.8 (built with gcc 12.5)
+  with `OMPI_CC/CXX/FC` pointing its wrappers at gcc 13.2 (the default
+  `mpicc` is Open MPI 1.10 with gcc 4.8.2).
+- cmake 3.31.4 (`cmake-3.31.0-gcc-14.2.0`): the conda cmake is 4.4, which
+  refuses the bundled googletest. It is built with gcc 14 and needs its
+  `libstdc++` (`CXXABI_1.3.15`), and the Makefiles call cmake throughout, so
+  `LD_LIBRARY_PATH` starts with `gcc-14.2.0/lib64`; gcc 14's `libstdc++` runs
+  gcc 13's code, so **run Zero-RK with the same `LD_LIBRARY_PATH`** (gcc 14
+  lib64, gcc 13 lib64, Open MPI 4.1.8 lib).
+- **MKL 2025.3** (`MKLROOT`): Zero-RK links it statically and sequentially for
+  BLAS/LAPACK and uses MKL's vector `exp` (`ZERORK_HAVE_MKL=ON`), where the
+  laptop build has OpenBLAS and fmath. OpenSMOKE++ uses MKL too. MKL is known
+  to take slower paths on AMD processors (the A30 node is an EPYC 9684X): the
+  same for both codes, but say so with the numbers.
+- No `-march`: binaries built on the login node (Xeon Gold 6242R) run on the
+  compute nodes.
+- 145/145 of Zero-RK's tests pass; its `cfd_plugin_tester` example (31 s on
+  the login node) matches `outputs.ref` as on the laptop: 2.7e-5 (H2),
+  3.3e-4 (DME), 1.03e-4 (n-heptane) relative, the last at the ignition front.
+- Not built there yet: the `zerork_batch` driver (needs the cuSMOKE checkout
+  updated with `bench/zerork/`), the parity build, OpenSMOKE++'s BatchReactor
+  (not on the cluster: comparison 1 needs it).
+
 ## Two more CPU builds, for the parity check (2026-11-20)
 
 Same source commit, same configure line as above plus `-DZERORK_EXP_LIBC=ON`:
