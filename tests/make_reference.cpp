@@ -15,7 +15,9 @@
 //             equilibrium (same trajectories)
 //   mixed     99% cold + 1% ignition, shuffled
 // --from re-integrates the initial states of an existing dataset (other
-// tolerances, or a Basilisk snapshot written in the same format).
+// tolerances, or a Basilisk snapshot written in the same format); with --n N,
+// only its first N states (the batches are shuffled, so the first N are a
+// random sample: smaller batches of one pool, M3.8).
 // --cells takes the initial states from the gas cells of a Basilisk snapshot
 // in the format of the sandbox's export.py (little endian: int64 ncells,
 // int32 nsp, nsp names of 32 bytes, then per cell the doubles x, y, w, T,
@@ -32,7 +34,7 @@
 //                and --run-out writes them as a dataset.
 //
 // Options:
-//   --n N          states (default 200)
+//   --n N          states (default 200; with --from, the first N of the dataset)
 //   --dt S         interval [s] (default 1e-5)
 //   --rtol R --atol-Y A --atol-T A   CVODE tolerances of the reference
 //                  (default 1e-12, 1e-16, 1e-10 K; docs/reference.md)
@@ -49,6 +51,8 @@
 //                  compare_batch and the GPU tests
 //   --threads T    OpenMP threads (default: all)
 //   --max-trajectories M  ignition trajectories at most (default 32)
+//   --shuffle 1    with --from: shuffle the states (--seed) before taking the
+//                  first --n (snapshot cells come in the grid's order)
 //   --unconstrained 1     reference without CVODE's Y_k >= 0 constraint (the
 //                  setup of the GPU integrators, for step counts; its Y_k
 //                  can go negative and drift, docs/reference.md)
@@ -78,9 +82,9 @@ const double P_atm = 101325.;  // Pa
 struct Options {
   std::string folder, batch, from, cells, out, fuel;
   std::string meta = "auto", end = "auto", run_out;  // --cells only
-  bool P_given = false;
+  bool P_given = false, n_given = false;
   int n = 200, threads = 1, max_trajectories = 32;
-  bool unconstrained = false;
+  bool unconstrained = false, shuffle = false;
   double dt = 1e-5, P = P_atm;
   Tolerances tol{1e-12, 1e-16, 1e-10};
   std::uint64_t seed = 20261028;
@@ -110,7 +114,7 @@ bool parse(int argc, char** argv, Options& o) {
   for (; i + 1 < argc; i += 2) {
     const std::string a = argv[i], v = argv[i + 1];
     if (a == "--n")
-      o.n = std::atoi(v.c_str());
+      o.n = std::atoi(v.c_str()), o.n_given = true;
     else if (a == "--dt")
       o.dt = std::atof(v.c_str());
     else if (a == "--rtol")
@@ -137,6 +141,8 @@ bool parse(int argc, char** argv, Options& o) {
       o.max_trajectories = std::atoi(v.c_str());
     else if (a == "--unconstrained")
       o.unconstrained = (v == "1");
+    else if (a == "--shuffle")
+      o.shuffle = (v == "1");
     else
       return false;
   }
@@ -593,6 +599,31 @@ int main(int argc, char** argv) {
       d = read_dataset(o.from);
       if (d.ns != ns || d.species != thermo.NamesOfSpecies())
         throw std::runtime_error(o.from + ": species differ from the mechanism's");
+      if (o.shuffle) {  // e.g. snapshot cells, which come in the grid's order
+        std::vector<int> order(d.n);
+        for (int s = 0; s < d.n; ++s)
+          order[s] = s;
+        std::mt19937_64 rng(o.seed);
+        std::shuffle(order.begin(), order.end(), rng);
+        const BatchDataset src = d;
+        const std::size_t nv = d.nv();
+        for (int s = 0; s < d.n; ++s) {
+          const int f = order[s];
+          d.kind[s] = src.kind[f];
+          d.steps[s] = src.steps[f];
+          d.P[s] = src.P[f];
+          d.rho[s] = src.rho[f];
+          d.cp[s] = src.cp[f];
+          std::copy(&src.y0[f * nv], &src.y0[f * nv] + nv, &d.y0[s * nv]);
+          std::copy(&src.y1[f * nv], &src.y1[f * nv] + nv, &d.y1[s * nv]);
+        }
+      }
+      if (o.n_given) {
+        if (o.n > d.n)
+          throw std::runtime_error("--n " + std::to_string(o.n) + " above the " + std::to_string(d.n)
+                                   + " states of " + o.from);
+        d = first_states(d, o.n);
+      }
       d.integrator.clear();
     } else if (!o.cells.empty()) {
       y_run = read_cells(o, workers[0], d);
