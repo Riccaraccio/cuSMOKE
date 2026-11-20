@@ -1,0 +1,7 @@
+Dictionary CHEMKIN_PreProcessor
+{
+    @Thermodynamics         thermo.TMD;
+    @Kinetics               kinetics.CKI;
+
+    @Output                 kinetics-compiled;
+}

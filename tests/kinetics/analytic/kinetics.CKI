@@ -1,0 +1,21 @@
+! Toy kinetics for the analytic integrator test (docs/analytic.md).
+! Irreversible first-order reactions with exact solutions:
+!   Ai => Bi => Ci, k2 = 1e3 1/s, k1/k2 = 1e1, 1e4, 1e7 (constant k: b = 0, E = 0)
+!   X => Y, Arrhenius, E/R = 20000 K, exothermic (thermo.TMD)
+ELEMENTS
+C H
+END
+
+SPECIES
+A1 B1 C1 A2 B2 C2 A3 B3 C3 X Y
+END
+
+REACTIONS
+A1=>B1      1.0000E+04    0.000    0.000
+B1=>C1      1.0000E+03    0.000    0.000
+A2=>B2      1.0000E+07    0.000    0.000
+B2=>C2      1.0000E+03    0.000    0.000
+A3=>B3      1.0000E+10    0.000    0.000
+B3=>C3      1.0000E+03    0.000    0.000
+X=>Y        2.4000E+10    0.000    39744.0852
+END

@@ -6,6 +6,12 @@
 // state kind, the worst states, and the step counts of both.
 //
 //   compare_batch <reference> <result> [--rtol R] [--atol-Y A] [--atol-T A] [--max E]
+//                 [--states M] [--csv FILE]
+//
+// --states M compares the first M states of both files (e.g. a large run
+// against a reference of its first M states). --csv writes one line per
+// state: state, kind, err (e_s), component (the species or T that sets e_s),
+// T_ref, dT (result - reference, K).
 //
 // Exits 1 if the initial states differ, or if --max is given and some e_s
 // exceeds it. No OpenSMOKE++, SUNDIALS or GPU needed.
@@ -13,6 +19,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -20,18 +27,33 @@ int main(int argc, char** argv) {
   if (argc < 3 || argc % 2 == 0) {
     std::fprintf(stderr,
                  "usage: %s <reference> <result> [--rtol R] [--atol-Y A] [--atol-T A] "
-                 "[--max E]\n",
+                 "[--max E] [--states M] [--csv FILE]\n",
                  argv[0]);
     return 2;
   }
   try {
-    const BatchDataset ref = read_dataset(argv[1]);
-    const BatchDataset res = read_dataset(argv[2]);
+    BatchDataset ref = read_dataset(argv[1]);
+    BatchDataset res = read_dataset(argv[2]);
     Tolerances tol = res.tol;
     double max_units = -1.;
+    int states = -1;
+    std::string csv;
     for (int i = 3; i + 1 < argc; i += 2) {
       const std::string a = argv[i];
       const double v = std::atof(argv[i + 1]);
+      if (a == "--csv") {
+        csv = argv[i + 1];
+        continue;
+      }
+      if (a == "--states") {
+        states = std::atoi(argv[i + 1]);
+        if (states < 1 || states > ref.n || states > res.n) {
+          std::fprintf(stderr, "compare_batch: --states %d outside [1, %d]\n", states,
+                       std::min(ref.n, res.n));
+          return 2;
+        }
+        continue;
+      }
       if (a == "--rtol")
         tol.rtol = v;
       else if (a == "--atol-Y")
@@ -44,6 +66,11 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "unknown option %s\n", a.c_str());
         return 2;
       }
+    }
+
+    if (states > 0) {
+      ref = first_states(ref, states);
+      res = first_states(res, states);
     }
 
     // Same problem: species, dt, and initial states bit for bit.
@@ -74,6 +101,21 @@ int main(int argc, char** argv) {
                 ref_max, res_med, res_max);
 
     const double emax = print_comparison(ref, res.y1, tol);
+    if (!csv.empty()) {
+      std::FILE* f = std::fopen(csv.c_str(), "w");
+      if (!f)
+        throw std::runtime_error("cannot write " + csv);
+      const std::vector<StateError> e = tolerance_units(ref, res.y1, tol);
+      const std::size_t nv = ref.nv();
+      std::fprintf(f, "state,kind,err,component,T_ref,dT\n");
+      for (int s = 0; s < ref.n; ++s) {
+        const double Tr = ref.y1[s * nv + ref.ns];
+        std::fprintf(f, "%d,%s,%.6e,%s,%.10g,%.6e\n", s, kind_name(ref.kind[s]), e[s].units,
+                     e[s].component == ref.ns ? "T" : ref.species[e[s].component].c_str(), Tr,
+                     res.y1[s * nv + ref.ns] - Tr);
+      }
+      std::fclose(f);
+    }
     if (max_units >= 0. && !(emax <= max_units)) {
       std::fprintf(stderr, "compare_batch: FAILED (max %.2e above %.2e)\n", emax, max_units);
       return 1;

@@ -280,6 +280,12 @@ if(CUSMOKE_WITH_OPENSMOKE)
   if(OpenMP_CXX_FOUND)
     target_link_libraries(test_rosw_batch PRIVATE OpenMP::OpenMP_CXX)
   endif()
+  # Analytic integrator test (docs/analytic.md): batches of the toy mechanism
+  #      tests/kinetics/analytic with their exact end states, as datasets
+  add_executable(make_analytic tests/make_analytic.cpp)
+  target_link_libraries(make_analytic PRIVATE cusmoke_opensmoke)
+  target_include_directories(make_analytic PRIVATE ${PROJECT_SOURCE_DIR}/src
+                                                   ${PROJECT_SOURCE_DIR}/tests)
   if(CUSMOKE_USE_SUNDIALS)
     file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/reference)
     add_executable(make_reference tests/make_reference.cpp)
@@ -432,6 +438,50 @@ if(CUSMOKE_WITH_OPENSMOKE)
       message(STATUS "cuSMOKE: ${mech} not preprocessed, its tests are skipped")
     endif()
   endforeach()
+
+  # Analytic integrator test (docs/analytic.md): 200 states of the toy
+  # mechanism per batch with exact end states; options C and A at rtol 1e-5
+  # and 1e-9 (atol scaled with it), each against a limit in tolerance units
+  # that holds at both, so the error must shrink with the tolerance. Limits
+  # are about 3x the measured largest errors (GTX 1650 Ti, 2026-11-20).
+  # Option A on the runaway takes 12 s at 1e-5 and 39 s at 1e-9: 1e-5 only.
+  set(analytic_dir ${PROJECT_SOURCE_DIR}/tests/kinetics/analytic/kinetics-compiled)
+  set(analytic_rosw_max_chain1 40)
+  set(analytic_rosw_max_chain2 5)
+  set(analytic_rosw_max_chain3 5)
+  set(analytic_rosw_max_runaway 50)
+  set(analytic_cvode_max_chain1 400)
+  set(analytic_cvode_max_chain2 60)
+  set(analytic_cvode_max_chain3 35)
+  set(analytic_cvode_max_runaway 20)
+  if(EXISTS ${analytic_dir}/kinetics.xml)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/analytic)
+    foreach(batch chain1 chain2 chain3 runaway)
+      set(ds ${CMAKE_BINARY_DIR}/analytic/${batch}.bin)
+      add_test(NAME analytic_data_${batch}
+               COMMAND make_analytic ${analytic_dir} ${batch} ${ds} --n 200)
+      set_tests_properties(analytic_data_${batch} PROPERTIES FIXTURES_SETUP analytic_${batch})
+      foreach(r 1e-5 1e-9)
+        if(r STREQUAL "1e-5")
+          set(tol --rtol 1e-5 --atol-Y 1e-10 --atol-T 1e-4)
+        else()
+          set(tol --rtol 1e-9 --atol-Y 1e-14 --atol-T 1e-8)
+        endif()
+        add_test(NAME analytic_rosw_${batch}_${r}
+                 COMMAND test_rosw_batch ${analytic_dir} ${ds} ${tol}
+                         --max ${analytic_rosw_max_${batch}})
+        set_tests_properties(analytic_rosw_${batch}_${r} PROPERTIES
+                             FIXTURES_REQUIRED analytic_${batch} SKIP_RETURN_CODE 77)
+        if(CUSMOKE_USE_SUNDIALS AND NOT (batch STREQUAL "runaway" AND r STREQUAL "1e-9"))
+          add_test(NAME analytic_cvode_${batch}_${r}
+                   COMMAND test_cvode_batch ${analytic_dir} ${ds} ${tol}
+                           --max ${analytic_cvode_max_${batch}})
+          set_tests_properties(analytic_cvode_${batch}_${r} PROPERTIES
+                               FIXTURES_REQUIRED analytic_${batch})
+        endif()
+      endforeach()
+    endforeach()
+  endif()
 
   # --- Benchmark (not a test): GPU formation_rates vs OpenSMOKE++ on the CPU,
   # serial and OpenMP. Usage and method: bench/bench_kinetics.cpp, bench/README.md.

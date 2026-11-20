@@ -941,3 +941,17 @@ finished.
 
 The launch shapes in the table of the previous section are those of the
 former default (4-warp blocks, no register cap).
+
+## Analytic integrator test, laptop (2026-11-20)
+
+`bench/analytic_sweep.sh` runs the CPU, option C and option A on the toy
+mechanism `tests/kinetics/analytic` at rtol 1e-3 to 1e-10 and compares
+every state with its exact end state; `bench/plot_analytic.py` draws
+`convergence.png`, `violins.png`, `work.png` and `runaway.png`. The laptop
+run (GTX 1650 Ti, Release, 1000 states per batch) is in
+`bench/results/analytic_laptop_20261120/` (git-ignored). Method, tables and
+findings: `docs/analytic.md`. In short: option C's largest error is a
+constant 1.6 to 13 times rtol over seven decades; per-state CVODE's is 10 to
+870 times and grows as the tolerance tightens; option A's does not follow
+its tolerance. On the thermal runaway every method is 10^2 to 10^5 times its
+tolerance, in the states still in their induction period at the end of `dt`.

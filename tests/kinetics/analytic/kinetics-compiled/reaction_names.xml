@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<opensmoke version="0.1a">
+<reaction-number>
+7
+</reaction-number>
+<reaction-names>
+A1=>B1
+B1=>C1
+A2=>B2
+B2=>C2
+A3=>B3
+B3=>C3
+X=>Y
+</reaction-names>
+</opensmoke>

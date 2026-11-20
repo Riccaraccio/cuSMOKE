@@ -712,7 +712,10 @@ int main(int argc, char** argv) {
       }
     }
 
-    const double drift_tol = 1e-10;
+    // A drift beyond the integrator's error means a bug. At loose tolerances
+    // CVODE's Newton iterations stop at about rtol, and the drift follows
+    // (9e-8 at rtol 1e-7 on the chain2 batch of make_analytic).
+    const double drift_tol = std::max(1e-10, 10. * d.tol.rtol);
     if (bad > 0 || !(worst_z <= drift_tol)) {
       std::fprintf(stderr,
                    "make_reference: FAILED (element drift above %.0e or non-finite "

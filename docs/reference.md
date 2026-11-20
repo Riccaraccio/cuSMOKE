@@ -192,8 +192,11 @@ reactor state"), so an integrator takes `y0` as it is.
 
 ## Comparison
 
-`compare_batch <reference> <result> [--rtol R] [--atol-Y A] [--atol-T A] [--max E]`,
-and `print_comparison` in `batch_dataset.h` for in-process use. For each
+`compare_batch <reference> <result> [--rtol R] [--atol-Y A] [--atol-T A] [--max E]
+[--states M] [--csv FILE]`, and `print_comparison` in `batch_dataset.h` for
+in-process use. `--states M` compares the first M states of both files.
+`--csv` writes one line per state: state, kind, `e_s`, the component that set
+it, the reference's end T, and the result's T error. For each
 state:
 
 ```
@@ -209,6 +212,11 @@ worst states with the component that set `e_s`. It refuses to compare two
 files whose initial states, `P`, `rho`, `cp` or `dt` differ.
 
 ## How accurate an integrator can be
+
+A toy mechanism with exact end states measures this without a reference
+integrator: `docs/analytic.md` (2026-11-20). On its thermal runaway, every
+method's largest error is 10^2 to 10^5 times its tolerance, in the states
+still in their induction period at the end of `dt`.
 
 On ignition and burning states, the global error after `dt` is far above
 the local tolerance for any integrator. That makes "within 1 tolerance
