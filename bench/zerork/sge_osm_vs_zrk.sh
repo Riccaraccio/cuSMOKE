@@ -65,7 +65,7 @@ for f in "$ZB" "$OSM"; do [[ -x $f ]] || { echo "missing $f"; exit 1; }; done
 
 echo "host $(hostname), job ${JOB_ID:-local}, $(date)"
 command grep -m1 "model name" /proc/cpuinfo
-echo "slots ${NSLOTS:-?}, cores visible $(nproc), TMPDIR ${TMPDIR:-unset}"
+echo "slots ${NSLOTS:-?}, cores bound $(OMP_NUM_THREADS= nproc) ($(command grep Cpus_allowed_list /proc/self/status | cut -f2)), TMPDIR ${TMPDIR:-unset}"
 df -h "$work" | tail -1   # OpenSMOKE++'s per-state folders: should be node-local
 echo "mechs: $MECHS; N: $NS; rtol: $RTOLS (+ tight $TIGHT at N = 160)"
 [[ -f $csv ]] || echo "mech,ns,n,p,code,setup,rtol,atol,time_s,wall_s,startup_s,ms_per_state,states_per_s" > "$csv"
