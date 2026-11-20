@@ -15,10 +15,16 @@
 //   --set key=value    any other plugin option, written into the options file
 //                      (repeatable; see generateZeroRKCFDPluginIFP.py)
 //   --repeat K         solve K times from y0, report every time and the fastest
+//   --dt T             integrate over T [s] instead of the dataset's dt (datasets
+//                      made by make_reference with a tiny dt, to skip its work)
 //   --log-dir D        where the options file and Zero-RK's logs go (default .)
 //
-// The solve is timed alone (wall clock around zerork_reactor_solve); mechanism
-// parsing is not. One MPI rank: run it serially. The physics is Zero-RK's (rho and
+// The solve is timed alone (wall clock around zerork_reactor_solve, after a
+// barrier; the slowest rank's time); mechanism parsing is not. With P MPI ranks
+// (mpirun -np P), rank r takes states r, r+P, r+2P, ... (the hard states near
+// ignition spread evenly), the plugin balances the load across ranks as in a
+// CFD code (its load_balance option), and rank 0 gathers and writes all
+// states in their order. The physics is Zero-RK's (rho and
 // cp follow the state), not the frozen-rho/cp chemistry step of cuSMOKE: the
 // dataset's rho and cp are copied through unused. Constant volume changes P; the
 // dataset keeps the initial P.
@@ -43,7 +49,7 @@ namespace {
 struct Options {
   std::string in, mech, thermo, out, solver = "sparse", log_dir = ".";
   int cv = 0, repeat = 1;
-  double rtol = 1e-8, atol = 1e-20, threshold = 6.4e-5;
+  double rtol = 1e-8, atol = 1e-20, threshold = 6.4e-5, dt = 0.;
   std::vector<std::string> extra;  // key=value
 };
 
@@ -51,7 +57,7 @@ struct Options {
   std::fprintf(stderr,
                "zerork_batch: %s\nusage: zerork_batch <in.bin> <mech.CKI> <thermo.TMD> <out.bin>"
                " [--cv 0|1] [--solver sparse|dense] [--rtol R] [--atol A] [--threshold X]"
-               " [--set key=value]... [--repeat K] [--log-dir D]\n",
+               " [--set key=value]... [--repeat K] [--dt T] [--log-dir D]\n",
                msg);
   std::exit(2);
 }
@@ -74,6 +80,7 @@ Options parse(int argc, char** argv) {
     else if (a == "--threshold") o.threshold = std::stod(v);
     else if (a == "--set") o.extra.push_back(v);
     else if (a == "--repeat") o.repeat = std::stoi(v);
+    else if (a == "--dt") o.dt = std::stod(v);
     else if (a == "--log-dir") o.log_dir = v;
     else usage(("unknown option " + a).c_str());
   }
@@ -96,8 +103,9 @@ void check(zerork_status_t st, const char* what) {
 }
 
 // Every option explicitly: the plugin's defaults are tuned for its CFD use.
-std::string write_options(const Options& o) {
+std::string write_options(const Options& o, int rank) {
   const std::string path = o.log_dir + "/zerork_options.yml";
+  if (rank != 0) return path;  // rank 0 writes it, the others wait at a barrier
   std::ofstream f(path);
   const bool dense = o.solver == "dense";
   f << "mechanism_parsing_log: " << o.log_dir << "/zerork_mech.cklog\n"
@@ -122,12 +130,20 @@ std::string write_options(const Options& o) {
 }
 
 int run(const Options& o) {
+  int rank = 0, size = 1;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  MPI_Comm_size(MPI_COMM_WORLD, &size);
   BatchDataset d = read_dataset(o.in);
+  if (o.dt > 0.) d.dt = o.dt;
   const int n = d.n, ns = d.ns;
   const std::size_t nv = d.nv();
+  // This rank's states: r, r + size, r + 2 size, ...
+  std::vector<int> mine;
+  for (int s = rank; s < n; s += size) mine.push_back(s);
+  const int nl = static_cast<int>(mine.size());
 
   // Species map: dataset index -> Zero-RK index, by name.
-  const std::string mech_log = o.log_dir + "/zerork_species.cklog";
+  const std::string mech_log = o.log_dir + "/zerork_species_" + std::to_string(rank) + ".cklog";
   zerork::mechanism mech(o.mech.c_str(), o.thermo.c_str(), mech_log.c_str(), 0);
   const int nz = mech.getNumSpecies();
   if (nz != ns)
@@ -144,7 +160,8 @@ int run(const Options& o) {
     reordered += it->second != k;
   }
 
-  const std::string opt_file = write_options(o);
+  const std::string opt_file = write_options(o, rank);
+  MPI_Barrier(MPI_COMM_WORLD);
   zerork_handle h = zerork_reactor_init();
   if (!h) throw std::runtime_error("zerork_reactor_init failed");
   check(zerork_reactor_read_options_file(opt_file.c_str(), h), "zerork_reactor_read_options_file");
@@ -156,29 +173,57 @@ int run(const Options& o) {
   const double t_load =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - c0).count();
 
-  std::vector<double> T(n), P(n), mf(static_cast<std::size_t>(n) * nz);
+  std::vector<double> T(nl), P(nl), mf(static_cast<std::size_t>(nl) * nz);
   std::vector<double> times;
   for (int r = 0; r < o.repeat; ++r) {
-    for (int s = 0; s < n; ++s) {
+    for (int i = 0; i < nl; ++i) {
+      const int s = mine[i];
       const double* y = &d.y0[s * nv];
-      T[s] = y[ns];
-      P[s] = d.P[s];
-      for (int k = 0; k < ns; ++k) mf[static_cast<std::size_t>(s) * nz + to_z[k]] = y[k];
+      T[i] = y[ns];
+      P[i] = d.P[s];
+      for (int k = 0; k < ns; ++k) mf[static_cast<std::size_t>(i) * nz + to_z[k]] = y[k];
     }
+    MPI_Barrier(MPI_COMM_WORLD);
     auto t0 = std::chrono::steady_clock::now();
-    check(zerork_reactor_solve(0, 0.0, d.dt, n, T.data(), P.data(), mf.data(), h),
+    check(zerork_reactor_solve(0, 0.0, d.dt, nl, T.data(), P.data(), mf.data(), h),
           "zerork_reactor_solve");
-    times.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    double tmax = t;
+    MPI_Allreduce(&t, &tmax, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    times.push_back(tmax);
   }
   zerork_reactor_free(h);
 
-  // The plugin returns the states in T, P, mf (in place).
+  // The plugin returns this rank's states in T, P, mf (in place): one row of
+  // [T, mf (Zero-RK order)] per state, gathered on rank 0.
+  const int row = nz + 1;
+  std::vector<double> local(static_cast<std::size_t>(nl) * row);
+  for (int i = 0; i < nl; ++i) {
+    local[static_cast<std::size_t>(i) * row] = T[i];
+    for (int j = 0; j < nz; ++j)
+      local[static_cast<std::size_t>(i) * row + 1 + j] = mf[static_cast<std::size_t>(i) * nz + j];
+  }
+  std::vector<int> counts(size), displs(size);
+  for (int r = 0; r < size; ++r) {
+    const int c = (n - r + size - 1) / size;  // states r, r + size, ... below n
+    counts[r] = std::max(c, 0) * row;
+    displs[r] = r ? displs[r - 1] + counts[r - 1] : 0;
+  }
+  std::vector<double> all(rank == 0 ? static_cast<std::size_t>(n) * row : 0);
+  MPI_Gatherv(local.data(), nl * row, MPI_DOUBLE, all.data(), counts.data(), displs.data(),
+              MPI_DOUBLE, 0, MPI_COMM_WORLD);
+  if (rank != 0) return 0;
+
   int unchanged = 0;
-  for (int s = 0; s < n; ++s) {
-    double* y1 = &d.y1[s * nv];
-    for (int k = 0; k < ns; ++k) y1[k] = mf[static_cast<std::size_t>(s) * nz + to_z[k]];
-    y1[ns] = T[s];
-    unchanged += T[s] == d.y0[s * nv + ns];
+  for (int r = 0; r < size; ++r) {
+    for (int i = 0; i * size + r < n; ++i) {
+      const int s = i * size + r;
+      const double* v = &all[displs[r] + static_cast<std::size_t>(i) * row];
+      double* y1 = &d.y1[s * nv];
+      for (int k = 0; k < ns; ++k) y1[k] = v[1 + to_z[k]];
+      y1[ns] = v[0];
+      unchanged += v[0] == d.y0[s * nv + ns];
+    }
   }
   d.integrator = "Zero-RK cfd_plugin CVODE " + o.solver + (o.cv ? " constant-V" : " constant-P");
   d.tol = {o.rtol, o.atol, o.atol};
@@ -186,8 +231,8 @@ int run(const Options& o) {
   write_dataset(o.out, d);
 
   const double best = *std::min_element(times.begin(), times.end());
-  std::printf("zerork_batch: %d states, %d species (%d reordered), dt %g s, %s, %s, rtol %g, atol %g\n",
-              n, ns, reordered, d.dt, o.cv ? "constant volume" : "constant pressure",
+  std::printf("zerork_batch: %d states on %d ranks, %d species (%d reordered), dt %g s, %s, %s, rtol %g, atol %g\n",
+              n, size, ns, reordered, d.dt, o.cv ? "constant volume" : "constant pressure",
               o.solver.c_str(), o.rtol, o.atol);
   std::printf("mechanism load %.3f s\nsolve times [s]:", t_load);
   for (double t : times) std::printf(" %.4f", t);

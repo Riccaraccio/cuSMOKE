@@ -103,9 +103,25 @@ configure downloads SuperLU, SuperLU_DIST and SUNDIALS 5 itself.
 - 145/145 of Zero-RK's tests pass; its `cfd_plugin_tester` example (31 s on
   the login node) matches `outputs.ref` as on the laptop: 2.7e-5 (H2),
   3.3e-4 (DME), 1.03e-4 (n-heptane) relative, the last at the ignition front.
-- Not built there yet: the `zerork_batch` driver (needs the cuSMOKE checkout
-  updated with `bench/zerork/`), the parity build, OpenSMOKE++'s BatchReactor
-  (not on the cluster: comparison 1 needs it).
+- `cluster_env.sh` holds this environment (source it to build or run by hand;
+  gcc 13.2 itself needs the ISL and MPFR libraries on `LD_LIBRARY_PATH`).
+- The `zerork_batch` driver: `bench/zerork/{CMakeLists.txt,zerork_batch.cpp}`
+  and `tests/batch_dataset.h` copied to `zerork/tools/` (the cuSMOKE checkout
+  on the cluster is left alone), built in `zerork/tools/build/`.
+- OpenSMOKE++'s BatchReactor (the cluster's `~/OpenSMOKEppSolvers` is an
+  older tree without a CMake build): the laptop's `~/OpenSMOKEpp` and
+  `~/OpenSMOKEppSolvers` sources copied (`rsync -C`) to
+  `flash_pool/rcaraccio/opensmoke/`, built by `build_opensmoke_cluster.sh`
+  (Release `-O3`, MKL 2025.3 static as on the laptop, Boost 1.85, Eigen 3.4,
+  libconfig++ 1.7.3; `-DBLAS_DIR=$MKLROOT` is needed, or `mkl.h` is not found).
+  Its MKL is the OpenMP-threaded one (`mkl_gnu_thread`): run it with
+  `OMP_NUM_THREADS=1 MKL_NUM_THREADS=1` next to other processes. It needs a
+  `license.dat` next to the binary: a symbolic link to the user's existing
+  one (`bulk_pool/rcaraccio/fiber-1D/solver-build/OpenSMOKEppSolvers/build/`).
+- The cluster job: `sge_osm_vs_zrk.sh` (RESULTS.md), states generated on the
+  laptop (`make_reference ... sweep --dt 1e-12`, only `y0` is used) and copied
+  to `zerork/states/`.
+- Not built there: the parity build (parity was settled on the laptop).
 
 ## Two more CPU builds, for the parity check (2026-11-20)
 
