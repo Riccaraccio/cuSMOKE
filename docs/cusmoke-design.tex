@@ -1,7 +1,7 @@
 % cuSMOKE: design, algorithms and layout.
 % Build: cd docs && pdflatex cusmoke-design && pdflatex cusmoke-design
 % Figure figures/lu_pattern_gri30.pdf: docs/figures/lu_pattern.py (instructions inside).
-% Sources: the Markdown pages of docs/ as of 2026-11-19. Every number below is
+% Sources: the Markdown pages of docs/ as of 2026-11-20. Every number below is
 % copied from them, with the GPU it was measured on.
 \documentclass[11pt,a4paper]{article}
 
@@ -55,7 +55,7 @@
 cuSMOKE: design, algorithms and memory layout\\[2pt]
 \large Batched chemistry and stiff batch-reactor integration on the GPU}
 \author{}
-\date{State of the repository on 19 November 2026}
+\date{State of the repository on 20 November 2026}
 
 \begin{document}
 \maketitle
@@ -592,7 +592,9 @@ fixed-pattern LU of \cref{sec:jacobian}:
     provides its own linear-system function, keeps $J$ in CVODE's matrix and
     assembles $I-\gamma J$ inside the factor kernel. This removes SUNDIALS'
     \code{SUNMatScaleAddI} (13 to 16\% of option A's GPU time on the A30 trace) and
-    CVODE's copies of $J$. On the laptop it saved 11\% on a real batch;
+    CVODE's copies of $J$. On the A30 (job 662801) it saves 14 to 19\% on the
+    six real batches, with the same steps, and roughly 4 to 8\% on synthetic ones. On
+    the laptop it saved 11\% on a real batch;
   \item the RHS, $J$ and the LU run on \code{WarpBatch}'s warp-per-state kernels
     (32 lanes) by default. Thread-per-state kernels remain selectable.
 \end{itemize}
@@ -814,6 +816,60 @@ the same. So the default is \code{auto_lanes}: 8 lanes below 128 reactions,
 32 otherwise. It was the fastest variant, or within 4.1\% of it, in every case
 measured on the laptop.
 
+\paragraph{Launch shape (option C).} The kernel is latency-bound on global
+loads (Nsight Compute, laptop), so more resident warps hide more of the wait. Uncapped, it needs 186 to
+202 registers per thread, which limits an SM to 8 warps: the register file is
+split into four quarters, one per scheduler, so only 2 warps fit per quarter. The
+default since 2026-11-20 is \emph{one-warp blocks} with
+\code{__launch_bounds__(32, 16)}: 16 blocks per SM, which caps the kernel
+at $65\,536/(16\cdot 32) = 128$ registers at the cost of 120\,B of stack
+(\code{ROSW_WARPS_PER_BLOCK}, \code{ROSW_MIN_BLOCKS_PER_SM} in
+\file{RoswBatch.cu}; 0 removes the cap). The bound is a compiler hint; the
+grid still comes from the occupancy API. Four builds were timed side by side on
+the A30 (job 662801), alternating run by run. Every build took the same steps,
+attempts and Jacobians on every dataset, so the differences come from the kernel alone
+(\cref{tab:launch}).
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Build & 4 warps, & 4 warps, & 4 warps, & \textbf{1 warp,} \\
+ & before aliasing & no cap & 168 regs & \textbf{128 regs} \\
+Registers (sm\_80) & 186 & 188 & 168 & 128 (+120\,B) \\
+\midrule
+Fatehi, 6 halves & 3.40\,s & 3.28\,s & 2.86\,s & \textbf{2.43\,s} \\
+GRI 3.0, 16\,000 & 21.19\,s & 20.54\,s & 17.67\,s & \textbf{15.65\,s} \\
+CRECK 114, 16\,000 & 83.42\,s & 80.22\,s & 70.83\,s & \textbf{65.34\,s} \\
+CRECK 368, 16\,000 & 773.8\,s & 643.5\,s & \textbf{629.8\,s} & 638.3\,s \\
+CRECK 621, 4\,000 & 548.0\,s & \textbf{427.0\,s} & 430.2\,s & 437.9\,s \\
+\bottomrule
+\end{tabular}
+\caption{Option C launch shapes on the A30 (job 662801, sum of each
+dataset's fastest run; Jacobian age 20, \code{auto_lanes}). ``Aliasing'' is
+the shared-memory scratch of $c$, $g$, $h$, row and $z$ sharing one region of
+$3\ns$ doubles (\cref{sec:layout}). Full table: \file{docs/profiling.md},
+``Option C launch shape on the A30''.}
+\label{tab:launch}
+\end{table}
+
+\begin{itemize}
+  \item Up to CRECK 114, the 128-register build is the fastest: 23\% faster
+    than the uncapped one on the real workload (19\% on the laptop) and 12 to 15\% on
+    H$_2$/CO, GRI and CRECK 114.
+  \item On CRECK 368 and 621 it is 2 to 3\% slower, and on the mixed batches
+    up to 11\% slower: their wall time is set by a few slow states at the
+    end, and fewer registers with spills make each state slower. That only pays
+    when the extra warps keep the SM busy.
+  \item The shared-scratch aliasing pays on the large mechanisms (14 to 19\%
+    on CRECK 368 and 621, about 4\% elsewhere). On CRECK 621 it lifts the
+    shared-memory limit from 5 to 8 warps per SM.
+\end{itemize}
+The real workload uses Solid-gas-88, so the 128-register build is the
+default. Choosing the shape at run time by mechanism size (two
+instantiations of the kernel) would recover the 2 to 3\% on the largest
+mechanisms; it is not done.
+
 \paragraph{Option A on warp kernels.} \code{WarpBatch} reuses the same device
 functions for option A's four batch operations (RHS, $J$, factor, solve), with
 every array state-major, CVODE's own layout. There the grid is not a queue,
@@ -965,9 +1021,35 @@ Option C, warp-per-state, Jacobian age 20 & \textbf{3.68 s} & 3.3$\times$ the CP
 \caption{Fatehi replays, 8071 cells per half.}
 \end{table}
 
-On this workload A and C tie. C is faster on the easy first halves, A on the
+In that job A and C tie. C is faster on the easy first halves, A on the
 hard second halves, and the node's run-to-run scatter is larger than the
 difference.
+
+Both options got faster after that job: C runs the 128-register launch shape
+(\cref{sec:warp}, ``Launch shape''), and A uses the fused setup
+(\cref{sec:optionA}). Job 662801 timed both defaults on the same node
+(\cref{tab:fatehi2}). C is now 16\% faster on the sum. A still wins two of the three
+hard halves, by 8 to 9\%. The CPU was not rerun in that job.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Fatehi half & Option C (1 warp, 128 regs, age 20) & Option A (fused setup) \\
+\midrule
+134064-1 & \textbf{0.178 s} & 0.379 s \\
+134064-2 & 0.667 s & \textbf{0.615 s} \\
+134065-1 & \textbf{0.180 s} & 0.353 s \\
+134065-2 & 0.663 s & \textbf{0.604 s} \\
+134066-1 & \textbf{0.171 s} & 0.355 s \\
+134066-2 & \textbf{0.572 s} & 0.599 s \\
+\midrule
+Sum & \textbf{2.43 s} & 2.91 s \\
+\bottomrule
+\end{tabular}
+\caption{Fatehi replays with the 2026-11-20 defaults (A30, job 662801, fastest of three runs).}
+\label{tab:fatehi2}
+\end{table}
 
 \subsection{The thread-to-warp step}
 
@@ -980,7 +1062,11 @@ the warp shortens it.
 \subsection{Decision (M3.7): option C for Phase 4}
 
 Phase 4 uses option C (ROS34PW2, warp-per-state, \code{auto_lanes}, Jacobian
-age 20). Option A stays as baseline and fallback. Option B is not built.
+age 20, one-warp blocks capped at 128 registers). Option A stays as baseline
+and fallback. Option B is not built. The decision was made on jobs 652698 and
+652729, before either option's last optimization; the numbers below come
+from them. Job 662801 only widened C's lead on the real workload
+(\cref{tab:fatehi2}).
 \begin{enumerate}
   \item \textbf{A's cost depends on how alike the states are; C's does not.}
     A pays the inflation $I$ (2 to 3.4 on real cells, 14 to 18 on synthetic
@@ -1000,7 +1086,7 @@ B (one CVODE per group of states with similar cost) would at best land between
 A and C, so building it would not change the decision.
 
 \paragraph{Jacobian age.} Age 20 makes the real workload 22\% faster than age 1
-(3.68 against 4.72\,s). It makes no difference on CRECK 368 and 621, where the
+(3.68 against 4.72\,s, job 652698). It makes no difference on CRECK 368 and 621, where the
 LU factor dominates. It is worse on many igniting H$_2$/CO states (10.4
 against 4.3\,s at 16\,000 states): there, pass age 1.
 
@@ -1009,8 +1095,13 @@ against 4.3\,s at 16\,000 states): there, pass age 1.
 \begin{itemize}
   \item An ignition or devolatilization snapshot from Basilisk (M4.2). That is
     A's bad case, but it has not been measured.
-  \item Occupancy of option C: 5 to 8 warps per SM on the A30, limited by registers
-    (186 to 202 per thread) and, from CRECK 368 up, by shared memory.
+  \item Option C's launch shape by mechanism: the 128-register default loses
+    2 to 3\% on CRECK 368 and 621 and up to 11\% on mixed batches
+    (\cref{tab:launch}). Choosing between two instantiations of the kernel at run time
+    would recover that.
+  \item The LU factor's chain of dependent index loads per elimination
+    (the position, then the diagonal and row bounds, then the entries), which
+    the latency-bound warp kernel waits on.
   \item Level scheduling of the LU rows, so that independent rows run on
     different lanes. The LU factor is now the largest part of the warp kernel.
   \item Reaching the run's physics: $\rho$ and $c_p$ are frozen over a call, and
