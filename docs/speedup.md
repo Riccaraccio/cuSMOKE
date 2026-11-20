@@ -131,6 +131,40 @@ Median and largest error at the largest N, in tolerance units:
   (`docs/analytic.md`): the local error control bounds the error made in a
   step, not its growth through an ignition.
 
+## Worst states, component by component
+
+`bench/worst_states.sh` reruns the CPU, option C and option A on the states
+of each tight reference (the pools' first M states) and keeps their end
+states; `bench/plot_worst_states.py` shows, for option C's worst state and
+the CPU's worst state of every workload, the error of that state's ten worst
+components under all three methods (`plots/worst_states_<batch>.png`, and
+every method's own worst state in `plots/worst_states.csv`). The reruns are
+on the laptop (GTX 1650 Ti, 4 CPU threads): the CPU's and option C's worst
+errors match the A30 run's within 1% on all 17 workloads, since each state
+is integrated on its own. Option A's do not, being a batch of M states.
+
+![Worst ignition states](figures/m38_worst_ignition.png)
+
+- **On the CRECK mechanisms and GRI the methods share their worst state.**
+  It is a state in the middle of its ignition (T from 1600 to 1730 K up to
+  2100 to 2380 K over dt), and the error is spread evenly over the fuel and
+  its first intermediates (CH4, CH3, C2H2, C2H4, C2H6, CH2O): the whole
+  composition is a little early or late, an ignition-timing error, not one
+  bad species. On that state the CPU is 14 to 49 times further off than
+  option C (CRECK 368 burning: 1.2e4 against 398 units).
+- **H2/CO**: the same picture with the radical pool (O, OH, H, HO2) and O2.
+- **Option A on the mixed batches** has its largest errors on the same
+  igniting state, 7e3 to 3e4 units on CRECK 114, 368 and 621, above the
+  CPU: one step size for 99% cold states and one igniting state does not
+  resolve the ignition well.
+- **Fatehi** (below): the cells barely change over dt (1388 to 1388 K, 1863
+  to 1867 K). The worst component is C6H10O5 (levoglucosan) or C5H5 at
+  1e-7 to 4e-5 mass fraction: 7.5 units with option C, 20 and 110 with the
+  CPU, which also misses heavier species (C4H6O2, C6H6O3) by 8 to 12 units
+  where C stays under 1.
+
+![Worst Fatehi states](figures/m38_worst_fatehi.png)
+
 ## 621-species feasibility
 
 Option C ran CRECK 621 at 10,000 states (1.8× on ignition and burning, 3.5×
@@ -160,4 +194,6 @@ already faster than the CPU above 560 to 3300 states on both.
 qsub bench/sge_speedup.sh                                 # on the A30, about 4 h
 python3 bench/plot_speedup.py bench/results/speedup_<job>
 bench/opensmoke_calibration.sh build                      # the baseline check, laptop
+rsync <cluster>:.../speedup_<job>/data/'*tight*.bin' bench/results/speedup_<job>/tight/
+bench/worst_states.sh build bench/results/speedup_<job>   # then plot_worst_states.py <run>
 ```

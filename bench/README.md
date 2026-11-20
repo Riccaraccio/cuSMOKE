@@ -982,6 +982,11 @@ mechanism and batch, together with the accuracy of every run:
 - **Plots.** `bench/plot_speedup.py <run-dir>`: `speedup.png`, `time.png`,
   `accuracy.png` (violins per mechanism), `worst.png` (largest error against
   N), and `breakeven.csv` (the N where the speedup crosses 1).
+  `bench/worst_states.sh <build> <run-dir>` reruns the three methods on the
+  tight references' states (copied to `<run-dir>/tight/`) and keeps their end
+  states; `bench/plot_worst_states.py <run-dir>` then draws
+  `worst_states_<batch>.png` (the error of each component of the worst
+  states) and `worst_states.csv`.
 
 **Is the CPU baseline fair?** `bench/opensmoke_calibration.sh` runs the same
 states through `make_reference` and through OpenSMOKE++'s own BatchReactor
