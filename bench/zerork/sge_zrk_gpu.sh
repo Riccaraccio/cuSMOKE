@@ -33,6 +33,9 @@
 #$ -pe smp 16
 #$ -binding linear:16
 set -uo pipefail
+# No core files: a crashing run could write them into the 10 GiB flash_pool
+# quota (job 665603 died when that quota filled up). The quota is printed below.
+ulimit -c 0
 
 R=/global-scratch/flash_pool/rcaraccio/zerork
 G=/global-scratch/bulk_pool/rcaraccio/gpu
@@ -46,6 +49,11 @@ ACC_SIZES=${ACC_SIZES:-"hydrogen:10000 gri30:10000 creck2003_c1c3_ht_114:10000 c
 ZD_GROUPS=${ZD_GROUPS:-"creck2003_tot_ht_368:1024 creck2003_tot_ht_lt_soot_nox_621:512"}
 GROUP_SWEEP=${GROUP_SWEEP:-"256 1024 4096 16384"}
 FATEHI=${FATEHI-"replay-134065-1 replay-134065-2"}
+# Zero-RK's sparse GPU solver (Z, Zw, the sparse sweep) segfaults in cuSolverRf
+# with CUDA 12.6, on the A30 too (job 665603; BUILD.md, "GPU"): left out by
+# default. METHODS="C A Z Zw Zd" SWEEP_SOLVERS="sparse dense" puts it back.
+METHODS=${METHODS:-"C A Zd"}
+SWEEP_SOLVERS=${SWEEP_SOLVERS:-"dense"}
 SG=$HOME/OpenSMOKEppInterface/kinetics/biomass/Solid-gas-88
 
 # --- environment: build_zerork_gpu.sh ---------------------------------------
@@ -63,6 +71,7 @@ for exe in "$ZB" "$B/make_reference" "$B/test_rosw_batch" "$B/test_cvode_batch" 
 done
 nvidia-smi --query-gpu=name,compute_cap,memory.total,clocks.max.sm --format=csv,noheader
 echo "host $(hostname -s), slots ${NSLOTS:-?}, cores $(nproc), $(date -Iseconds), mode $MODE"
+echo "flash_pool quota (used, hard): $(beegfs-ctl --getquota --uid "$(id -u)" 2>/dev/null | command grep -A4 "flash pool" | tail -1)"
 others="$(nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader)"
 [[ -n "$others" ]] && echo "WARNING: the GPU is in use by other processes; GPU timings will be off: $others"
 
@@ -74,13 +83,13 @@ smi=$!
 trap 'kill $smi 2>/dev/null' EXIT
 
 common=(--pools "$G/cuSMOKE/bench/results/speedup_664416/data" --kinetics "$G/cuSMOKE/tests/kinetics"
-        --batches "$BATCHES" --zd-group-max "$ZD_GROUPS" --tight-ranks 16 --out "$out")
+        --batches "$BATCHES" --methods "$METHODS" --zd-group-max "$ZD_GROUPS" --tight-ranks 16 --out "$out")
 fatehi=()
 [[ -n $FATEHI ]] && fatehi=(--fatehi-pools "$FATEHI" --fatehi-mech "$SG/kinetics"
                             --fatehi-ck "$SG/kinetics.gas:$SG/thermo.tdc")
 if [[ $MODE == curve ]]; then
   "$R/tools/bench/zerork/zerork_gpu_bench.sh" "$B" "$ZB" "${common[@]}" --mechs "$MECHS" --sizes "$SIZES" \
-    --group-sweep "$GROUP_SWEEP" --sweep-solvers "sparse dense" "${fatehi[@]}"
+    --group-sweep "$GROUP_SWEEP" --sweep-solvers "$SWEEP_SOLVERS" "${fatehi[@]}"
 elif [[ $MODE == accuracy ]]; then
   for mn in $ACC_SIZES; do
     m=${mn%%:*}
