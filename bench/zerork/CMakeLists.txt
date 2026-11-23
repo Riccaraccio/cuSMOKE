@@ -13,8 +13,11 @@ set(ZERORK_ROOT "$ENV{ZERORK_ROOT}" CACHE PATH "Zero-RK install prefix")
 if(NOT EXISTS "${ZERORK_ROOT}/include/zerork_cfd_plugin.h")
   message(FATAL_ERROR "no Zero-RK at ZERORK_ROOT='${ZERORK_ROOT}'")
 endif()
-find_library(ZERORK_CFD_PLUGIN zerork_cfd_plugin PATHS "${ZERORK_ROOT}/lib" "${ZERORK_ROOT}/lib64"
-             NO_DEFAULT_PATH REQUIRED)
+# A Zero-RK built with ENABLE_GPU installs both plugins; the CPU one ignores
+# the gpu option, so take the GPU one when it is there.
+find_library(ZERORK_CFD_PLUGIN NAMES zerork_cfd_plugin_gpu zerork_cfd_plugin
+             PATHS "${ZERORK_ROOT}/lib" "${ZERORK_ROOT}/lib64" NO_DEFAULT_PATH REQUIRED)
+message(STATUS "Zero-RK plugin: ${ZERORK_CFD_PLUGIN}")
 find_package(MPI REQUIRED COMPONENTS CXX)  # the plugin is built with MPI
 
 add_executable(zerork_batch zerork_batch.cpp)

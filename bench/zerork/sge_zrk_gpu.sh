@@ -80,7 +80,7 @@ fatehi=()
                             --fatehi-ck "$SG/kinetics.gas:$SG/thermo.tdc")
 if [[ $MODE == curve ]]; then
   "$R/tools/bench/zerork/zerork_gpu_bench.sh" "$B" "$ZB" "${common[@]}" --mechs "$MECHS" --sizes "$SIZES" \
-    --group-sweep "$GROUP_SWEEP" "${fatehi[@]}"
+    --group-sweep "$GROUP_SWEEP" --sweep-solvers "sparse dense" "${fatehi[@]}"
 elif [[ $MODE == accuracy ]]; then
   for mn in $ACC_SIZES; do
     m=${mn%%:*}

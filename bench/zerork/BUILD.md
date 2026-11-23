@@ -173,8 +173,39 @@ MAGMA dense, both as external projects that do not receive
 `CUDACXX`/`CUDAToolkit_ROOT`, or they would find another `nvcc` (the laptop's
 Ubuntu CUDA 12.0 in `/usr/bin`).
 
+Also needed: `-DCCCL_DIR=$CUDA/lib64/cmake/cccl` (the GPU plugin links
+`CCCL::CCCL` after a bare `find_package(CCCL)`, which does not find CUDA 12.6's
+config by itself: the generate step fails after the whole MAGMA build). The
+installed prefix has two plugins, `libzerork_cfd_plugin.so` (CPU only: it
+ignores `gpu`) and `libzerork_cfd_plugin_gpu.so`; `bench/zerork/CMakeLists.txt`
+links the GPU one when it is there and prints which.
+
+### Laptop (sm_75, 2026-11-23)
+
+`~/src/zero-rk-build-gpu`, installed to `~/opt/zerork-gpu`. Configure, with
+MAGMA and SUNDIALS 5.8 built inside it, 63 min at `-j2`; Zero-RK itself 7 min.
+145/145 of its tests pass (all CPU ones).
+
+- **Zero-RK's default GPU solver crashes.** `dense 0, iterative 1` (SPGMR,
+  sparse preconditioner factored by cuSolverRf) segfaults in
+  `cusolverRfBatchAnalyze` (`cusolver_rf_manager::factor`, at the first
+  preconditioner setup), in `zerork_batch` and in Zero-RK's own
+  `examples/cfd_plugin_tester/run_gpu.sh` ("Sparse GPU", H2), whose dense CPU,
+  sparse CPU and dense GPU runs succeed. Its inputs are host copies, as the
+  Host API wants; the fault is a host read of an address near 0x5_0000_0000.
+  WSL2, CUDA 12.6 (cuSolverRf is deprecated since CUDA 12), driver 576.88:
+  which of these is at fault is not known; the A30 (native Linux) will tell.
+- MAGMA paths work: `--solver dense` (batched dense LU) and `dense-pc`, every
+  reactor on the GPU (timing log). On 200 GRI ignition states, rtol 1e-7
+  (laptop, development numbers): dense with analytic J 6.3 s, with
+  finite-difference J (the choice of Zero-RK's GPU example) 12.6 s, dense-pc
+  10.4 s; so `Zd` uses the analytic J.
+- `zerork_gpu_bench.sh` ran on GRI ignition, N = 100 and 300, rtol factors 1
+  and 0.1, with the GPU build: Z, Zw and the sparse sweep fail (above) and are
+  logged as FAILED, everything else completes; a dense sweep (groups of 32 and
+  128) works.
+
 ```bash
-# laptop (sm_75), started 2026-11-23
 bash bench/zerork/build_zerork_gpu.sh ~/src/zero-rk ~/src/zero-rk-build-gpu ~/opt/zerork-gpu 75 2
 cmake -S bench/zerork -B build-zerork-gpu -DZERORK_ROOT=$HOME/opt/zerork-gpu -DMPI_CXX_COMPILER=/usr/bin/mpicxx
 cmake --build build-zerork-gpu

@@ -45,6 +45,7 @@ t0=$(date +%s)
 $CMAKE -S "$src" -B "$build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
   -DENABLE_MPI=ON -DMPI_C_COMPILER=$OMPI_BIN/mpicc -DMPI_CXX_COMPILER=$OMPI_BIN/mpicxx \
   -DENABLE_GPU=ON -DCMAKE_CUDA_ARCHITECTURES="$arch" -DCMAKE_CUDA_COMPILER="$CUDACXX" \
+  -DCCCL_DIR="$CUDA/lib64/cmake/cccl" \
   > "$build.configure.log" 2>&1 \
   || { echo "configure failed: $build.configure.log"; tail -40 "$build.configure.log"; exit 1; }
 echo "configure (MAGMA, SUNDIALS 5 included): $(( $(date +%s) - t0 )) s"

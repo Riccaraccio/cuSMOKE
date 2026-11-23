@@ -37,7 +37,12 @@
 #     H2/CO ignition), so the comparison is error against time (PLAN.md,
 #     common ground 3).
 #  2. --group-sweep "G ...": at N = Nmax and the base rtol, Zero-RK with n_reactors_max G,
-#     unsorted and sorted, warm (methods Zg<G>s0, Zg<G>s1).
+#     unsorted and sorted, warm, for each of --sweep-solvers (default
+#     "sparse": methods Zg<G>s0, Zg<G>s1; "dense": Zdg<G>s0, Zdg<G>s1).
+#     Zero-RK's sparse GPU path (cuSolverRf) segfaults in
+#     cusolverRfBatchAnalyze on the laptop (WSL2, CUDA 12.6, sm_75), in its
+#     own example too (BUILD.md, "GPU"): Z, Zw and Zg then fail and are
+#     logged as FAILED; Zd and Zdg do not use it.
 #  3. Accuracy, first M = min(N, --tight-m) states, each code against a tight
 #     run of its own model (PLAN.md, common ground 4):
 #       C, A     <pools>/<mech>_<batch>_tight<M>.bin, else make_reference at
@@ -78,6 +83,7 @@
 #                          n^2 doubles per reactor of a group: about 3 MB each
 #                          on CRECK 621)
 #   --group-sweep "G ..."  (default none)
+#   --sweep-solvers "S ..."  sparse and/or dense (default "sparse")
 #   --threshold X          Zero-RK's preconditioner_threshold (default: the
 #                          driver's, 6.4e-5)
 #   --tight-m "m:M ..."    (default 1000, but 500 on CRECK 368 and 200 on
@@ -113,6 +119,7 @@ zd_max=""
 zd_group_max=""
 group_max=2048
 group_sweep=""
+sweep_solvers="sparse"
 threshold=""
 tight_m="creck2003_tot_ht_368:500 creck2003_tot_ht_lt_soot_nox_621:200"
 tight_ranks=1
@@ -140,6 +147,7 @@ while [[ $# -gt 0 ]]; do
     --group-max) group_max="$2"; shift 2 ;;
     --zd-group-max) zd_group_max="$2"; shift 2 ;;
     --group-sweep) group_sweep="$2"; shift 2 ;;
+    --sweep-solvers) sweep_solvers="$2"; shift 2 ;;
     --threshold) threshold="$2"; shift 2 ;;
     --tight-m) tight_m="$2"; shift 2 ;;
     --tight-ranks) tight_ranks="$2"; shift 2 ;;
@@ -193,7 +201,7 @@ model=$out/model.csv
   echo "# zerork_batch $zrk"
   echo "# pools $pools; kinetics $kinetics"
   echo "# mechs $mechs; sizes $sizes; batches $batches; methods $methods; rtol factors $rtol_factors; a-max ${a_max:-Nmax}; zd-max ${zd_max:-Nmax}"
-  echo "# group-max $group_max; zd-group-max ${zd_group_max:-same}; group-sweep ${group_sweep:-none}; threshold ${threshold:-driver default}; tight-m ${tight_m:-1000}, ranks $tight_ranks"
+  echo "# group-max $group_max; zd-group-max ${zd_group_max:-same}; group-sweep ${group_sweep:-none} ($sweep_solvers); threshold ${threshold:-driver default}; tight-m ${tight_m:-1000}, ranks $tight_ranks"
   echo "# gpu-reps $gpu_reps below $rep_below s; zrk-reps $zrk_reps; CUDA_MODULE_LOADING=$CUDA_MODULE_LOADING"
   nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader 2>/dev/null | sed 's/^/# GPU /'
   lscpu 2>/dev/null | command grep -E "Model name" | sed 's/^/# CPU /'
@@ -315,11 +323,16 @@ bench() {
       fi
     done
     if [[ $n == "$nmax" ]]; then
-      local g s
-      for g in $group_sweep; do
-        for s in 0 1; do
-          zrun "$mech $batch Zg${g}s$s n=$n" "$in" "$out/data/${mech}_${batch}_${n}_Zg${g}s$s.bin" \
-               "$ck" "$th" "Zg${g}s$s" "$mech" "$batch" "$n" "${zt[@]}" -- --group-max "$g" --sort "$s" --warm 1
+      local g s sv zm
+      for sv in $sweep_solvers; do
+        zm=Zg
+        [[ $sv == dense ]] && zm=Zdg
+        for g in $group_sweep; do
+          for s in 0 1; do
+            zrun "$mech $batch $zm${g}s$s n=$n" "$in" "$out/data/${mech}_${batch}_${n}_$zm${g}s$s.bin" \
+                 "$ck" "$th" "$zm${g}s$s" "$mech" "$batch" "$n" "${zt[@]}" -- --group-max "$g" --sort "$s" \
+                 --warm 1 --solver "$sv" --analytic 1
+          done
         done
       done
     fi
