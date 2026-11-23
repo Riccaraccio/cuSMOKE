@@ -178,13 +178,15 @@ Checked in `applications/cfd_plugin/`; "unverified" marks what was not read.
        done (RESULTS.md): the codes differ by three constants (calorie,
        atomic masses, R); with OpenSMOKE++'s patched in, they agree to
        1.9e-9 K median. To do: H2/CO and the CRECK mechanisms (PLOG).
-4. [~] Pair 1: `opensmoke_vs_zerork.sh` (a script of its own, not the
-       calibration one). GRI on the laptop done (RESULTS.md: OpenSMOKE++ with
-       its analytic J fastest from rtol 1e-6 to 1e-10); CRECK 114 done (Zero-RK
-       sparse fastest from rtol 1e-8 down; OpenSMOKE++'s Eigen sparse
-       solvers and Pardiso slower than its dense LU). Laptop times are
-       disturbed by other work: to do, everything on the cluster CPU
-       (including CRECK 368), then plots.
+4. [x] Pair 1, closed 2026-11-23 (the user: "it's enough"). Laptop: GRI
+       (OpenSMOKE++ with its analytic J fastest from rtol 1e-6 to 1e-10),
+       CRECK 114 (Zero-RK sparse fastest from rtol 1e-8 down; OpenSMOKE++'s
+       Eigen sparse solvers and Pardiso slower than its dense LU). Cluster,
+       job 664709 (RESULTS.md): Zero-RK 1.3-1.8 times faster on CRECK 368,
+       1.9-2.6 on CRECK 621, 1.6 on CRECK 114 at rtol 1e-10, accuracy
+       comparable. Not done, by choice: OpenSMOKE++'s times on H2, GRI and the
+       smaller CRECK 114 runs on the cluster (start-up noise; would need a
+       timer inside a patched BatchReactor.cpp), plots.
 5. [ ] Pair 2: Zero-RK CPU in `bench/speedup_bench.sh` as one more CPU
        column, rtol sweep, model-difference table.
 6. [ ] Zero-RK GPU build: laptop (sm_75) smoke test, then bovisa3 (sm_80,
