@@ -86,6 +86,70 @@ sparse 5.42, 16.1, 23.4 at rtol 1e-6, 1e-8, 1e-10; OpenSMOKE++ analytic 5.54,
   non-igniting states within 1.7e-6 K; mass fractions within 3.5e-8. The
   1037 PLOG reactions are treated the same by both codes.
 
+## Pair 1 on the cluster: job 664709 (2026-11-20)
+
+`sge_osm_vs_zrk.sh` on node-c-1 (AMD EPYC 9684X, 16 cores bound; the rest of
+the node busy with other users' jobs, load about 110 of 192), Release, MKL
+2025.3 for both codes. Constant volume, stoichiometric fuel/air, T0
+1000-1600 K, 1 atm, dt 1 ms, atol 1e-12. Zero-RK sparse (its default) against
+OpenSMOKE++ with its analytic Jacobian (its fastest setup on the laptop). P = 16:
+Zero-RK as `mpirun -np 16` with its own load balancing, OpenSMOKE++ as 16
+processes on interleaved states. 67 minutes, no failure. Raw data and
+`analyze_cluster.py`'s full tables: `bench/results/osm_vs_zrk_cluster_664709/`.
+
+**OpenSMOKE++'s times are unusable where its work is a few seconds.** They are
+the wall time of the processes minus the wall time of the same processes on 2
+points (start-up), and on this node the start-up of 16 concurrent processes
+(reading `kinetics.xml` from the shared file system, then a folder per state)
+varied from 0.3 to 21 s between otherwise identical runs; many differences come
+out negative. All of H2 and GRI, and CRECK 114 below 16,000 states, are noise.
+Zero-RK times its solve call alone and is not affected. Kept below: the runs
+where OpenSMOKE++'s net time is at least 5 times its start-up (one GRI row that
+passes by chance, against its neighbours, left out). Time per state, wall
+time of the batch / N:
+
+| Mechanism | N | P | rtol | Zero-RK sparse | OpenSMOKE++ analytic | OpenSMOKE++ / Zero-RK |
+|---|---|---|---|---|---|---|
+| CRECK 114 | 160 | 1 | 1e-10 | 30.84 ms | 51.62 ms | 1.67 |
+| CRECK 114 | 16000 | 16 | 1e-10 | 2.03 ms | 3.19 ms | 1.57 |
+| CRECK 368 | 160 | 1 | 1e-6 | 105.92 ms | 146.13 ms | 1.38 |
+| CRECK 368 | 160 | 1 | 1e-8 | 128.52 ms | 233.57 ms | 1.82 |
+| CRECK 368 | 160 | 1 | 1e-10 | 147.25 ms | 265.63 ms | 1.80 |
+| CRECK 368 | 1600 | 16 | 1e-10 | 9.73 ms | 19.77 ms | 2.03 |
+| CRECK 368 | 16000 | 16 | 1e-6 | 7.03 ms | 9.24 ms | 1.31 |
+| CRECK 368 | 16000 | 16 | 1e-8 | 9.26 ms | 15.35 ms | 1.66 |
+| CRECK 368 | 16000 | 16 | 1e-10 | 10.57 ms | 19.39 ms | 1.84 |
+| CRECK 621 | 160 | 1 | 1e-6 | 234.06 ms | 454.21 ms | 1.94 |
+| CRECK 621 | 160 | 1 | 1e-8 | 273.45 ms | 620.87 ms | 2.27 |
+| CRECK 621 | 160 | 1 | 1e-10 | 312.30 ms | 762.03 ms | 2.44 |
+| CRECK 621 | 1600 | 16 | 1e-8 | 21.96 ms | 52.48 ms | 2.39 |
+| CRECK 621 | 1600 | 16 | 1e-10 | 22.67 ms | 59.42 ms | 2.62 |
+
+- On the large mechanisms Zero-RK is faster at every rtol: 1.3-1.8 times on
+  CRECK 368, 1.9-2.6 times on CRECK 621, and the gap grows as rtol tightens
+  and the mechanism grows. On CRECK 114 at rtol 1e-10, 1.6-1.7 times (the
+  looser CRECK 114 runs are noise here; on the laptop OpenSMOKE++ won at 1e-6).
+- Both use the 16 cores well: CRECK 368 at rtol 1e-6, 1 core at N = 160
+  against 16 cores at N = 16,000, Zero-RK 15.1 times, OpenSMOKE++ 15.8 times.
+- Zero-RK's time per state barely depends on N from 1600 to 16,000 (CRECK 368
+  at 1e-10: 9.73 and 10.57 ms): on the CPU the batch size only amortises
+  start-up and evens the load.
+- Accuracy at N = 160, median over states in each run's tolerance units
+  against its own code's tight run, is comparable: CRECK 368 Zero-RK 8.0, 20.3,
+  28.0 at rtol 1e-6, 1e-8, 1e-10 against OpenSMOKE++ 9.2, 33.2, 67.6; CRECK
+  621 18.2, 33.6, 59.2 against 12.1, 28.5, 94.0. Every code's maximum (1e3 to
+  1e5) is on the states that ignite at the end of `dt`. Against the other
+  code's tight run the errors are dominated by the three constants (Parity,
+  below).
+- Zero-RK on 1 and 16 ranks gives bit-identical states (its load balancing
+  moves whole reactors); OpenSMOKE++'s differ by up to 4.9e-4, because each
+  of its 16 processes builds its own T0 range and the T0 differ in the last
+  digits, amplified on the states near ignition.
+
+To make the small mechanisms usable: time OpenSMOKE++'s parametric loop from
+inside the process (a timer in a patched copy of `BatchReactor.cpp`, as
+Zero-RK's solve-only time), and rerun the OpenSMOKE++ half of the job.
+
 ## Parity: why the two codes first disagreed
 
 At rtol 1e-12 stock Zero-RK and OpenSMOKE++ differed by a median 1.5e-4 K and
