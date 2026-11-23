@@ -1,5 +1,5 @@
 // zerork_batch: integrates the y0 states of a cuSMOKE dataset (tests/batch_dataset.h)
-// over its dt with Zero-RK's CFD plugin (CPU), and writes them as the y1 of a new
+// over its dt with Zero-RK's CFD plugin (CPU or GPU), and writes them as the y1 of a new
 // dataset, so compare_batch and the bench scripts read Zero-RK's results like any
 // other integrator's. Plumbing for the Zero-RK comparison (bench/zerork/PLAN.md).
 //
@@ -7,7 +7,11 @@
 //
 //   --cv 0|1           constant pressure (0, default) or constant volume (1)
 //   --solver S         sparse (default: CVODE + SPGMR, analytic preconditioner
-//                      with drop threshold) or dense (direct, finite-difference J)
+//                      with drop threshold, factored sparse), dense (direct;
+//                      on the GPU MAGMA's batched dense LU) or dense-pc (SPGMR
+//                      with a dense factored preconditioner)
+//   --analytic 0|1     analytic J (default: 1, but 0 with --solver dense: the
+//                      finite-difference J of pair 1's CPU runs)
 //   --rtol R           relative tolerance (default 1e-8)
 //   --atol A           absolute tolerance, every variable (default 1e-20)
 //   --threshold X      preconditioner_threshold (default 6.4e-5; required by the
@@ -18,6 +22,28 @@
 //   --dt T             integrate over T [s] instead of the dataset's dt (datasets
 //                      made by make_reference with a tiny dt, to skip its work)
 //   --log-dir D        where the options file and Zero-RK's logs go (default .)
+//
+// GPU (a Zero-RK built with ENABLE_GPU; pair 3 of PLAN.md):
+//   --gpu 0|1          solve on the GPU (default 0): one CVODE per group of
+//                      reactors, groups of --group-min to --group-max reactors
+//   --group-min M      n_reactors_min (default 1). The plugin solves a group
+//                      smaller than M on the CPU, inside the GPU rank: the
+//                      options file's default, 256, would send small batches
+//                      and the tail of large ones to the CPU. 1 = GPU only.
+//   --group-max M      n_reactors_max (default 2048, the options-file default)
+//   --sort 0|1         sort_reactors (default 1): order the reactors by the
+//                      cost (steps) each had in the previous solve before
+//                      grouping them
+//   --warm 0|1         0 (default): every timed solve starts without history
+//                      (all costs 1, so sorting does nothing), as a CFD code's
+//                      first chemistry call; the first also pays the plugin's
+//                      first-call setup. 1: one untimed solve first, then every
+//                      timed solve is sorted by the costs of the solve before
+//                      it, as in a CFD run after its first step.
+// The plugin's timing log (one line per solve: reactors on the CPU and the GPU,
+// GPU groups, mean steps) is summarized; with --gpu 1 the run warns when some
+// states were solved on the CPU. Per-state steps go into the output dataset
+// (on the GPU, every reactor gets its group's steps: the step inflation).
 //
 // The solve is timed alone (wall clock around zerork_reactor_solve, after a
 // barrier; the slowest rank's time); mechanism parsing is not. With P MPI ranks
@@ -36,6 +62,7 @@
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -49,6 +76,8 @@ namespace {
 struct Options {
   std::string in, mech, thermo, out, solver = "sparse", log_dir = ".";
   int cv = 0, repeat = 1;
+  int analytic = -1;  // -1: by solver
+  int gpu = 0, group_min = 1, group_max = 2048, sort = 1, warm = 0;
   double rtol = 1e-8, atol = 1e-20, threshold = 6.4e-5, dt = 0.;
   std::vector<std::string> extra;  // key=value
 };
@@ -56,8 +85,9 @@ struct Options {
 [[noreturn]] void usage(const char* msg) {
   std::fprintf(stderr,
                "zerork_batch: %s\nusage: zerork_batch <in.bin> <mech.CKI> <thermo.TMD> <out.bin>"
-               " [--cv 0|1] [--solver sparse|dense] [--rtol R] [--atol A] [--threshold X]"
-               " [--set key=value]... [--repeat K] [--dt T] [--log-dir D]\n",
+               " [--cv 0|1] [--solver sparse|dense|dense-pc] [--analytic 0|1] [--rtol R] [--atol A] [--threshold X]"
+               " [--set key=value]... [--repeat K] [--dt T] [--log-dir D]"
+               " [--gpu 0|1] [--group-min M] [--group-max M] [--sort 0|1] [--warm 0|1]\n",
                msg);
   std::exit(2);
 }
@@ -82,13 +112,26 @@ Options parse(int argc, char** argv) {
     else if (a == "--repeat") o.repeat = std::stoi(v);
     else if (a == "--dt") o.dt = std::stod(v);
     else if (a == "--log-dir") o.log_dir = v;
+    else if (a == "--analytic") o.analytic = std::stoi(v);
+    else if (a == "--gpu") o.gpu = std::stoi(v);
+    else if (a == "--group-min") o.group_min = std::stoi(v);
+    else if (a == "--group-max") o.group_max = std::stoi(v);
+    else if (a == "--sort") o.sort = std::stoi(v);
+    else if (a == "--warm") o.warm = std::stoi(v);
     else usage(("unknown option " + a).c_str());
   }
   if (pos.size() != 4) usage("need <in.bin> <mech.CKI> <thermo.TMD> <out.bin>");
   o.in = pos[0], o.mech = pos[1], o.thermo = pos[2], o.out = pos[3];
-  if (o.solver != "sparse" && o.solver != "dense") usage("--solver is sparse or dense");
+  if (o.solver != "sparse" && o.solver != "dense" && o.solver != "dense-pc")
+    usage("--solver is sparse, dense or dense-pc");
+  if (o.analytic == -1) o.analytic = o.solver == "dense" ? 0 : 1;
+  if (o.analytic != 0 && o.analytic != 1) usage("--analytic is 0 or 1");
   if (o.cv != 0 && o.cv != 1) usage("--cv is 0 or 1");
   if (o.repeat < 1) usage("--repeat must be >= 1");
+  if (o.gpu != 0 && o.gpu != 1) usage("--gpu is 0 or 1");
+  if (o.sort != 0 && o.sort != 1) usage("--sort is 0 or 1");
+  if (o.warm != 0 && o.warm != 1) usage("--warm is 0 or 1");
+  if (o.group_min < 1 || o.group_max < o.group_min) usage("need 1 <= --group-min <= --group-max");
   return o;
 }
 
@@ -107,16 +150,21 @@ std::string write_options(const Options& o, int rank) {
   const std::string path = o.log_dir + "/zerork_options.yml";
   if (rank != 0) return path;  // rank 0 writes it, the others wait at a barrier
   std::ofstream f(path);
-  const bool dense = o.solver == "dense";
+  const bool dense = o.solver != "sparse", iterative = o.solver != "dense";
   f << "mechanism_parsing_log: " << o.log_dir << "/zerork_mech.cklog\n"
     << "reactor_timing_log: " << o.log_dir << "/zerork_timing.log\n"
     << "preconditioner_threshold: " << o.threshold << "\n"
     << "relative_tolerance: " << o.rtol << "\n"
     << "absolute_tolerance: " << o.atol << "\n"
     << "dense: " << (dense ? 1 : 0) << "\n"
-    << "analytic: " << (dense ? 0 : 1) << "\n"
-    << "iterative: " << (dense ? 0 : 1) << "\n"
-    << "gpu: 0\n"
+    << "analytic: " << o.analytic << "\n"
+    << "iterative: " << (iterative ? 1 : 0) << "\n"
+    << "gpu: " << o.gpu << "\n"
+    << "n_reactors_min: " << o.group_min << "\n"
+    << "n_reactors_max: " << o.group_max << "\n"
+    << "sort_reactors: " << o.sort << "\n"
+    << "always_solve_temperature: 1\n"
+    << "output_performance_log: 1\n"
     << "integrator: 0\n"
     << "max_steps: 1000000\n"
     << "verbosity: 0\n";
@@ -127,6 +175,33 @@ std::string write_options(const Options& o, int rank) {
   }
   if (!f) throw std::runtime_error("cannot write " + path);
   return path;
+}
+
+// One line per solve of the plugin's timing log (zerork_reactor_manager.cpp):
+// solve_number reactors_solved n_cpu n_cpu_notemp n_gpu n_gpu_notemp
+// n_gpu_groups n_steps_avg n_steps_avg_cpu n_steps_avg_gpu ...
+void summarize_timing_log(const Options& o, int n) {
+  std::ifstream f(o.log_dir + "/zerork_timing.log");
+  std::string line;
+  int solve = -o.warm;
+  long on_cpu = 0;
+  while (std::getline(f, line)) {
+    if (line.empty() || line[0] == '#') continue;
+    std::istringstream is(line);
+    double v[10];
+    int k = 0;
+    while (k < 10 && is >> v[k]) ++k;
+    if (k < 10) continue;
+    const std::string label = solve < 0 ? "warm-up" : "solve " + std::to_string(solve + 1);
+    std::printf("plugin, %s: %g reactors, %g on the CPU, %g on the GPU in %g groups, mean steps %g (CPU %g, GPU %g)\n",
+                label.c_str(), v[1], v[2], v[4], v[6], v[7], v[8], v[9]);
+    if (solve >= 0) on_cpu += static_cast<long>(v[2]);
+    ++solve;
+  }
+  if (solve <= 0) std::printf("plugin timing log: no solves found in %s/zerork_timing.log\n", o.log_dir.c_str());
+  if (o.gpu && on_cpu > 0)
+    std::printf("WARNING: %ld of %ld timed reactor solves ran on the CPU (no GPU in this Zero-RK build,"
+                " no device, or groups below --group-min)\n", on_cpu, static_cast<long>(n) * o.repeat);
 }
 
 int run(const Options& o) {
@@ -173,9 +248,16 @@ int run(const Options& o) {
   const double t_load =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - c0).count();
 
+  // The cost of each reactor (its steps in the last solve), owned here so that
+  // --warm decides what the plugin sorts by.
+  std::vector<double> cost(nl, 1.0);
+  if (nl > 0)
+    check(zerork_reactor_set_aux_field_pointer(ZERORK_FIELD_COST, cost.data(), h),
+          "set the cost field");
   std::vector<double> T(nl), P(nl), mf(static_cast<std::size_t>(nl) * nz);
   std::vector<double> times;
-  for (int r = 0; r < o.repeat; ++r) {
+  for (int r = -o.warm; r < o.repeat; ++r) {  // r = -1: the untimed warm-up solve
+    if (!o.warm) std::fill(cost.begin(), cost.end(), 1.0);
     for (int i = 0; i < nl; ++i) {
       const int s = mine[i];
       const double* y = &d.y0[s * nv];
@@ -190,18 +272,20 @@ int run(const Options& o) {
     double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     double tmax = t;
     MPI_Allreduce(&t, &tmax, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
-    times.push_back(tmax);
+    if (r >= 0) times.push_back(tmax);
   }
-  zerork_reactor_free(h);
+  zerork_reactor_free(h);  // also closes the timing log
 
-  // The plugin returns this rank's states in T, P, mf (in place): one row of
-  // [T, mf (Zero-RK order)] per state, gathered on rank 0.
-  const int row = nz + 1;
+  // The plugin returns this rank's states in T, P, mf (in place) and their
+  // steps in cost: one row of [T, steps, mf (Zero-RK order)] per state,
+  // gathered on rank 0.
+  const int row = nz + 2;
   std::vector<double> local(static_cast<std::size_t>(nl) * row);
   for (int i = 0; i < nl; ++i) {
     local[static_cast<std::size_t>(i) * row] = T[i];
+    local[static_cast<std::size_t>(i) * row + 1] = cost[i];
     for (int j = 0; j < nz; ++j)
-      local[static_cast<std::size_t>(i) * row + 1 + j] = mf[static_cast<std::size_t>(i) * nz + j];
+      local[static_cast<std::size_t>(i) * row + 2 + j] = mf[static_cast<std::size_t>(i) * nz + j];
   }
   std::vector<int> counts(size), displs(size);
   for (int r = 0; r < size; ++r) {
@@ -220,20 +304,29 @@ int run(const Options& o) {
       const int s = i * size + r;
       const double* v = &all[displs[r] + static_cast<std::size_t>(i) * row];
       double* y1 = &d.y1[s * nv];
-      for (int k = 0; k < ns; ++k) y1[k] = v[1 + to_z[k]];
+      for (int k = 0; k < ns; ++k) y1[k] = v[2 + to_z[k]];
       y1[ns] = v[0];
+      d.steps[s] = static_cast<std::int64_t>(v[1] + 0.5);
       unchanged += v[0] == d.y0[s * nv + ns];
     }
   }
-  d.integrator = "Zero-RK cfd_plugin CVODE " + o.solver + (o.cv ? " constant-V" : " constant-P");
+  d.integrator = "Zero-RK cfd_plugin CVODE " + o.solver + (o.analytic ? " analytic-J" : " FD-J") + (o.cv ? " constant-V" : " constant-P") +
+                 (o.gpu ? " GPU groups " + std::to_string(o.group_min) + "-" +
+                              std::to_string(o.group_max) + (o.sort ? " sorted" : " unsorted")
+                        : "");
   d.tol = {o.rtol, o.atol, o.atol};
-  std::fill(d.steps.begin(), d.steps.end(), 0);
   write_dataset(o.out, d);
 
   const double best = *std::min_element(times.begin(), times.end());
   std::printf("zerork_batch: %d states on %d ranks, %d species (%d reordered), dt %g s, %s, %s, rtol %g, atol %g\n",
               n, size, ns, reordered, d.dt, o.cv ? "constant volume" : "constant pressure",
-              o.solver.c_str(), o.rtol, o.atol);
+              (o.solver + (o.analytic ? " analytic J" : " finite-difference J")).c_str(), o.rtol, o.atol);
+  if (o.gpu)
+    std::printf("GPU: groups of %d to %d reactors, %s, %s\n", o.group_min, o.group_max,
+                o.sort ? "sorted by cost" : "unsorted",
+                o.warm ? "warm (one untimed solve, then sorted by the previous solve)"
+                       : "cold (no cost history)");
+  summarize_timing_log(o, n);
   std::printf("mechanism load %.3f s\nsolve times [s]:", t_load);
   for (double t : times) std::printf(" %.4f", t);
   std::printf("\nsolve %.4f s (fastest of %d), %.4f ms per state\n", best, o.repeat,

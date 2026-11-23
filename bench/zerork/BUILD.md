@@ -164,7 +164,95 @@ nothing visible.
 
 ## GPU
 
-Not built yet. Needs `-DENABLE_GPU=ON -DCMAKE_CUDA_ARCHITECTURES=75` (laptop)
-or `80` (A30) and the CUDA 12.6 compiler, SUNDIALS 5 (built by Zero-RK) and
-MAGMA (`ENABLE_MAGMA`, default on with the GPU). A separate prefix
-(`~/opt/zerork-gpu`).
+`build_zerork_gpu.sh <src> <build> <prefix> <arch> [jobs]` (same source commit
+as the CPU builds): `-DENABLE_GPU=ON`, MAGMA on (its default with the GPU), MPI
+on. Zero-RK's configure downloads and builds **MAGMA 2.10** (from
+icl.utk.edu, every precision: the long part) and **SUNDIALS 5.8** with CUDA and
+MAGMA dense, both as external projects that do not receive
+`CMAKE_CUDA_COMPILER`; the script puts CUDA 12.6 first on `PATH` and in
+`CUDACXX`/`CUDAToolkit_ROOT`, or they would find another `nvcc` (the laptop's
+Ubuntu CUDA 12.0 in `/usr/bin`).
+
+```bash
+# laptop (sm_75), started 2026-11-23
+bash bench/zerork/build_zerork_gpu.sh ~/src/zero-rk ~/src/zero-rk-build-gpu ~/opt/zerork-gpu 75 2
+cmake -S bench/zerork -B build-zerork-gpu -DZERORK_ROOT=$HOME/opt/zerork-gpu -DMPI_CXX_COMPILER=/usr/bin/mpicxx
+cmake --build build-zerork-gpu
+```
+
+What the GPU path does (`applications/cfd_plugin`, read 2026-11-23), and what
+`zerork_batch` sets because of it:
+
+- `zerork_reactor_manager.cpp` `SolveReactors`: on a rank with a GPU, the
+  sorted reactors are cut into groups of at most `n_reactors_max` (the last
+  two halved when fewer than `2 n_reactors_max` remain); one `CvodeSolver` per
+  group, over all its reactors (option B). A group smaller than
+  `n_reactors_min` (options-file default **256**) is solved **on the CPU**,
+  reactor by reactor, inside the same rank: `zerork_batch --group-min`
+  defaults to 1 (GPU only), and the driver warns when the timing log shows
+  CPU solves in a `--gpu 1` run.
+- Sorting (`sort_reactors`, default 1) orders the reactors by their cost in
+  the previous call (`ZERORK_FIELD_COST`, the steps; on the GPU every reactor
+  of a group gets the group's steps). With no history (all costs 1) it does
+  nothing. `zerork_batch` owns the cost array: `--warm 0` resets it before
+  every solve, `--warm 1` runs one untimed solve and then sorts every solve by
+  the one before (a CFD run after its first step). If the plugin owns it, it
+  keeps the previous call's costs whenever the reactor count is unchanged
+  (`rc_default_.resize`), so repeated solves would silently become warm.
+- Linear algebra on the GPU (`solver_cvode.cpp`, `reactor_nvector_serial_cuda.cu`):
+  `dense 0, iterative 1` (default) SPGMR with the factored sparse
+  preconditioner; `dense 1, iterative 1` SPGMR with a MAGMA-factored dense
+  preconditioner (`--solver dense-pc`); `dense 1, iterative 0` CVODE direct with
+  MAGMA's batched dense LU (`SUNMatrix_MagmaDenseBlock`, `--solver dense`),
+  the analytic J densified on the device (`--analytic 1`) or difference
+  quotients (`--analytic 0`).
+- `always_solve_temperature` (default 1) is written explicitly: with 0, the
+  plugin freezes T of reactors whose T rose less than 2 K in the previous call.
+
+### Cluster (bovisa3, A30 = sm_80)
+
+Not built yet. Deploy and build on the login node (it reaches GitHub and
+icl.utk.edu; compute nodes may not), with R=/global-scratch/flash_pool/rcaraccio/zerork:
+
+```bash
+# laptop: copy this folder and the dataset header, keeping the layout CMakeLists.txt expects
+rsync -a bench/zerork/ bovisa3:$R/tools/bench/zerork/
+rsync -a tests/batch_dataset.h bovisa3:$R/tools/tests/
+# bovisa3, login node (MAGMA takes hours: nohup, ssh -x)
+cd $R && ZERORK_CLUSTER=1 nohup bash tools/bench/zerork/build_zerork_gpu.sh $R/src $R/build-gpu $R/gpu 80 4 > build-gpu.out 2>&1 &
+source tools/bench/zerork/cluster_env.sh
+$CMAKE -S tools/bench/zerork -B tools/build-gpu -DZERORK_ROOT=$R/gpu -DMPI_CXX_COMPILER=$OMPI/bin/mpicxx
+$CMAKE --build tools/build-gpu
+# then, from $R/tools:  qsub bench/zerork/sge_zrk_gpu.sh  (and qsub -v MODE=accuracy ...)
+```
+
+The cluster's Zero-RK CPU build links MKL; the GPU build's MAGMA needs a LAPACK
+too (MKL through `MKLROOT`, from `cluster_env.sh`): not checked yet.
+
+## Pair 3 tools
+
+- `zerork_batch --gpu 1` (options above), per-state steps in the output
+  dataset, the plugin's timing log summarized after the run.
+- `zerork_gpu_bench.sh <cusmoke-build> <zerork_batch> --pools DIR`: C, A and
+  Zero-RK (Z cold, Zw warm, Zd MAGMA dense) on the first N states of the M3.8
+  pools (`dataset_head.py` cuts them, nothing integrated), the
+  `n_reactors_max` sweep, `--rtol-factors` for error against time, accuracy
+  of each code against a tight run of its own model, the two tight runs
+  against each other (`model.csv`). `analyze_gpu.py <out>` prints the table.
+- `sge_zrk_gpu.sh`: the A30 job, `MODE=curve` (speedup-curve sizes) or
+  `MODE=accuracy` (one N per mechanism, rtol factors 1, 0.1, 0.01).
+
+Laptop smoke test of the plumbing (2026-11-23, CPU-only Zero-RK, so Z on the
+CPU and flagged by the driver's warning; H2/CO ignition, N = 100 and 300):
+every method, the sweep, both tight runs and the summary run end to end.
+Two things it showed, which shape the comparison:
+
+- At the same nominal rtol (1e-7) Zero-RK is less accurate than C and A
+  against its own tight run: median 8.6 tolerance units against 1.1 (C) and
+  0.2 (A); the largest errors on states igniting at the end of `dt`, on H, O
+  and OH. Hence `--rtol-factors`: compare error against time, not time at
+  equal rtol.
+- The two models differ a lot on ignition states: end T median 66 K, largest
+  261 K over 100 H2/CO ignition states (`dt` 1e-5 s), from the frozen `rho` and
+  `cp` over `dt` of cuSMOKE's chemistry step and Zero-RK's three constants
+  (RESULTS.md). So each code is measured against its own tight run.

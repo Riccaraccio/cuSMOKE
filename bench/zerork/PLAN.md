@@ -189,10 +189,16 @@ Checked in `applications/cfd_plugin/`; "unverified" marks what was not read.
        timer inside a patched BatchReactor.cpp), plots.
 5. [ ] Pair 2: Zero-RK CPU in `bench/speedup_bench.sh` as one more CPU
        column, rtol sweep, model-difference table.
-6. [ ] Zero-RK GPU build: laptop (sm_75) smoke test, then bovisa3 (sm_80,
-       deployed by bundle as cuSMOKE), MAGMA included.
-7. [ ] Pair 3 on the A30: speedup curve, `n_reactors_max` sweep, Fatehi
-       replays, error against time.
+6. [~] Zero-RK GPU build: laptop (sm_75) smoke test, then bovisa3 (sm_80,
+       deployed by rsync as the CPU build), MAGMA included.
+       `build_zerork_gpu.sh` (2026-11-23); laptop build started 2026-11-23;
+       cluster not started (BUILD.md, "GPU").
+7. [~] Pair 3 on the A30: speedup curve, `n_reactors_max` sweep, Fatehi
+       replays, error against time. Prepared 2026-11-23: `zerork_batch --gpu`,
+       `zerork_gpu_bench.sh`, `dataset_head.py`, `analyze_gpu.py`,
+       `sge_zrk_gpu.sh` (`MODE=curve`, `MODE=accuracy`), on the M3.8 pools of
+       job 664416 (BUILD.md, "Pair 3 tools"). Plumbing checked on the laptop
+       with the CPU build; not run on a GPU yet.
 8. [ ] Write up in `docs/zerork.md`; the M3.8 plots get the Zero-RK lines.
 
 ## Risks
