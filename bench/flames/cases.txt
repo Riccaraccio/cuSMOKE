@@ -1,0 +1,26 @@
+# Laminar-flame snapshots of the sandbox (run/laminarflame.c), exported with
+# export_cells.py and replayed with make_datasets.sh (docs/flames.md).
+# Columns: name, mechanism (folder under OpenSMOKEppInterface/kinetics),
+# t of the dump, dt of the run's last step before the dump (s; the replay
+# integrates over dt/2, the Strang half step), source of the dump.
+# Every run: P = 1 atm, Strang split, OpenSMOKE++ ODE_Parameters defaults.
+#
+# H2: the mp matrix of laminarflame-amr (cluster, archived 2026-11-20 to
+# /ARCHIVIO/CHIMICA2/06/rcaraccio/basilisk/combustion/laminarflame-amr). 8 MPI
+# ranks, no gate, restarted from warm7 at t = 0.3. s0 = per cell, no binning:
+# the same set as the IC4 cases. Uniform level 9 wrote no dump.
+h2-amr7   skeletal/hydrogen-solid     0.4     3.91566e-05  laminarflame-amr/mpamr7s0/dump-0.400
+h2-amr8   skeletal/hydrogen-solid     0.4     1.44e-05     laminarflame-amr/mpamr8s0/dump-0.400
+h2-amr9   skeletal/hydrogen-solid     0.4     8.16655e-06  laminarflame-amr/mpamr9s0/dump-0.400
+h2-uni7   skeletal/hydrogen-solid     0.4     4.28665e-05  laminarflame-amr/mpuni7s0/dump-0.400
+h2-uni8   skeletal/hydrogen-solid     0.4     1.98338e-05  laminarflame-amr/mpuni8s0/dump-0.400
+#
+# IC4 (isobutanol, LF_FUEL 2): cluster, combustion/laminarflame-ic4r (8 MPI
+# ranks, no gate, restarted from uwarm7 at t = 0.3). s0 = per cell, no
+# binning. mpamr7s0 and mpamr7bf stopped before t = 0.4 (empty dumps), so
+# amr7 is the binning run mpamr7b. Uniform level 9 wrote no dump.
+ic4-amr7  skeletal/isobuthanol-solid  0.4     2.46868e-05  laminarflame-ic4r/mpamr7b/dump-0.400
+ic4-amr8  skeletal/isobuthanol-solid  0.4     1.21843e-05  laminarflame-ic4r/mpamr8s0/dump-0.400
+ic4-amr9  skeletal/isobuthanol-solid  0.4     7.38068e-06  laminarflame-ic4r/mpamr9s0/dump-0.400
+ic4-uni7  skeletal/isobuthanol-solid  0.4     2.35368e-05  laminarflame-ic4r/mpuni7s0/dump-0.400
+ic4-uni8  skeletal/isobuthanol-solid  0.4     1.22233e-05  laminarflame-ic4r/mpuni8s0/dump-0.400
