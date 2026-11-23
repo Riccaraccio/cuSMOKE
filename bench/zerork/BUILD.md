@@ -194,7 +194,9 @@ MAGMA and SUNDIALS 5.8 built inside it, 63 min at `-j2`; Zero-RK itself 7 min.
   sparse CPU and dense GPU runs succeed. Its inputs are host copies, as the
   Host API wants; the fault is a host read of an address near 0x5_0000_0000.
   WSL2, CUDA 12.6 (cuSolverRf is deprecated since CUDA 12), driver 576.88:
-  which of these is at fault is not known; the A30 (native Linux) will tell.
+  not WSL: it crashes the same way on the A30 (native Linux, driver
+  565.57.01, CUDA 12.6; job 665603, 2026-11-23). Not tried: a build against
+  an older CUDA (the cluster has 11.2 and 12.2).
 - MAGMA paths work: `--solver dense` (batched dense LU) and `dense-pc`, every
   reactor on the GPU (timing log). On 200 GRI ignition states, rtol 1e-7
   (laptop, development numbers): dense with analytic J 6.3 s, with
