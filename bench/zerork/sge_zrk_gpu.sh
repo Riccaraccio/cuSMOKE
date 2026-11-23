@@ -71,7 +71,7 @@ for exe in "$ZB" "$B/make_reference" "$B/test_rosw_batch" "$B/test_cvode_batch" 
 done
 nvidia-smi --query-gpu=name,compute_cap,memory.total,clocks.max.sm --format=csv,noheader
 echo "host $(hostname -s), slots ${NSLOTS:-?}, cores $(nproc), $(date -Iseconds), mode $MODE"
-echo "flash_pool quota (used, hard): $(beegfs-ctl --getquota --uid "$(id -u)" 2>/dev/null | command grep -A4 "flash pool" | tail -1)"
+echo "flash_pool quota (used, hard): $(beegfs-ctl --getquota --uid "$(id -u)" 2>/dev/null | sed -n '/flash pool/,$p' | command grep "$(id -un)")"
 others="$(nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader)"
 [[ -n "$others" ]] && echo "WARNING: the GPU is in use by other processes; GPU timings will be off: $others"
 
