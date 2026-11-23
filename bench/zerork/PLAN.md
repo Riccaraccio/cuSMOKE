@@ -194,7 +194,7 @@ Checked in `applications/cfd_plugin/`; "unverified" marks what was not read.
        `build_zerork_gpu.sh` (2026-11-23). Laptop built 2026-11-23
        (`~/opt/zerork-gpu`): the MAGMA dense paths run on the GPU, Zero-RK's
        default sparse GPU path (cuSolverRf) segfaults, in its own example
-       too (BUILD.md, "GPU"). Cluster not built yet.
+       too (BUILD.md, "GPU"). Cluster built 2026-11-23 (`$R/gpu`, sm_80).
 7. [~] Pair 3 on the A30: speedup curve, `n_reactors_max` sweep, Fatehi
        replays, error against time. Prepared 2026-11-23: `zerork_batch --gpu`,
        `zerork_gpu_bench.sh`, `dataset_head.py`, `analyze_gpu.py`,

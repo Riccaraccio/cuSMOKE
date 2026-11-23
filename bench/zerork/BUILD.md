@@ -242,8 +242,15 @@ What the GPU path does (`applications/cfd_plugin`, read 2026-11-23), and what
 
 ### Cluster (bovisa3, A30 = sm_80)
 
-Not built yet. Deploy and build on the login node (it reaches GitHub and
-icl.utk.edu; compute nodes may not), with R=/global-scratch/flash_pool/rcaraccio/zerork:
+Built 2026-11-23 on the login node: `$R/build-gpu`, installed to `$R/gpu`;
+configure (MAGMA, SUNDIALS 5) 31 min, total 36 min at `-j4`; MKL found
+(`ZERORK_HAVE_MKL ON`, so MAGMA's LAPACK question is settled); 145/145 tests
+pass. The driver is in `$R/tools/build-gpu` (links `libzerork_cfd_plugin_gpu.so`
+and CUDA 12.6's runtime). Not run on the A30 yet: whether the sparse GPU path
+crashes there as on the laptop is the first thing the job shows (Z rows
+FAILED, or not). How it was deployed and built, with
+R=/global-scratch/flash_pool/rcaraccio/zerork (the login node reaches GitHub
+and icl.utk.edu; compute nodes may not):
 
 ```bash
 # laptop: copy this folder and the dataset header, keeping the layout CMakeLists.txt expects
@@ -257,8 +264,6 @@ $CMAKE --build tools/build-gpu
 # then, from $R/tools:  qsub bench/zerork/sge_zrk_gpu.sh  (and qsub -v MODE=accuracy ...)
 ```
 
-The cluster's Zero-RK CPU build links MKL; the GPU build's MAGMA needs a LAPACK
-too (MKL through `MKLROOT`, from `cluster_env.sh`): not checked yet.
 
 ## Pair 3 tools
 
