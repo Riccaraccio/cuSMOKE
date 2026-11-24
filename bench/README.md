@@ -1024,3 +1024,16 @@ where the physics differ: `make_reference` freezes rho and cp over dt (the
 chemistry step of a CFD code), OpenSMOKE++ updates them, which moves the
 ignition slightly. Results in `bench/results/calibration_laptop_*/`
 (git-ignored).
+
+## Ignition-delay map (M3.9)
+
+`bench/ignition_map.sh <build> [--mech gri30 --fuel CH4 --phis "0.5 1 2"
+--pressures "1 10 40" --T-min 1100 --T-max 1700 --n 13 --end-time 0.5
+--rtol 1e-7 --atol 1e-12 --dT-max 5]` runs a fuel/air map at constant
+pressure twice: through `cusmoke_batchreactor` on the GPU as one input
+(`@EquivalenceRatios`, `@Pressures`), and through OpenSMOKE++'s
+`OpenSMOKEpp_BatchReactor.sh` as one input per (phi, P) (`--opensmoke none`
+skips it). It writes `log.txt` with both wall times.
+`bench/plot_ignition_map.py <out>` writes `compare.csv` (every delay from both
+tools), `summary.txt` (largest and median difference per criterion, and every
+case above 1%) and `ignition_map.png`. Results and method: `docs/batchreactor.md`.

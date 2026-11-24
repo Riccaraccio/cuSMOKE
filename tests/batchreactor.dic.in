@@ -1,0 +1,46 @@
+// ctest batchreactor_<mech> (CMakeLists.txt): a small sweep of
+// cusmoke_batchreactor, 2 phi x 2 P x 3 T0, GPU against the CPU twin.
+Dictionary BatchReactor
+{
+    @KineticsFolder      @BR_KINETICS@;
+    @Type                NonIsothermal-ConstantPressure;
+    @InitialStatus       initial-mixture;
+    @EndTime             @BR_END_TIME@ s;
+    @OdeParameters       ode-parameters;
+    @ParametricAnalysis  parametric-analysis;
+    @IgnitionDelayTimes  idts;
+    @Options             output-options;
+    @EquivalenceRatios   0.7 1.4;
+    @Pressures           1 10 atm;
+}
+Dictionary initial-mixture
+{
+    @Temperature           @BR_T_MIN@ K;
+    @Pressure              1 atm;
+    @EquivalenceRatio      1;
+    @FuelMoleFractions     @BR_FUEL@ 1;
+    @OxidizerMoleFractions O2 0.21 N2 0.79;
+}
+Dictionary ode-parameters
+{
+    @AbsoluteTolerance  1e-12;
+    @RelativeTolerance  1e-7;
+}
+Dictionary parametric-analysis
+{
+    @Type             temperature;
+    @NumberOfPoints   3;
+    @MinimumValue     @BR_T_MIN@ K;
+    @MaximumValue     @BR_T_MAX@ K;
+}
+Dictionary idts
+{
+    @Temperature          true;
+    @Pressure             false;
+    @Species              OH;
+    @TemperatureIncrease  400 K;
+}
+Dictionary output-options
+{
+    @OutputFolder  @BR_OUTPUT@;
+}

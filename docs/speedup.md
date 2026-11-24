@@ -297,7 +297,8 @@ on mixed); its memory grows with the number of states in flight, not with N.
 Option A was limited to 3000 states there by design (its `J` and LU factors
 for every state; about 24 GB at 16,000, `docs/integrator-choice.md`). The
 largest GPU memory the job used was 6.4 GB. Block-per-state for CRECK 368
-and 621 (the plan's other M3.8 item) was not built: the warp kernel fits
+and 621 (the plan's other M3.8 item) was not built, and was closed as not
+needed on 2026-11-24: the warp kernel fits
 (shared memory `8 (4 ns + 1)` bytes per state, `docs/layout.md`) and is
 already faster than the CPU above 560 to 3300 states on both.
 

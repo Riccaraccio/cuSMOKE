@@ -280,6 +280,41 @@ if(CUSMOKE_WITH_OPENSMOKE)
   if(OpenMP_CXX_FOUND)
     target_link_libraries(test_rosw_batch PRIVATE OpenMP::OpenMP_CXX)
   endif()
+  # M3.9 cusmoke_batchreactor: a parametric sweep of batch reactors (T0, P,
+  #      phi) on the GPU with option C, from an OpenSMOKE++ BatchReactor input,
+  #      ignition delays and final states in OpenSMOKE++'s formats
+  #      (apps/batchreactor.cpp, docs/batchreactor.md). Needs no SUNDIALS
+  add_executable(cusmoke_batchreactor apps/batchreactor.cpp)
+  target_link_libraries(cusmoke_batchreactor PRIVATE cusmoke_opensmoke)
+  target_include_directories(cusmoke_batchreactor PRIVATE ${PROJECT_SOURCE_DIR}/src
+                                                          ${PROJECT_SOURCE_DIR}/tests)
+  if(OpenMP_CXX_FOUND)
+    target_link_libraries(cusmoke_batchreactor PRIVATE OpenMP::OpenMP_CXX)
+  endif()
+  # ctest batchreactor_<mech>: 2 phi x 2 P x 3 T0 (tests/batchreactor.dic.in);
+  # the GPU's ignition delays must match the CPU twin's on the same intervals
+  # (--engine both, relative 1e-6; measured 7e-15 to 9e-14 on H2/CO)
+  foreach(mech hydrogen gri30)
+    set(BR_KINETICS ${PROJECT_SOURCE_DIR}/tests/kinetics/${mech}/kinetics-compiled)
+    if(EXISTS ${BR_KINETICS}/kinetics.xml)
+      if(mech STREQUAL "hydrogen")
+        set(BR_FUEL H2)
+        set(BR_T_MIN 1000)
+        set(BR_T_MAX 1300)
+        set(BR_END_TIME 0.005)
+      else()
+        set(BR_FUEL CH4)
+        set(BR_T_MIN 1400)
+        set(BR_T_MAX 1700)
+        set(BR_END_TIME 0.02)
+      endif()
+      set(BR_OUTPUT ${CMAKE_BINARY_DIR}/batchreactor/${mech})
+      configure_file(tests/batchreactor.dic.in ${CMAKE_BINARY_DIR}/batchreactor/${mech}.dic @ONLY)
+      add_test(NAME batchreactor_${mech}
+               COMMAND cusmoke_batchreactor --input ${CMAKE_BINARY_DIR}/batchreactor/${mech}.dic
+                       --engine both --tol 1e-6 --threads 4)
+    endif()
+  endforeach()
   # Analytic integrator test (docs/analytic.md): batches of the toy mechanism
   #      tests/kinetics/analytic with their exact end states, as datasets
   add_executable(make_analytic tests/make_analytic.cpp)
