@@ -9,9 +9,9 @@ pool's first M states) and <run>/worst/<mech>_<batch>_{cpu,C,A}.bin
 |y_k - ref_k| / (rtol |ref_k| + atol_k) at the result's tolerances, species
 clamped to [0, 1]; a state's error is the largest over its components.
 
-One PNG per batch (ignition, burning, mixed; fatehi for the replays), one row
-per mechanism: left, the state with option C's largest error; right, the
-state with the CPU's largest error. Each panel shows that state's K worst
+One PNG per workload, worst_states_<batch>_<mech>.png (batch: ignition,
+burning, mixed; fatehi for the replays, named by half): left, the state with
+option C's largest error; right, the state with the CPU's largest error. Each panel shows that state's K worst
 components (largest over the three methods) for the CPU, C and A side by
 side. Also worst_states.csv: every method's own worst state per workload.
 """
@@ -146,37 +146,34 @@ def main():
                        key=lambda kv: (ORDER.index(kv[1][3]) if kv[1][3] in ORDER else 99, kv[0][1]))
         if not items:
             continue
-        nrow = len(items)
-        fig, axes = plt.subplots(nrow, 2, figsize=(10, 2.5 * nrow + 1.3), facecolor=pb.SURFACE,
-                                 squeeze=False)
-        H = 2.5 * nrow + 1.3
-        fig.subplots_adjust(top=1 - 1.15 / H, bottom=0.75 / H, left=0.12, right=0.98,
-                            hspace=0.55, wspace=0.28)
-        for r, (_, (ref, errs, label, _)) in enumerate(items):
-            for c, who in enumerate(["C", "cpu"]):
-                ax = axes[r, c]
+        tol = "the run's tolerances" if group == "fatehi" else "rtol 1e-7"
+        for (_, name), (ref, errs, label, mech) in items:
+            H = 4.6
+            fig, axes = plt.subplots(1, 2, figsize=(10, H), facecolor=pb.SURFACE)
+            fig.subplots_adjust(top=1 - 1.15 / H, bottom=1.0 / H, left=0.10, right=0.98,
+                                wspace=0.30)
+            for ax, who in zip(axes, ["C", "cpu"]):
                 if who not in errs:
                     ax.set_visible(False)
                     continue
                 s = int(np.argmax(errs[who].max(axis=1)))
-                panel(ax, ref, errs, s, a.top,
-                      f"{label}, {'C' if who == 'C' else 'CPU'}'s worst")
-        h, l = axes[0, 0].get_legend_handles_labels()
-        h.append(plt.Line2D([], [], color=pb.TEXT2, linewidth=0.8, linestyle=(0, (4, 3))))
-        l.append("1 tolerance unit")
-        fig.legend(h, l, loc="lower center", ncol=4, frameon=False, fontsize=7.5,
-                   labelcolor=pb.TEXT, bbox_to_anchor=(0.5, 0.0))
-        tol = "the run's tolerances" if group == "fatehi" else "rtol 1e-7"
-        # Title and subtitle at fixed inches from the top (pb.title uses
-        # figure fractions, which crowd the first row of a tall figure).
-        fig.text(0.01, 1 - 0.12 / H, f"Worst states, component by component: {group}", ha="left",
-                 va="top", fontsize=11.5, color=pb.TEXT, fontweight="semibold")
-        fig.text(0.01, 1 - 0.45 / H,
-                 f"reruns on {gpu}; errors against the tight reference at {tol}; "
-                 f"each state's {a.top} worst components; option A in a batch of the M states",
-                 ha="left", va="top", fontsize=8, color=pb.TEXT2)
-        fig.savefig(os.path.join(out, f"worst_states_{group}.png"), dpi=150)
-        plt.close(fig)
+                panel(ax, ref, errs, s, a.top, f"{'C' if who == 'C' else 'CPU'}'s worst")
+            h, l = axes[0].get_legend_handles_labels()
+            h.append(plt.Line2D([], [], color=pb.TEXT2, linewidth=0.8, linestyle=(0, (4, 3))))
+            l.append("1 tolerance unit")
+            fig.legend(h, l, loc="lower center", ncol=4, frameon=False, fontsize=7.5,
+                       labelcolor=pb.TEXT, bbox_to_anchor=(0.5, 0.0))
+            what = label if group == "fatehi" else f"{label}, {group}"
+            fig.text(0.01, 1 - 0.12 / H, f"Worst states, component by component: {what}",
+                     ha="left", va="top", fontsize=11.5, color=pb.TEXT, fontweight="semibold")
+            fig.text(0.01, 1 - 0.45 / H,
+                     f"reruns on {gpu}; errors against the tight reference at {tol}; "
+                     f"each state's {a.top} worst components; option A in a batch of the M states",
+                     ha="left", va="top", fontsize=8, color=pb.TEXT2)
+            slug = (name.split("replay-")[-1] if group == "fatehi"
+                    else re.sub(r"[^a-z0-9]+", "", label.lower()))
+            fig.savefig(os.path.join(out, f"worst_states_{group}_{slug}.png"), dpi=150)
+            plt.close(fig)
     print(f"plots in {out}")
 
 

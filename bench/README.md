@@ -979,14 +979,29 @@ mechanism and batch, together with the accuracy of every run:
   every run's first min(M, N) states against it in units of the working
   tolerances (`compare_batch --states --csv`). Per-state integrators (the CPU,
   option C) give the same error at every N; option A's depends on the batch.
-- **Plots.** `bench/plot_speedup.py <run-dir>`: `speedup.png`, `time.png`,
-  `accuracy.png` (violins per mechanism), `worst.png` (largest error against
-  N), and `breakeven.csv` (the N where the speedup crosses 1).
+- **Plots.** `bench/plot_speedup.py <run-dir>`: one figure per batch
+  (`<b>` = ignition, burning, mixed, fatehi), N on a log axis:
+  `speedup_<b>.png` (option C and option A side by side, one line per
+  mechanism), `time_<b>.png` and `worst_<b>.png` (wall time and largest error
+  against N, one panel per mechanism, CPU, C and A as three lines),
+  `accuracy_<b>.png` (violins per mechanism), and `breakeven.csv` (the N
+  where the speedup crosses 1).
   `bench/worst_states.sh <build> <run-dir>` reruns the three methods on the
   tight references' states (copied to `<run-dir>/tight/`) and keeps their end
   states; `bench/plot_worst_states.py <run-dir>` then draws
-  `worst_states_<batch>.png` (the error of each component of the worst
-  states) and `worst_states.csv`.
+  `worst_states_<b>_<mech>.png` (the error of each component of the worst
+  states, one figure per workload) and `worst_states.csv`.
+
+**Core- and cost-equivalent speedup.** `bench/core_scaling.sh` (job
+`bench/sge_core_scaling.sh`, the whole A30 node) integrates the pools of a
+speedup run on p = 192 down to 1 cores, one thread per core, socket by
+socket; `bench/plot_core_scaling.py <scaling-run> <speedup-run>` gives the
+cores the GPU is worth and the speedup against the cores of the same price
+(`--cpu-price`, `--gpu-price`, `--cpu-cores`). `bench/sge_equal_cost.sh`
+reruns the CPU side of a speedup run on the cores of the A30's price (30,
+one socket reserved) at every N, and `plot_speedup.py --cpu-times
+<equalcost>/scaling.csv` draws the curves against that baseline, the one
+`docs/speedup.md` uses. Results: `docs/speedup.md`.
 
 **Is the CPU baseline fair?** `bench/opensmoke_calibration.sh` runs the same
 states through `make_reference` and through OpenSMOKE++'s own BatchReactor
