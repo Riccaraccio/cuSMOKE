@@ -1,0 +1,9 @@
+/* Exports of libcusmoke_c.so (CMakeLists.txt): the C API and nothing else.
+   std:: and Boost template instantiations keep default visibility through
+   their headers' pragmas, so -fvisibility=hidden alone would export them. */
+{
+  global:
+    cusmoke_*;
+  local:
+    *;
+};

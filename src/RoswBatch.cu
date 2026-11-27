@@ -315,9 +315,9 @@ __global__ void rosw_integrate_kernel(const MechanismView m, const ThermoView th
 
 template <int MaxNs>
 void launch_rosw_batch(MechanismView m, ThermoView th, int n, double t0, double t1, double* y,
-                       RoswBatchOptions o, RoswBatchDeviceStats* status, double* P, double* rho,
-                       double* cp, int* ptr, int* idx, double* J, LuScheduleView lu, double* a,
-                       double* u) {
+                       RoswBatchOptions o, RoswBatchDeviceStats* status, const double* P,
+                       const double* rho, const double* cp, const int* ptr, const int* idx,
+                       double* J, LuScheduleView lu, double* a, double* u) {
   const int block = block_size_for(rosw_integrate_kernel<MaxNs>, n);
   const int grid = (n + block - 1) / block;
   rosw_integrate_kernel<MaxNs>
@@ -593,46 +593,128 @@ static WarpLaunch warp_launch(int ns, int n) {
   return l;
 }
 
+// --- Host side: the workspace and the entry points ---------------------------
+//
+// RoswWorkspace keeps every device buffer of a call (RoswBatch.h), so that a
+// caller that integrates one batch per time step (the C API, M4.3) allocates
+// only while its batches grow. rosw_batch builds a workspace per call, as it
+// allocated per call before.
+
+namespace {
+
+// A device buffer that only grows: reserve(b) keeps the allocation if it holds
+// b bytes, else replaces it with one of b + 25%. The contents are not kept.
+struct DeviceBuffer {
+  void* p = nullptr;
+  std::size_t bytes = 0;
+
+  DeviceBuffer() = default;
+  DeviceBuffer(const DeviceBuffer&) = delete;
+  DeviceBuffer& operator=(const DeviceBuffer&) = delete;
+  ~DeviceBuffer() { cuda_free_noexit(p); }
+
+  template <class T>
+  T* get() const {
+    return static_cast<T*>(p);
+  }
+  void reserve(std::size_t b) {
+    if (b <= bytes)
+      return;
+    CUDA_CHECK(cudaFree(p));
+    p = nullptr;
+    bytes = 0;
+    const std::size_t want = b + b / 4;
+    CUDA_CHECK(cudaMalloc(&p, want));
+    bytes = want;
+  }
+};
+
+}  // namespace
+
+struct RoswWorkspace::Impl {
+  // The pattern of J (row pointers, column indices) and the warp kernel's
+  // tables (built by its first call), for the views and the pattern of `key`.
+  struct Key {
+    const void* mech = nullptr;     // m.lnA: the Mechanism's allocation
+    const void* lu = nullptr;       // lu.perm: the LuSchedule's
+    const void* pattern = nullptr;  // the SparsePattern itself
+    int nnz = -1;
+    bool operator==(const Key& o) const {
+      return mech == o.mech && lu == o.lu && pattern == o.pattern && nnz == o.nnz;
+    }
+  };
+  Key key;
+  DeviceBuffer ptr, idx;
+  std::unique_ptr<WarpStateTables> tables;
+
+  DeviceBuffer stats;  // RoswBatchDeviceStats [n]
+  std::vector<RoswBatchDeviceStats> stats_h;
+  // Thread-per-state: J [nnz n], a [nnz_lu n], u [4 (ns+1) n], entry-major.
+  // Warp-per-state: per group, q [nq], J [nnz], a [nnz_lu], vec [8 (ns+1)];
+  // next, the state queue. J and a serve both kernels.
+  DeviceBuffer J, a, u, q, vec, next;
+
+  // Uploads the pattern, and drops the tables, if the views are not those of
+  // the last call.
+  void bind(const MechanismView& m, const SparsePattern& pattern, const LuScheduleView& lu) {
+    const Key k{m.lnA, lu.perm, &pattern, pattern.nnz()};
+    if (k == key)
+      return;
+    key = Key{};
+    tables.reset();
+    ptr.reserve(sizeof(int) * pattern.ptr.size());
+    CUDA_CHECK(cudaMemcpy(ptr.p, pattern.ptr.data(), sizeof(int) * pattern.ptr.size(),
+                          cudaMemcpyHostToDevice));
+    idx.reserve(sizeof(int) * std::max<std::size_t>(pattern.idx.size(), 1));
+    CUDA_CHECK(cudaMemcpy(idx.p, pattern.idx.data(), sizeof(int) * pattern.idx.size(),
+                          cudaMemcpyHostToDevice));
+    key = k;
+  }
+
+  std::size_t device_bytes() const {
+    std::size_t b = 0;
+    for (const DeviceBuffer* d : {&ptr, &idx, &stats, &J, &a, &u, &q, &vec, &next})
+      b += d->bytes;
+    return b;  // WarpStateTables keeps no count of its own: not included
+  }
+};
+
+RoswWorkspace::RoswWorkspace() : impl_(new Impl) {}
+RoswWorkspace::~RoswWorkspace() = default;
+std::size_t RoswWorkspace::device_bytes() const { return impl_->device_bytes(); }
+
 template <int G>
 static void run_rosw_warp(const MechanismView& m, const ThermoView& th,
                           const SparsePattern& pattern, const LuScheduleView& lu, int n, double dt,
                           double* y_d, const RoswBatchOptions& opt, RoswBatchDeviceStats* stats_d,
                           const double* P_d, const double* rho_d, const double* cp_d,
-                          const int* ptr_d, const int* idx_d) {
+                          RoswWorkspace::Impl& w) {
   const int nv = m.ns + 1;
   const WarpLaunch l = warp_launch<G>(m.ns, n);
   const std::size_t groups = (std::size_t)l.blocks * l.groups_per_block;
+  if (!w.tables)
+    w.tables.reset(new WarpStateTables(m, pattern, lu));
+  const ws::WarpTables tb = w.tables->view();
 
-  const WarpStateTables tables(m, pattern, lu);
-  const ws::WarpTables tb = tables.view();
-
-  double *q_d, *J_d, *a_d, *vec_d;
   const std::size_t nq = (std::size_t)m.nr + tb.nch + 1;  // q, then the chunk sums
-  CUDA_CHECK(cudaMalloc(&q_d, sizeof(double) * nq * groups));
-  CUDA_CHECK(cudaMalloc(&J_d, sizeof(double) * lu.nnz_a * groups));
-  CUDA_CHECK(cudaMalloc(&a_d, sizeof(double) * lu.nnz_lu * groups));
-  CUDA_CHECK(cudaMalloc(&vec_d, sizeof(double) * 8 * nv * groups));
-  int* next_d;
-  CUDA_CHECK(cudaMalloc(&next_d, sizeof(int)));
-  CUDA_CHECK(cudaMemset(next_d, 0, sizeof(int)));
+  w.q.reserve(sizeof(double) * nq * groups);
+  w.J.reserve(sizeof(double) * lu.nnz_a * groups);
+  w.a.reserve(sizeof(double) * lu.nnz_lu * groups);
+  w.vec.reserve(sizeof(double) * 8 * nv * groups);
+  w.next.reserve(sizeof(int));
+  CUDA_CHECK(cudaMemset(w.next.p, 0, sizeof(int)));
 
   rosw_warp_kernel<G><<<l.blocks, l.groups_per_block * G, l.shared_bytes>>>(
-      m, th, n, 0., dt, y_d, opt, stats_d, P_d, rho_d, cp_d, ptr_d, idx_d, tb, lu, q_d, J_d, a_d,
-      vec_d, next_d);
+      m, th, n, 0., dt, y_d, opt, stats_d, P_d, rho_d, cp_d, w.ptr.get<int>(), w.idx.get<int>(),
+      tb, lu, w.q.get<double>(), w.J.get<double>(), w.a.get<double>(), w.vec.get<double>(),
+      w.next.get<int>());
   CUDA_CHECK(cudaGetLastError());
-  CUDA_CHECK(cudaDeviceSynchronize());
-
-  CUDA_CHECK(cudaFree(q_d));
-  CUDA_CHECK(cudaFree(J_d));
-  CUDA_CHECK(cudaFree(a_d));
-  CUDA_CHECK(cudaFree(vec_d));
-  CUDA_CHECK(cudaFree(next_d));
 }
 
-RoswBatchStats rosw_batch(const MechanismView& m, const ThermoView& th,
-                          const SparsePattern& pattern, const LuScheduleView& lu, int n, double dt,
-                          double* y, const double* P, const double* rho, const double* cp,
-                          const RoswBatchOptions& opt) {
+void rosw_batch_device(const MechanismView& m, const ThermoView& th, const SparsePattern& pattern,
+                       const LuScheduleView& lu, int n, double dt, double* y_d, const double* P_d,
+                       const double* rho_d, const double* cp_d, const RoswBatchOptions& opt,
+                       RoswWorkspace& workspace, RoswBatchStats& stats) {
   if (n < 0 || !(dt > 0.))
     throw std::invalid_argument("rosw_batch: n < 0 or dt <= 0");
   if (pattern.n != m.ns + 1 || lu.n != m.ns + 1 || lu.nnz_a != pattern.nnz())
@@ -648,64 +730,44 @@ RoswBatchStats rosw_batch(const MechanismView& m, const ThermoView& th,
   if (opt.warp_per_state && lanes != 8 && lanes != 16 && lanes != 32)
     throw std::invalid_argument("rosw_batch: lanes_per_state must be 0, 8, 16 or 32");
 
-  RoswBatchStats stats;
   stats.status.assign(n, rosw_success);
   stats.steps.assign(n, 0);
   stats.rejected.assign(n, 0);
   stats.jacobians.assign(n, 0);
   if (n == 0)
-    return stats;
+    return;
+
+  RoswWorkspace::Impl& w = workspace.impl();
+  w.bind(m, pattern, lu);
 
   // Sizes in size_t: n * (ns+1) and nnz * n overflow int at large batches.
   const int ns = m.ns;
   const std::size_t ny = (std::size_t)n * (ns + 1);
   const std::size_t nnz = pattern.nnz();
 
-  double* y_d;
-  CUDA_CHECK(cudaMalloc(&y_d, sizeof(double) * ny));
-  CUDA_CHECK(cudaMemcpy(y_d, y, sizeof(double) * ny, cudaMemcpyHostToDevice));
-
-  double* rho_d;
-  CUDA_CHECK(cudaMalloc(&rho_d, sizeof(double) * n));
-  CUDA_CHECK(cudaMemcpy(rho_d, rho, sizeof(double) * n, cudaMemcpyHostToDevice));
-
-  double* P_d;
-  CUDA_CHECK(cudaMalloc(&P_d, sizeof(double) * n));
-  CUDA_CHECK(cudaMemcpy(P_d, P, sizeof(double) * n, cudaMemcpyHostToDevice));
-
-  double* cp_d;
-  CUDA_CHECK(cudaMalloc(&cp_d, sizeof(double) * n));
-  CUDA_CHECK(cudaMemcpy(cp_d, cp, sizeof(double) * n, cudaMemcpyHostToDevice));
-
-  int* ptr_d;
-  CUDA_CHECK(cudaMalloc(&ptr_d, sizeof(int) * pattern.ptr.size()));
-  CUDA_CHECK(cudaMemcpy(ptr_d, pattern.ptr.data(), sizeof(int) * pattern.ptr.size(),
-                        cudaMemcpyHostToDevice));
-
-  int* idx_d;
-  CUDA_CHECK(cudaMalloc(&idx_d, sizeof(int) * nnz));
-  CUDA_CHECK(cudaMemcpy(idx_d, pattern.idx.data(), sizeof(int) * nnz, cudaMemcpyHostToDevice));
-
-  RoswBatchDeviceStats* stats_d;
-  CUDA_CHECK(cudaMalloc(&stats_d, sizeof(RoswBatchDeviceStats) * n));
+  w.stats.reserve(sizeof(RoswBatchDeviceStats) * n);
+  RoswBatchDeviceStats* stats_d = w.stats.get<RoswBatchDeviceStats>();
 
   // Thread-per-state: entry-major scratch, entry p of state s at p*n + s.
   double *J_d = nullptr, *a_d = nullptr, *u_d = nullptr;
   if (!opt.warp_per_state) {
-    CUDA_CHECK(cudaMalloc(&J_d, sizeof(double) * nnz * n));
-    CUDA_CHECK(cudaMalloc(&a_d, sizeof(double) * (std::size_t)lu.nnz_lu * n));
+    w.J.reserve(sizeof(double) * nnz * n);
+    w.a.reserve(sizeof(double) * (std::size_t)lu.nnz_lu * n);
     // the four stages: u_k[j] of state s at (k*(ns+1) + j)*n + s
-    CUDA_CHECK(cudaMalloc(&u_d, sizeof(double) * 4 * ny));
+    w.u.reserve(sizeof(double) * 4 * ny);
+    J_d = w.J.get<double>();
+    a_d = w.a.get<double>();
+    u_d = w.u.get<double>();
   }
+  const int* ptr_d = w.ptr.get<int>();
+  const int* idx_d = w.idx.get<int>();
 
   if (opt.warp_per_state && lanes == 8)
-    run_rosw_warp<8>(m, th, pattern, lu, n, dt, y_d, opt, stats_d, P_d, rho_d, cp_d, ptr_d, idx_d);
+    run_rosw_warp<8>(m, th, pattern, lu, n, dt, y_d, opt, stats_d, P_d, rho_d, cp_d, w);
   else if (opt.warp_per_state && lanes == 16)
-    run_rosw_warp<16>(m, th, pattern, lu, n, dt, y_d, opt, stats_d, P_d, rho_d, cp_d, ptr_d,
-                      idx_d);
+    run_rosw_warp<16>(m, th, pattern, lu, n, dt, y_d, opt, stats_d, P_d, rho_d, cp_d, w);
   else if (opt.warp_per_state)
-    run_rosw_warp<32>(m, th, pattern, lu, n, dt, y_d, opt, stats_d, P_d, rho_d, cp_d, ptr_d,
-                      idx_d);
+    run_rosw_warp<32>(m, th, pattern, lu, n, dt, y_d, opt, stats_d, P_d, rho_d, cp_d, w);
   else if (ns <= 32)
     launch_rosw_batch<32>(m, th, n, 0., dt, y_d, opt, stats_d, P_d, rho_d, cp_d, ptr_d, idx_d, J_d,
                           lu, a_d, u_d);
@@ -721,29 +783,43 @@ RoswBatchStats rosw_batch(const MechanismView& m, const ThermoView& th,
   else if (ns <= 640)
     launch_rosw_batch<640>(m, th, n, 0., dt, y_d, opt, stats_d, P_d, rho_d, cp_d, ptr_d, idx_d, J_d,
                            lu, a_d, u_d);
+  CUDA_CHECK(cudaDeviceSynchronize());
 
-  // Blocking copies: they wait for the kernel.
-  CUDA_CHECK(cudaMemcpy(y, y_d, sizeof(double) * ny, cudaMemcpyDeviceToHost));
-  std::vector<RoswBatchDeviceStats> stats_h(n);
-  CUDA_CHECK(cudaMemcpy(stats_h.data(), stats_d, sizeof(RoswBatchDeviceStats) * n,
+  w.stats_h.resize(n);
+  CUDA_CHECK(cudaMemcpy(w.stats_h.data(), stats_d, sizeof(RoswBatchDeviceStats) * n,
                         cudaMemcpyDeviceToHost));
   for (int s = 0; s < n; ++s) {
-    stats.status[s] = stats_h[s].status;
-    stats.steps[s] = stats_h[s].steps;
-    stats.rejected[s] = stats_h[s].rejected;
-    stats.jacobians[s] = stats_h[s].jacobians;
+    stats.status[s] = w.stats_h[s].status;
+    stats.steps[s] = w.stats_h[s].steps;
+    stats.rejected[s] = w.stats_h[s].rejected;
+    stats.jacobians[s] = w.stats_h[s].jacobians;
   }
+}
 
-  CUDA_CHECK(cudaFree(y_d));
-  CUDA_CHECK(cudaFree(rho_d));
-  CUDA_CHECK(cudaFree(P_d));
-  CUDA_CHECK(cudaFree(cp_d));
-  CUDA_CHECK(cudaFree(ptr_d));
-  CUDA_CHECK(cudaFree(idx_d));
-  CUDA_CHECK(cudaFree(J_d));
-  CUDA_CHECK(cudaFree(a_d));
-  CUDA_CHECK(cudaFree(u_d));
-  CUDA_CHECK(cudaFree(stats_d));
+RoswBatchStats rosw_batch(const MechanismView& m, const ThermoView& th,
+                          const SparsePattern& pattern, const LuScheduleView& lu, int n, double dt,
+                          double* y, const double* P, const double* rho, const double* cp,
+                          const RoswBatchOptions& opt) {
+  RoswBatchStats stats;
+  if (n <= 0) {  // n < 0 and dt are rejected by rosw_batch_device, with no allocation
+    RoswWorkspace none;
+    rosw_batch_device(m, th, pattern, lu, n, dt, nullptr, nullptr, nullptr, nullptr, opt, none,
+                      stats);
+    return stats;
+  }
+  const std::size_t ny = (std::size_t)n * (m.ns + 1);
+  DeviceBuffer y_d, aux_d;  // aux: P, rho, cp
+  y_d.reserve(sizeof(double) * ny);
+  aux_d.reserve(sizeof(double) * 3 * n);
+  double* P_d = aux_d.get<double>();
+  CUDA_CHECK(cudaMemcpy(y_d.p, y, sizeof(double) * ny, cudaMemcpyHostToDevice));
+  CUDA_CHECK(cudaMemcpy(P_d, P, sizeof(double) * n, cudaMemcpyHostToDevice));
+  CUDA_CHECK(cudaMemcpy(P_d + n, rho, sizeof(double) * n, cudaMemcpyHostToDevice));
+  CUDA_CHECK(cudaMemcpy(P_d + 2 * n, cp, sizeof(double) * n, cudaMemcpyHostToDevice));
 
+  RoswWorkspace w;
+  rosw_batch_device(m, th, pattern, lu, n, dt, y_d.get<double>(), P_d, P_d + n, P_d + 2 * n, opt,
+                    w, stats);
+  CUDA_CHECK(cudaMemcpy(y, y_d.p, sizeof(double) * ny, cudaMemcpyDeviceToHost));
   return stats;
 }

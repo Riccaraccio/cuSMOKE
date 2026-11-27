@@ -30,6 +30,9 @@ Status (2026-11-13): Phase 3, milestone M3.6.
   kernel (`src/RoswBatch.cu`) matches it step for step on the H2/CO and GRI
   batches. Next: states that finish early, then the comparison of options.
 - Phases 2 (flame) and 4 (Basilisk) have not started.
+- Phase 4, M4.3 (2026-11-27): the C API, `libcusmoke_c.so` with
+  `include/cusmoke/cusmoke.h`, integrates a batch of cells with option C on
+  persistent GPU buffers (`docs/capi.md`).
 
 ## Build
 
@@ -56,7 +59,7 @@ GPUs, pass a list, for example
 ## Layout
 
 ```
-include/cusmoke/   public headers (still empty)
+include/cusmoke/   public headers: cusmoke.h, the C API (docs/capi.md)
 src/               library sources (.cu / .cpp) and internal headers
 tests/             CTest executables, CPU references, test mechanisms
 bench/             benchmarks against the CPU, results and plots (README.md)

@@ -491,10 +491,26 @@ Release, Nsight Compute, Solid-gas-88), 186 registers per thread allowed 2
 blocks of 4 warps per SM and shared memory (16.8 KB per block) 3, so registers
 set the occupancy at 25%; the grid was 32 blocks, 128 warps. The read-only tables
 the lanes need (`WarpTables`: reaction order and families, stoichiometry by
-species, the `J` scatter map, L and U by columns) are built on the host once
-per call by `WarpStateTables` (`src/WarpStateTables.cuh`, shared with option
-A's warp kernels below); their use: `src/WarpStateDevice.cuh`,
-`docs/rosenbrock.md`, "Warp-per-state".
+species, the `J` scatter map, L and U by columns) are built on the host by
+`WarpStateTables` (`src/WarpStateTables.cuh`, shared with option A's warp
+kernels below), once per `RoswWorkspace` since 2026-11-27 (once per call
+before; `rosw_batch` still builds a workspace per call); their use:
+`src/WarpStateDevice.cuh`, `docs/rosenbrock.md`, "Warp-per-state".
+
+## Persistent buffers and the C API (M4.3, 2026-11-27)
+
+`rosw_batch_device` takes `y`, `P`, `rho` and `cp` already on the device, in
+the `batch_rhs` layout, and keeps every other buffer of the tables above in a
+`RoswWorkspace` (`src/RoswBatch.h`): the pattern of `J` (`ptr`, `idx`), the
+stats, `J`, `a`, the stages or the per-group `q` and vectors, the queue
+counter and the `WarpStateTables`. Buffers only grow, to 25% beyond the call
+that outgrew them; their layouts are those of the two kernels above, so the
+kernels are unchanged. The C API (`docs/capi.md`) keeps one workspace per
+handle, plus its own device `y` and `dy` (`n(ns+1)` each), `P`, `rho`, `cp`
+in one array of `3n` (`P` at `[0, n)`, `rho` at `[n, 2n)`, `cp` at `[2n, 3n)`,
+offsets from the current `n`), and pinned host copies of `y` and of that
+array. Its caller's layout is the device one: cell `i` at `y[i(ns+1)]`, `Y_k`
+then `T`, the sandbox's `y0ode`.
 
 # Option A warp-per-state (`WarpBatch`, 2026-11-17)
 

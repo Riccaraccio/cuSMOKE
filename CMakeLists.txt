@@ -9,7 +9,7 @@
 # Other GPUs: override the architecture list, e.g.
 #   -DCMAKE_CUDA_ARCHITECTURES="75;80-real;86-real;89-real;90"   (guide ch. 13)
 cmake_minimum_required(VERSION 3.24)
-project(cuSMOKE LANGUAGES CXX)
+project(cuSMOKE LANGUAGES C CXX)  # C: the C API test (tests/test_capi.c)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -53,6 +53,8 @@ add_library(cusmoke STATIC src/BatchState.cu src/MechanismView.cu src/ThermoView
                            src/LUFactor.cu src/RoswBatch.cu
                            src/WarpStateTables.cu src/WarpBatch.cu)
 target_link_libraries(cusmoke PUBLIC cusmoke_flags)
+# Position-independent, so that the shared C API library (cusmoke_c) can link it.
+set_target_properties(cusmoke PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Internal headers (BatchState.cuh, ...). PRIVATE: they include CUDA headers and
 # are not part of the CUDA-free public interface in include/cusmoke/.
 target_include_directories(cusmoke PRIVATE ${PROJECT_SOURCE_DIR}/src)
@@ -110,6 +112,22 @@ if(CUSMOKE_WITH_OPENSMOKE)
   # (a compiled adapter library would collide with the consumer's own include).
   add_library(cusmoke_opensmoke INTERFACE)
   target_link_libraries(cusmoke_opensmoke INTERFACE cusmoke opensmoke)
+
+  # M4.3 C API (include/cusmoke/cusmoke.h, docs/capi.md): libcusmoke_c.so, for
+  # Basilisk (qcc) and any C or C++ program. Shared, and exporting only the
+  # cusmoke_* functions: its OpenSMOKE++ (one translation unit), Boost, cuSMOKE
+  # and static CUDA runtime stay hidden, so it loads next to the OpenSMOKE++
+  # interface the program already links.
+  add_library(cusmoke_c SHARED src/capi/cusmoke_capi.cpp)
+  target_link_libraries(cusmoke_c PRIVATE cusmoke opensmoke)
+  target_include_directories(cusmoke_c PUBLIC ${PROJECT_SOURCE_DIR}/include
+                                       PRIVATE ${PROJECT_SOURCE_DIR}/src)
+  set_target_properties(cusmoke_c PROPERTIES CXX_VISIBILITY_PRESET hidden
+                                             VISIBILITY_INLINES_HIDDEN ON)
+  target_link_options(cusmoke_c PRIVATE -Wl,--exclude-libs,ALL -Wl,--no-undefined
+                      -Wl,--version-script=${PROJECT_SOURCE_DIR}/src/capi/cusmoke_c.map)
+  set_target_properties(cusmoke_c PROPERTIES
+                        LINK_DEPENDS ${PROJECT_SOURCE_DIR}/src/capi/cusmoke_c.map)
 else()
   message(STATUS "cuSMOKE: OpenSMOKE++ adapter and reference tests disabled")
 endif()
@@ -273,6 +291,20 @@ if(CUSMOKE_WITH_OPENSMOKE)
   #      the user's kernel) against a reference dataset and, state by state,
   #      against the CPU twin (tests/rosw_twin.h). Needs no SUNDIALS itself;
   #      its ctests need the reference datasets (docs/rosenbrock.md, "GPU test")
+  # M4.3 test_capi          the C API from plain C99 (pedantic, -Werror: the
+  #      header is C and CUDA-free): errors, species, mass and energy balance,
+  #      workspace growth, bit-identical cells, NULL rho/cp
+  add_executable(test_capi tests/test_capi.c)
+  target_link_libraries(test_capi PRIVATE cusmoke_c m)
+  set_target_properties(test_capi PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON
+                                             C_EXTENSIONS OFF)
+  target_compile_options(test_capi PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  # M4.3 test_capi_dataset  the C API on a reference dataset (end states in
+  #      tolerance units, as test_rosw_batch; --same FILE: bit for bit against
+  #      another run, e.g. test_rosw_batch --out). Links cusmoke_c only
+  add_executable(test_capi_dataset tests/test_capi_dataset.cpp)
+  target_link_libraries(test_capi_dataset PRIVATE cusmoke_c)
+  target_include_directories(test_capi_dataset PRIVATE ${PROJECT_SOURCE_DIR}/tests)
   add_executable(test_rosw_batch tests/test_rosw_batch.cpp)
   target_link_libraries(test_rosw_batch PRIVATE cusmoke_opensmoke)
   target_include_directories(test_rosw_batch PRIVATE ${PROJECT_SOURCE_DIR}/src
@@ -385,6 +417,7 @@ if(CUSMOKE_WITH_OPENSMOKE)
       add_test(NAME lu_check_${mech} COMMAND test_lu ${dir} --check-the-check)
       add_test(NAME lu_${mech} COMMAND test_lu ${dir})
       add_test(NAME warp_batch_${mech} COMMAND test_warp_batch ${dir})
+      add_test(NAME capi_${mech} COMMAND test_capi ${dir})
       if(CUSMOKE_USE_SUNDIALS AND mech IN_LIST CUSMOKE_REFERENCE_MECHANISMS)
         foreach(batch cold ignition burning mixed)
           set(ref ${CMAKE_BINARY_DIR}/reference/${mech}_${batch}.bin)
@@ -422,6 +455,11 @@ if(CUSMOKE_WITH_OPENSMOKE)
           set_tests_properties(rosw_batch_${batch}_${mech} PROPERTIES
                                FIXTURES_REQUIRED reference_${batch}_${mech}
                                SKIP_RETURN_CODE 77)
+          # M4.3 the C API on the same batch, at the same limits.
+          add_test(NAME capi_${batch}_${mech}
+                   COMMAND test_capi_dataset ${dir} ${ref} --max ${rosw_max_${batch}})
+          set_tests_properties(capi_${batch}_${mech} PROPERTIES
+                               FIXTURES_REQUIRED reference_${batch}_${mech})
           # The same test with CPU stand-ins in place of the GPU: a correct
           # one must pass, one with a stale Jacobian fail. H2/CO batches with
           # chemistry, 50 states (the stale J takes up to 12x the steps).

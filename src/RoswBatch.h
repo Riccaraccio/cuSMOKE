@@ -5,6 +5,9 @@
 // rosw_integrate (tests/rosw_method.h), state by state. The kernel is the
 // user's, in RoswBatch.cu; this header fixes only what tests/test_rosw_batch.cpp
 // calls. Change it together with that test. docs/rosenbrock.md, "GPU test".
+// rosw_batch_device and RoswWorkspace serve the C API (M4.3, docs/capi.md).
+#include <cstddef>
+#include <memory>
 #include <vector>
 
 struct MechanismView;
@@ -93,3 +96,35 @@ RoswBatchStats rosw_batch(const MechanismView& m, const ThermoView& th,
                           const SparsePattern& pattern, const LuScheduleView& lu, int n, double dt,
                           double* y, const double* P, const double* rho, const double* cp,
                           const RoswBatchOptions& opt);
+
+// The device scratch of rosw_batch_device, kept from one call to the next
+// (M4.3: no allocation per chemistry step once the workspace has served the
+// largest batch): the pattern of J, the per-state stats, J, the LU factors and
+// the stages, the warp kernel's tables (WarpStateTables). Buffers only grow,
+// by 25% beyond what a call needs. One workspace serves one mechanism: the
+// tables are rebuilt if a call passes other views or another pattern. Not
+// thread-safe; the device is the one current at each call.
+class RoswWorkspace {
+public:
+  RoswWorkspace();
+  ~RoswWorkspace();
+  RoswWorkspace(const RoswWorkspace&) = delete;
+  RoswWorkspace& operator=(const RoswWorkspace&) = delete;
+
+  std::size_t device_bytes() const;  // device memory held, tables included
+
+  struct Impl;  // RoswBatch.cu
+  Impl& impl() { return *impl_; }
+
+private:
+  std::unique_ptr<Impl> impl_;
+};
+
+// rosw_batch on device arrays, with the scratch of ws. y_d, P_d, rho_d and
+// cp_d have rosw_batch's layouts and stay on the device; stats are copied
+// back (assigned, [n] each, their capacity reused). Launches on the default
+// stream and synchronizes before returning. Throws as rosw_batch.
+void rosw_batch_device(const MechanismView& m, const ThermoView& th, const SparsePattern& pattern,
+                       const LuScheduleView& lu, int n, double dt, double* y_d, const double* P_d,
+                       const double* rho_d, const double* cp_d, const RoswBatchOptions& opt,
+                       RoswWorkspace& ws, RoswBatchStats& stats);
