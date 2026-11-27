@@ -99,11 +99,12 @@ def main():
         ax.set_yscale("log")
         for k, phi in enumerate(phis):
             s = t[(t.P_atm == p) & (t.phi == phi)].sort_values("T0")
-            ok = s[f"{a.criterion}_opensmoke"] > 0
+            # A delay of 0 is no ignition before the end time: NaN breaks the line there.
             col = pb.SERIES[k]
-            ax.plot(1000. / s.T0[ok], s[f"{a.criterion}_opensmoke"][ok], color=col, linewidth=1.6)
-            ok = s[f"{a.criterion}_cusmoke"] > 0
-            ax.plot(1000. / s.T0[ok], s[f"{a.criterion}_cusmoke"][ok], linestyle="none",
+            tau = s[f"{a.criterion}_opensmoke"]
+            ax.plot(1000. / s.T0, tau.where(tau > 0), color=col, linewidth=1.6)
+            tau = s[f"{a.criterion}_cusmoke"]
+            ax.plot(1000. / s.T0, tau.where(tau > 0), linestyle="none",
                     marker=pb.MARKERS[k], markersize=6, markerfacecolor="none", markeredgecolor=col,
                     markeredgewidth=1.2)
         ax.set_title(f"{p:g} atm", color=pb.TEXT, fontsize=10)

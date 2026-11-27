@@ -130,6 +130,52 @@ The tool is not tuned for speed, and it pays three costs a plain chemistry step 
 
 The A30 has not run it yet. Speed is measured in `docs/speedup.md`; the purpose of this tool is a validated GPU batch reactor with OpenSMOKE++'s inputs and outputs.
 
+### n-heptane, high- and low-temperature mechanisms (2026-11-27)
+
+![n-heptane ignition delays, CRECK HT+LT against CRECK HT](figures/m39_nc7h16_lt_vs_ht.png)
+
+*NC7H16/air at constant pressure, the GRI map's grid (φ 0.5, 1, 2; 1, 10, 40 atm; end
+time 0.5 s, rtol 1e-7, atol 1e-12, `--dT-max` 5 K) with T0 from 650 to 1400 K, 16
+points, 144 reactors per mechanism: `creck2003_tot_ht_lt_soot_nox_621` (HT+LT) and
+`creck2003_tot_ht_368` (HT). Missing points: no T0 + 400 K before 0.5 s. Laptop,
+tree a32f78e.*
+
+```bash
+for m in creck2003_tot_ht_lt_soot_nox_621 creck2003_tot_ht_368; do
+  bench/ignition_map.sh build --mech $m --fuel NC7H16 --T-min 650 --T-max 1400 --n 16 \
+    --out bench/results/ignition_map_nc7h16_${m##*_}
+  bench/plot_ignition_map.py bench/results/ignition_map_nc7h16_${m##*_}
+done
+bench/plot_ignition_mechs.py --out lt_vs_ht.png \
+  bench/results/ignition_map_nc7h16_621:"CRECK HT+LT (621 species)" \
+  bench/results/ignition_map_nc7h16_368:"CRECK HT (368 species)"
+```
+
+The HT+LT mechanism has the negative temperature coefficient region at 10 and 40 atm
+(about 750 to 900 K at 10 atm, 850 to 1000 K at 40), and at 1 atm, for φ 1 and 2, a
+late two-stage ignition (0.2 to 0.5 s) at 650 to 700 K. The HT mechanism has no
+low-temperature branch: below 850 to 950 K at 1 atm and 800 to 850 K at 10 and
+40 atm nothing ignites within 0.5 s. Above 1000 K the two nearly coincide.
+
+Both tools find the same reactors ignited (133 of 144 for HT+LT, 108 for HT; no case
+ignites in one and not the other). |cuSMOKE / OpenSMOKE++ − 1| on T0 + 400 K:
+
+| Mechanism | Largest | Median | cuSMOKE (GPU) | OpenSMOKE++ (1 thread) |
+|---|---|---|---|---|
+| HT+LT, 621 species | 7.7e-3 | 2.4e-3 | 1284 s, 533 rounds | 1598 s |
+| HT, 368 species | 4.0e-3 | 2.2e-3 | 398 s, 531 rounds | 481 s |
+
+cuSMOKE is later in every case, as on GRI: the splitting of `rho` and `cp`, larger
+here than on GRI (0.13% median) because n-heptane releases heat before the main
+ignition. `--dT-max 1` has not been run on these maps.
+
+The other criteria disagree where there is no main ignition, and there they mean
+nothing: at 1 atm on HT+LT, OH and the slope of T peak with the cool flame, which
+cuSMOKE samples at its 5 K intervals (up to 22%); on HT, below the ignition limit,
+the largest dT/dt falls in OpenSMOKE++'s first steps and at cuSMOKE's last interval.
+Plus the 1e-12 s T(slope) artefact of OpenSMOKE++ at 1 atm, 1150 to 1200 K, on both
+mechanisms (`summary.txt` of each run).
+
 ## Limits
 
 - Constant pressure only (the reactor model of `batch_rhs`), no heat exchange and no radiation.
