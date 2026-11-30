@@ -289,6 +289,10 @@ int main(int argc, char** argv) {
     const RoswLinearAlgebra& la = twin.linear_algebra();
     const BatchDataset ref = first_states(read_dataset(o.reference), o.states);
     twin.check_species(ref, o.reference);
+    // The physics of ref, on both sides. With variable rho and cp the kernel's
+    // J is the frozen-property one at the state's rho and cp: so is the twin's.
+    o.rosw.variable_properties = ref.variable_properties;
+    twin.set_frozen_jacobian(ref.variable_properties);
     const std::size_t nv = ref.nv();
     std::printf("rosw_batch: %s, batch %s, %d states, ns = %d, dt = %g s\n", ref.mechanism.c_str(),
                 ref.batch.c_str(), ref.n, ref.ns, ref.dt);

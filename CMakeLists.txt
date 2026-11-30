@@ -505,6 +505,35 @@ if(CUSMOKE_WITH_OPENSMOKE)
                                  FIXTURES_REQUIRED reference_${batch}_${mech}
                                  SKIP_RETURN_CODE 77)
           endif()
+          # Variable rho and cp (the sandbox's VARPROP, docs/layout.md,
+          # "Variable rho and cp") on the batches where T moves over dt: the
+          # same initial states, the reference with rho and cp per RHS call,
+          # the CPU twin, option C and the C API against it (the GPU tests
+          # read the mode from the dataset).
+          if(batch STREQUAL "ignition" OR batch STREQUAL "burning")
+            set(vref ${CMAKE_BINARY_DIR}/reference/${mech}_${batch}_variable.bin)
+            add_test(NAME reference_variable_${batch}_${mech}
+                     COMMAND make_reference ${dir} ${batch} ${vref} --n 200
+                             --properties variable)
+            set_tests_properties(reference_variable_${batch}_${mech} PROPERTIES
+                                 FIXTURES_SETUP reference_variable_${batch}_${mech})
+            add_test(NAME rosw_cpu_variable_${batch}_${mech}
+                     COMMAND test_rosw_cpu ${dir} ${vref} --max ${rosw_max_${batch}})
+            add_test(NAME rosw_batch_variable_${batch}_${mech}
+                     COMMAND test_rosw_batch ${dir} ${vref} --max ${rosw_max_${batch}})
+            add_test(NAME capi_variable_${batch}_${mech}
+                     COMMAND test_capi_dataset ${dir} ${vref} --max ${rosw_max_${batch}})
+            # The thread-per-state kernel too (the default above is the warp's).
+            add_test(NAME rosw_batch_variable_thread_${batch}_${mech}
+                     COMMAND test_rosw_batch ${dir} ${vref} --max ${rosw_max_${batch}}
+                             --warp 0 --share-jacobian 0)
+            set_tests_properties(rosw_cpu_variable_${batch}_${mech}
+                                 rosw_batch_variable_${batch}_${mech}
+                                 rosw_batch_variable_thread_${batch}_${mech}
+                                 capi_variable_${batch}_${mech} PROPERTIES
+                                 FIXTURES_REQUIRED reference_variable_${batch}_${mech}
+                                 SKIP_RETURN_CODE 77)
+          endif()
         endforeach()
       endif()
     else()

@@ -82,9 +82,12 @@ and `cp` frozen over `dt`. You choose where `rho` and `cp` come from:
   (H2/CO) and 8e-16 (GRI) on the reference batches.
 
 With `VARPROP` the sandbox recomputes `rho` and `cp` from the current state
-in every RHS evaluation. cuSMOKE freezes them at the start of the step. This
-is the open item "the sandbox's physics in the replay" of M4.2, and a
-difference of the model, not of the API.
+in every RHS evaluation. The option for it is
+`cusmoke_options::variable_properties = 1` (2026-11-30; `rho` and `cp` of
+`cusmoke_integrate` are then unused, and the sources are unchanged: `MW_k
+wdot_k` and `Q` do not depend on them; `docs/layout.md`, "Variable rho and
+cp"). Checked by `capi_variable_<batch>_<mech>` against the variable-property
+reference batches. The default stays frozen, the sandbox without `VARPROP`.
 
 Not yet supported:
 

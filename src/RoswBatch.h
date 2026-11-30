@@ -69,6 +69,11 @@ struct RoswBatchOptions {
   // warp), or 0 to choose by the number of reactions (warp_state::auto_lanes:
   // 8 below 128 reactions, else 32). docs/rosenbrock.md, "Lanes per state".
   int lanes_per_state = 0;
+  // rho and cp of the state at every RHS call (the sandbox's VARPROP,
+  // docs/layout.md, "Variable rho and cp") instead of the frozen inputs,
+  // which are then unused. J keeps the frozen formulas at the rho and cp of
+  // the state it is evaluated at (docs/jacobian.md, "Variable rho and cp").
+  bool variable_properties = false;
   double h_min = 0;
   double h_max = 0;
   double h0 = 0;
@@ -89,6 +94,7 @@ struct RoswBatchStats {
 //              the initial states in, the states at dt out. A state that
 //              fails keeps the last y it accepted.
 //   P, rho, cp host, [n]: Pa, kg/m^3, J/(kg K); rho and cp frozen over dt
+//              (unless opt.variable_properties)
 // A state's failure is reported in its status, not thrown. Throws
 // std::invalid_argument if the sizes of m, pattern and lu disagree or an
 // option is out of range.

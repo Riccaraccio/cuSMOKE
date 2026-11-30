@@ -76,6 +76,45 @@ burning states in M3.3 and M3.6.
 counts compare directly with an unconstrained GPU integrator (M3.6:
 "per-state step counts close to the CPU's"), at the GPU's tolerances.
 
+### Variable rho and cp
+
+`--properties variable` integrates with `rho` and `cp` evaluated from the
+state at every RHS call, as the sandbox with `VARPROP` (`docs/layout.md`,
+"Variable rho and cp"); the default, `frozen`, keeps them at the initial
+state's. Only the reference integration changes: the ignition trajectories
+that pick the initial states always refresh `rho` and `cp` per chunk, so the
+two datasets of one seed have the same `y0`, `P`, `rho` and `cp`, and
+`compare_batch` takes them as one problem (it prints a note that the physics
+differ). The dataset records the mode (`properties`, "Format").
+
+How far the two models are apart on the test batches (200 states,
+`dt = 1e-5 s`, the default seed; laptop, 2026-11-30): end temperature,
+variable minus frozen, and the difference in units of the GPU tolerance
+(rtol 1e-7, atol_Y 1e-12, atol_T 1e-6 K):
+
+| Batch | median dT over dt | T_end variable - frozen: median (min, max) | units: median, max |
+|---|---|---|---|
+| H2/CO ignition | 1247 K | +70 K (-48, +242) | 3.8e6, 1.1e7 |
+| H2/CO burning | 392 K | +4.8 K (-15, +55) | 4.2e5, 4.8e6 |
+| GRI ignition | 129 K | +7.9 K (+0.2, +309) | 6.5e5, 4.6e9 |
+| GRI burning | 222 K | +7.9 K (-0.7, +174) | 1.3e6, 3.3e8 |
+
+On these batches the frozen model is a different answer, not an
+approximation within tolerance: in the igniting states `rho` falls by up to
+about a factor 2 over `dt` (it scales as `1/T`), while the frozen reactor
+keeps dividing the rates by the initial `rho`.
+On the real cell batches `T` moves much less over one chemistry call
+(Fatehi halves: median 0.15-0.24 K, largest 9.4 K; laminar flames: largest
+8.6-40 K, in 0-2% of the cells beyond 0.1% of T), where a rough estimate,
+`dT · dT / (2T)`, puts the frozen model's error at about one tolerance unit on
+Fatehi and tens of units in the worst flame cells. Not yet measured with
+replays.
+
+ctest: `reference_variable_<batch>_<mech>` (ignition and burning, H2/CO and
+GRI) writes `<mech>_<batch>_variable.bin`; `rosw_cpu_variable_<batch>_<mech>`
+runs the CPU twin on it. The GPU tests on it (`rosw_batch_variable_*`,
+`capi_variable_*`) are registered and disabled until the device has the mode.
+
 ## Test batches
 
 `make_reference <kinetics-folder> <batch> <out> [--n N] [--dt S] ...` (all
@@ -176,8 +215,10 @@ the sandbox's `chemistry-solid.c`, `gas-source-cell.c`,
 
 One file holds one batch. First a text header, one `key value` per line:
 `cusmoke-batch 1`, `mechanism`, `batch`, `integrator`, `ns`, `n`, `dt`,
-`rtol`, `atol_Y`, `atol_T` (the tolerances `y1` was computed with), and
-`species` with the names. Then the line `data`, followed by binary arrays in
+`rtol`, `atol_Y`, `atol_T` (the tolerances `y1` was computed with),
+`properties` (`frozen` or `variable`: the reactor's `rho` and `cp`; absent
+in files written before 2026-11-30, which read as `frozen`), and `species`
+with the names. Then the line `data`, followed by binary arrays in
 host byte order:
 
 ```

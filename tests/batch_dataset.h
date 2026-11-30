@@ -6,9 +6,12 @@
 //
 // One file holds one batch: n states with the same dt, in the integrator
 // layout of docs/layout.md ("Batch reactor state"): y[s*(ns+1) + k] = Y_k,
-// T last. P, rho and cp are per state, rho and cp frozen over dt (the
-// physics of ReactorDevice.cuh). y1 is what some integrator produced from y0
-// at the tolerances recorded in the file.
+// T last. P, rho and cp are per state. With `properties frozen` (the
+// default) rho and cp are frozen over dt (the physics of ReactorDevice.cuh);
+// with `properties variable` the RHS evaluates them from the state at every
+// call (the sandbox's VARPROP, docs/layout.md, "Variable rho and cp"), and
+// the file's rho and cp are those of y0, for information. y1 is what some
+// integrator produced from y0 at the tolerances recorded in the file.
 //
 // File: a text header, one "key value" per line, then the line "data" and the
 // arrays in binary (host byte order, no padding), in this order:
@@ -67,6 +70,7 @@ struct BatchDataset {
   int ns = 0, n = 0;
   double dt = 0.;                    // [s]
   Tolerances tol;                    // tolerances y1 was computed with
+  bool variable_properties = false;  // header `properties variable`: rho, cp per RHS call
   std::vector<std::string> species;  // [ns]
   std::vector<std::int32_t> kind;    // [n] StateKind
   std::vector<std::int64_t> steps;   // [n] integrator steps per state, 0 if unknown
@@ -122,6 +126,7 @@ inline void write_dataset(const std::string& path, const BatchDataset& d) {
     << "rtol " << d.tol.rtol << "\n"
     << "atol_Y " << d.tol.atol_Y << "\n"
     << "atol_T " << d.tol.atol_T << "\n"
+    << "properties " << (d.variable_properties ? "variable" : "frozen") << "\n"
     << "species";
   for (const std::string& s : d.species)
     f << ' ' << s;
@@ -173,7 +178,11 @@ inline BatchDataset read_dataset(const std::string& path) {
       v >> d.tol.atol_Y;
     else if (key == "atol_T")
       v >> d.tol.atol_T;
-    else if (key == "species")
+    else if (key == "properties") {
+      if (rest != "frozen" && rest != "variable")
+        throw std::runtime_error(path + ": properties '" + rest + "' (frozen or variable)");
+      d.variable_properties = (rest == "variable");
+    } else if (key == "species")
       for (std::string s; v >> s;)
         species.push_back(s);
     else
@@ -184,7 +193,7 @@ inline BatchDataset read_dataset(const std::string& path) {
 
   const Tolerances tol = d.tol;
   const double dt = d.dt;
-  d.resize(d.n, d.ns);
+  d.resize(d.n, d.ns);  // keeps variable_properties
   d.tol = tol;
   d.dt = dt;
   d.species = species;
@@ -199,6 +208,18 @@ inline BatchDataset read_dataset(const std::string& path) {
   if (f.peek() != std::char_traits<char>::eof())
     throw std::runtime_error(path + ": extra bytes after the data");
   return d;
+}
+
+inline const char* properties_name(bool variable) { return variable ? "variable" : "frozen"; }
+
+// Throws unless d has the properties a program implements: a GPU integrator
+// that freezes rho and cp must not be judged against a variable-property
+// reference, nor the other way round.
+inline void require_properties(const BatchDataset& d, bool variable, const std::string& path) {
+  if (d.variable_properties != variable)
+    throw std::runtime_error(path + ": a dataset with " + properties_name(d.variable_properties)
+                             + " rho and cp, this run has " + properties_name(variable)
+                             + " ones");
 }
 
 // The first n states of d (all of them for n < 0 or n >= d.n).

@@ -86,10 +86,15 @@ inline double heat_release_scale(const std::vector<double>& wscale, const Refere
 
 // --- Batch reactor on the CPU (M3.1 reference, M3.2 integration) -------------
 // The reactor of ReactorDevice.cuh written out with OpenSMOKE++'s rates:
-//   T <- clamp(T, T_min, T_max), Y_k <- clamp(Y_k, 0, 1)
+//   T <- clamp(T, T_min, T_max), Y_k <- min(Y_k, 1)
 //   wdot_k, Q from OpenSMOKE++ at the clamped (T, P, Y)
 //   dY_k/dt = MW_k wdot_k / rho,  dT/dt = Q / (rho cp)
-// with rho and cp frozen inputs. test_reactor_rhs checks the GPU against this
+// with rho and cp frozen inputs, or, with `variable` (the sandbox's VARPROP,
+// docs/layout.md, "Variable rho and cp"), those of the clamped state at each
+// call, by the sandbox's OpenSMOKE++ calls (basilisk-sandbox src/reactors.h):
+//   rho = c_tot MW_mix,  MW_mix = 1 / sum_k Y_k / MW_k
+//   cp  = sum_k x_k Cp_k / sum_k x_k MW_k = sum_k Y_k cp_k / sum_k Y_k
+// (Y signed, not normalized). test_reactor_rhs checks the GPU against this
 // function, and make_reference integrates it.
 const double T_min = 200., T_max = 5000.;  // clamp of ReactorDevice.cuh
 
@@ -98,10 +103,11 @@ struct RhsScratch {
   explicit RhsScratch(int ns) : yc(ns), x(ns), c(ns), wdot(ns) {}
 };
 
-// y and dy: (Y_1 .. Y_ns, T), contiguous. y is only read.
+// y and dy: (Y_1 .. Y_ns, T), contiguous. y is only read. With `variable`,
+// rho and cp are ignored.
 inline void reactor_rhs(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
                         OpenSMOKE::KineticsMap_CHEMKIN& kin, double P, double rho, double cp,
-                        const double* y, double* dy, RhsScratch& w) {
+                        const double* y, double* dy, RhsScratch& w, bool variable = false) {
   const std::size_t ns = thermo.NumberOfSpecies();
   const double T = std::clamp(y[ns], T_min, T_max);
   for (std::size_t k = 0; k < ns; ++k)
@@ -120,6 +126,11 @@ inline void reactor_rhs(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
   kin.ReactionRates(w.c.data(), cTot);
   kin.FormationRates(w.wdot.data());
   const double Q = kin.HeatRelease(w.wdot.data());
+  if (variable) {
+    rho = cTot * MW;
+    cp = thermo.cpMolar_Mixture_From_MoleFractions(w.x.data())
+         / thermo.MolecularWeight_From_MoleFractions(w.x.data());
+  }
 
   for (std::size_t k = 0; k < ns; ++k)
     dy[k] = thermo.MW(k) * w.wdot[k] / rho;

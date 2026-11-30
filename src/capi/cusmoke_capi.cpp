@@ -244,6 +244,7 @@ cusmoke_options cusmoke_default_options(void) {
   o.h_max = r.h_max;
   o.h0 = r.h0;
   o.device = -1;
+  o.variable_properties = r.variable_properties ? 1 : 0;
   return o;
 }
 
@@ -257,6 +258,7 @@ cusmoke_status cusmoke_init(const char* kinetics_folder, const cusmoke_options* 
     const cusmoke_options o = opt ? *opt : cusmoke_default_options();
     if (!(o.rtol > 0.) || !(o.atol_Y > 0.) || !(o.atol_T > 0.) || o.max_steps < 1
         || o.jacobian_age < 1 || (o.warp_per_state != 0 && o.warp_per_state != 1)
+        || (o.variable_properties != 0 && o.variable_properties != 1)
         || !(o.h_min >= 0.) || !(o.h_max >= 0.) || !(o.h0 >= 0.))
       throw InvalidArgument("invalid options");
     if (o.lanes_per_state != 0 && o.lanes_per_state != 8 && o.lanes_per_state != 16
@@ -317,6 +319,7 @@ cusmoke_status cusmoke_init(const char* kinetics_folder, const cusmoke_options* 
     r.h_min = o.h_min;
     r.h_max = o.h_max;
     r.h0 = o.h0;
+    r.variable_properties = o.variable_properties != 0;
     if (!r.warp_per_state && h->ns > 640)
       throw InvalidArgument("thread-per-state takes at most 640 species, the mechanism has "
                             + std::to_string(h->ns));

@@ -151,7 +151,8 @@ __constant__ double SAFETY = 0.9, FAC_MIN = 0.2, FAC_MAX = 5., FAC_FAIL = 0.25;
 template <int MaxNs>
 __device__ int rosw_step_device(MechanismView m, ThermoView th, LuScheduleView lu,
                                 double* __restrict__ a, const double P, const double rho,
-                                const double cp, const int n, const int nstates, const double* f0,
+                                const double cp, const bool variable, const int n,
+                                const int nstates, const double* f0,
                                 double* rhs, double* u, const std::size_t us, double t,
                                 const double* y, double h, double* y_new, double* err) {
   namespace rw = ros34pw2_device;
@@ -165,7 +166,7 @@ __device__ int rosw_step_device(MechanismView m, ThermoView th, LuScheduleView l
           Yj += rw::a[i * 4 + k] * u[(k * n + j) * us];
         y_new[j] = Yj;
       }
-      device_batch_reactor_rhs<MaxNs>(t, y_new, rhs, P, rho, cp, m, th, 1, 1);
+      device_batch_reactor_rhs<MaxNs>(t, y_new, rhs, P, rho, cp, m, th, 1, 1, {}, variable);
     }
 
     for (int j = 0; j < n; ++j) {
@@ -219,9 +220,12 @@ __global__ void rosw_integrate_kernel(const MechanismView m, const ThermoView th
   const double P = Pv[s];
   const double rho = rhov[s];
   const double cp = cpv[s];
+  // Variable rho and cp (docs/layout.md): the RHS evaluates its own, J takes
+  // those of the state where it is evaluated (docs/jacobian.md).
+  const bool variable = o.variable_properties;
 
   double f0[MaxNs + 1];
-  device_batch_reactor_rhs<MaxNs>(t, ys, f0, P, rho, cp, m, th, 1, 1);
+  device_batch_reactor_rhs<MaxNs>(t, ys, f0, P, rho, cp, m, th, 1, 1, {}, variable);
   double h = (o.h0 > 0) ? o.h0 : rosw_initial_step_device(ns + 1, ys, f0, span, o);
   h = std::fmin(h, h_max);
   // Jacobian reuse (jacobian_age > 1; with 1 none of this ever triggers):
@@ -259,14 +263,17 @@ __global__ void rosw_integrate_kernel(const MechanismView m, const ThermoView th
       need_j = __any_sync(__activemask(), need_j);
     if (need_j) {
       age = 0;
-      device_batch_reactor_jacobian<MaxNs>(ys, 1, P, rho, cp, m, th, ptr, idx, Js, n);
+      double rho_j = rho, cp_j = cp;
+      if (variable)
+        variable_rho_cp(ys, 1, P, th, ns, rho_j, cp_j);
+      device_batch_reactor_jacobian<MaxNs>(ys, 1, P, rho_j, cp_j, m, th, ptr, idx, Js, n);
       ++stats.jacobians;
     }
 
     stats.status = rosw_singular_matrix;
     if (factor_device(Js, ros34pw2_device::GAMMA * hs, lu, n, n, a + s))
-      stats.status = rosw_step_device<MaxNs>(m, th, lu, a + s, P, rho, cp, ns + 1, n, f0, rhs, u, n,
-                                             t, ys, hs, y_new, err);
+      stats.status = rosw_step_device<MaxNs>(m, th, lu, a + s, P, rho, cp, variable, ns + 1, n, f0,
+                                             rhs, u, n, t, ys, hs, y_new, err);
     const double E =
         (stats.status == rosw_success) ? rosw_norm_device(ns + 1, err, ys, y_new, o) : INFINITY;
 
@@ -282,7 +289,7 @@ __global__ void rosw_integrate_kernel(const MechanismView m, const ThermoView th
       if (stale)
         backoff /= 2;
       if (t < t1)
-        device_batch_reactor_rhs<MaxNs>(t, ys, f0, P, rho, cp, m, th, 1, 1);
+        device_batch_reactor_rhs<MaxNs>(t, ys, f0, P, rho, cp, m, th, 1, 1, {}, variable);
       const double fac = (E > 0.) ? ros34pw2_device::SAFETY * rcbrt(E) : ros34pw2_device::FAC_MAX;
       h = hs * clmp(fac, ros34pw2_device::FAC_MIN, grow ? ros34pw2_device::FAC_MAX : 1.);
       grow = true;
@@ -371,7 +378,8 @@ template <int G>
 __device__ inline int rosw_step_warp(const MechanismView& m, const ThermoView& th,
                                      const LuScheduleView& lu, const ws::WarpTables& tb,
                                      const double P, const double rho, const double cp,
-                                     const double* y, const double h, const WarpScratch& sc,
+                                     const bool variable, const double* y, const double h,
+                                     const WarpScratch& sc,
                                      const ws::Lanes<G>& ln) {
   namespace rw = ros34pw2_device;
   const int nv = m.ns + 1;
@@ -386,7 +394,7 @@ __device__ inline int rosw_step_warp(const MechanismView& m, const ThermoView& t
         sc.Y[j] = Yj;
       }
       ln.sync();
-      ws::warp_reactor_rhs(sc.Y, sc.f, P, rho, cp, m, th, tb, sc.c, sc.g, sc.q, ln);
+      ws::warp_reactor_rhs(sc.Y, sc.f, P, rho, cp, m, th, tb, sc.c, sc.g, sc.q, ln, {}, variable);
     }
     for (int j = ln.lane; j < nv; j += G) {
       double r = h * rw::GAMMA * f[j];
@@ -427,9 +435,10 @@ __device__ inline RoswBatchDeviceStats rosw_integrate_warp(
   const double span = t1 - t0;
   const double h_max = (o.h_max > 0.) ? fmin(o.h_max, span) : span;
   const int jacobian_age = o.jacobian_age;
+  const bool variable = o.variable_properties;
 
   double t = t0;
-  ws::warp_reactor_rhs(ys, sc.f0, P, rho, cp, m, th, tb, sc.c, sc.g, sc.q, ln);
+  ws::warp_reactor_rhs(ys, sc.f0, P, rho, cp, m, th, tb, sc.c, sc.g, sc.q, ln, {}, variable);
   double h = o.h0;
   if (!(h > 0.)) {
     const double d0 = warp_norm(nv, ys, ys, ys, o, ln);
@@ -460,13 +469,13 @@ __device__ inline RoswBatchDeviceStats rosw_integrate_warp(
     if (age >= jacobian_age || wait > 0) {
       age = 0;
       ws::warp_reactor_jacobian(ys, P, rho, cp, m, th, tb, ptr, idx, sc.J, sc.c, sc.g, sc.h, sc.q,
-                                ln);
+                                ln, variable);
       ++stats.jacobians;
     }
 
     int st = rosw_singular_matrix;
     if (ws::warp_factor_lu(lu, rw::GAMMA * hs, sc.J, sc.a, sc.pinv, sc.row, ln))
-      st = rosw_step_warp(m, th, lu, tb, P, rho, cp, ys, hs, sc, ln);
+      st = rosw_step_warp(m, th, lu, tb, P, rho, cp, variable, ys, hs, sc, ln);
     const double E = (st == rosw_success) ? warp_norm(nv, sc.err, ys, sc.Y, o, ln) : INFINITY;
 
     if (E <= 1.) {
@@ -482,7 +491,7 @@ __device__ inline RoswBatchDeviceStats rosw_integrate_warp(
       if (stale)
         backoff /= 2;
       if (t < t1)
-        ws::warp_reactor_rhs(ys, sc.f0, P, rho, cp, m, th, tb, sc.c, sc.g, sc.q, ln);
+        ws::warp_reactor_rhs(ys, sc.f0, P, rho, cp, m, th, tb, sc.c, sc.g, sc.q, ln, {}, variable);
       const double fac = (E > 0.) ? rw::SAFETY * rcbrt(E) : rw::FAC_MAX;
       h = hs * clmp(fac, rw::FAC_MIN, grow ? rw::FAC_MAX : 1.);
       grow = true;

@@ -8,7 +8,8 @@
  *   dY_k/dt = MW_k wdot_k / rho        dT/dt = Q / (rho cp)
  *
  * with wdot from the ideal-gas concentrations P/(R T) and rho, cp frozen over
- * dt. No radiation yet.
+ * dt, or (variable_properties, the sandbox's VARPROP) those of the state at
+ * every evaluation. No radiation yet.
  *
  * Plain C (C99), no CUDA types: a C or C++ program, Basilisk's qcc included,
  * uses it with this header and libcusmoke_c.so only. The library holds its
@@ -85,6 +86,9 @@ typedef struct {
   double h_max;        /* s, largest step; 0 (default): dt */
   double h0;           /* s, first step; 0 (default): estimated per cell */
   int device;          /* CUDA device ordinal; -1 (default): the current device */
+  int variable_properties; /* 1: rho and cp of the state at every RHS evaluation, as the
+                            * sandbox with VARPROP (the rho, cp of cusmoke_integrate are
+                            * then unused); 0 (default): frozen over dt */
 } cusmoke_options;
 
 /* Counters and timings of one cusmoke_integrate call. */

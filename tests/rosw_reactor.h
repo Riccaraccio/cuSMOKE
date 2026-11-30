@@ -2,7 +2,8 @@
 // M3.6 plumbing: one constant-pressure batch reactor as a RoswProblem
 // (rosw_problem.h), on the CPU twin of the GPU RHS (reactor_rhs,
 // opensmoke_reference.h), with rho and cp frozen over the interval as
-// batch_rhs. docs/rosenbrock.md, "Reactor test".
+// batch_rhs, or those of the state at each call (set_properties, the
+// sandbox's VARPROP). docs/rosenbrock.md, "Reactor test".
 //
 // The Jacobian is a central finite difference (fd_jacobian.h, 2n RHS
 // evaluations, not counted in RoswCounters::rhs), in one of three versions:
@@ -81,12 +82,23 @@ public:
         scratch_(static_cast<int>(thermo.NumberOfSpecies())) {}
 
   // The state's pressure [Pa] and frozen rho [kg/m^3], cp [J/(kg K)], before
-  // each integration. Resets the counters.
+  // each integration (ignored with variable properties). Resets the counters.
   void set_state(double P, double rho, double cp) {
     P_ = P;
     rho_ = rho;
     cp_ = cp;
     counters = RoswCounters{};
+  }
+
+  // variable: rho and cp of the state at each RHS call (reactor_rhs), and
+  // the Jacobian of that RHS. With variable and frozen_jacobian, the
+  // Jacobian is instead the frozen-property one at the rho and cp of the
+  // state where J is evaluated: what a kernel gets that keeps the frozen
+  // Jacobian's formulas and only evaluates rho and cp (docs/jacobian.md,
+  // "Variable rho and cp").
+  void set_properties(bool variable, bool frozen_jacobian = false) {
+    variable_ = variable;
+    frozen_jacobian_ = variable && frozen_jacobian;
   }
 
   // Every entry of the Jacobians that follow is multiplied by 1 + rel u, u
@@ -100,13 +112,19 @@ public:
 
 protected:
   void eval_rhs(double, const double* y, double* f) override {
-    reactor_rhs(thermo_, kin_, P_, rho_, cp_, y, f, scratch_);
+    reactor_rhs(thermo_, kin_, P_, rho_, cp_, y, f, scratch_, variable_);
   }
 
   void eval_jacobian(double, const double* y, double* J) override {
     const Formulation form =
         (jac_ == RoswJacobian::Full) ? Formulation::Full : Formulation::FixedMW;
-    fd_jacobian(thermo_, kin_, form, P_, rho_, cp_, y, dense_);
+    if (frozen_jacobian_) {
+      double rho, cp;
+      state_rho_cp(y, rho, cp);
+      fd_jacobian(thermo_, kin_, form, P_, rho, cp, y, dense_);
+    } else {
+      fd_jacobian(thermo_, kin_, form, P_, rho_, cp_, y, dense_, nullptr, nullptr, variable_);
+    }
     const SparsePattern& jp = pattern();
     const int n = jp.n;
     for (int r = 0; r < n; ++r)
@@ -120,9 +138,25 @@ protected:
   }
 
 private:
+  // rho and cp that reactor_rhs computes at y with variable properties.
+  void state_rho_cp(const double* y, double& rho, double& cp) {
+    const std::size_t ns = thermo_.NumberOfSpecies();
+    const double T = std::clamp(y[ns], T_min, T_max);
+    for (std::size_t k = 0; k < ns; ++k)
+      scratch_.yc[k] = std::min(y[k], 1.);
+    thermo_.SetTemperature(T);
+    thermo_.SetPressure(P_);
+    double MW = 0.;
+    thermo_.MoleFractions_From_MassFractions(scratch_.x.data(), MW, scratch_.yc.data());
+    rho = P_ * MW / (PhysicalConstants::R_J_kmol * T);
+    cp = thermo_.cpMolar_Mixture_From_MoleFractions(scratch_.x.data())
+         / thermo_.MolecularWeight_From_MoleFractions(scratch_.x.data());
+  }
+
   OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo_;
   OpenSMOKE::KineticsMap_CHEMKIN& kin_;
   RoswJacobian jac_;
+  bool variable_ = false, frozen_jacobian_ = false;
   RhsScratch scratch_;
   std::vector<double> dense_;  // [n * n] fd_jacobian's output
   double P_ = 0., rho_ = 0., cp_ = 0.;

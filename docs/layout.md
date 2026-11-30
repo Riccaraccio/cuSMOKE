@@ -332,7 +332,8 @@ dY_k/dt = MW_k wdot_k / rho
 dT/dt   = Q / (rho cp)
 ```
 
-`rho` and `cp` are inputs, frozen over the step. Concentrations inside
+`rho` and `cp` are inputs, frozen over the step, or evaluated from the state
+(the variable mode, below). Concentrations inside
 `state_formation_rates` come from the bounded `Y` (`c_k = c_tot x_k`), which
 need not sum to 1. There is no lower bound on `Y_k` (since 2026-11-04): with
 signed concentrations a species an integrator leaves slightly below 0 keeps
@@ -342,6 +343,49 @@ does, made such a value permanent and stalled CVODE with the direct LU
 a negative concentration gives NaN; no test mechanism has one on the
 rate-determining side. A state whose `Y_k` are all `<= 0` has no mixture
 (`1/MW_mix = 0`) and gives NaN; it is not guarded.
+
+## Variable rho and cp
+
+The sandbox's reactor with `VARPROP` does not freeze `rho` and `cp`: it
+evaluates them from the state at every RHS call (basilisk-sandbox
+`src/reactors.h`, `gas_batch_nonisothermal_constantpressure`). That is the
+exact constant-pressure reactor; freezing them is a first-order splitting of
+it. The variable mode, on the same clamped `T` and bounded `Y` as the rates
+(signed, not normalized, as the sandbox with `GAS_RHS_CLIP` 0):
+
+```
+1/MW_mix = sum_k Y_k / MW_k
+rho      = c_tot MW_mix = P MW_mix / (R T)        consistent with c_k = rho Y_k / MW_k
+cp       = sum_k Y_k cp_k(T) / sum_k Y_k           [J/(kg K)], cp_k = R cp_over_R_k / MW_k
+```
+
+`cp` is divided by `sum Y_k` because that is what OpenSMOKE++ returns
+(`cpMolar_Mixture_From_MoleFractions(x) / MolecularWeight_From_MoleFractions(x)`
+with `x` from unnormalized `Y`). The `rho` and `cp` inputs are then unused.
+
+Status (2026-11-30):
+
+- CPU: `reactor_rhs(..., variable)` (`tests/opensmoke_reference.h`, the
+  sandbox's own OpenSMOKE++ calls), the FixedMW twin in `tests/fd_jacobian.h`,
+  serial CVODE (`CpuIntegrator`), the Rosenbrock twin (`ReactorProblem::
+  set_properties`), `make_reference --properties variable`, datasets
+  (`properties` header key, `docs/reference.md`), `cusmoke_batchreactor
+  --engine twin --properties variable`.
+- Device (written at the user's request, 2026-11-30): a trailing `variable`
+  flag on `device_batch_reactor_rhs` (`variable_rho_cp`, one more pass over
+  the species) and on `warp_reactor_rhs` (`rho` is the setup's `C`, `cp` from
+  `warp_variable_cp`, two more lane sums); `batch_rhs` with `rho = cp =
+  nullptr`. Option C (`RoswBatchOptions::variable_properties`, both kernels)
+  and the C API (`cusmoke_options::variable_properties`) pass it. Option A
+  (`cvode_batch`, `WarpBatch`) does not. The Jacobian keeps its formulas
+  at the state's own `rho` and `cp` (`variable_rho_cp`, or the `variable`
+  flag of `warp_reactor_jacobian`; `docs/jacobian.md`, "Variable rho and
+  cp"). Checked by `test_reactor_rhs` (second pass, variable: 5.9e-14 and
+  1.1e-13 on H2/CO and GRI, the same as frozen) and the ctests
+  `rosw_batch_variable_*` (warp), `rosw_batch_variable_thread_*` and
+  `capi_variable_*`. Both kernels take exactly the CPU twin's steps,
+  attempts and Jacobians on the four variable-property batches (H2/CO and GRI
+  ignition and burning, `test_rosw_batch`, laptop).
 
 **Per-thread memory.** The clamped copy `Yc` adds `8 × MaxNs` bytes of local
 memory to the `3 × 8 × MaxNs` of `state_formation_rates`. Same `MaxNs`

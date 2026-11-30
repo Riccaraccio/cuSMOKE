@@ -2,7 +2,8 @@
 // CPU reference integration of one batch reactor (M3.2): serial CVODE (BDF,
 // dense direct solve, CVODE's difference-quotient Jacobian) on reactor_rhs
 // (opensmoke_reference.h), the CPU twin of the GPU RHS. One state at a time,
-// rho and cp frozen over the interval, as the GPU integrators will do.
+// rho and cp frozen over the interval, as the GPU integrators do, or with
+// `variable` those of the state at every RHS call (the sandbox's VARPROP).
 //
 // With `nonnegative` (the default), CVODE keeps every Y_k >= 0
 // (CVodeSetConstraints), as the exact solution does. Without it, BDF
@@ -32,11 +33,12 @@ struct IntegrationStats {
 class CpuIntegrator {
 public:
   CpuIntegrator(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo, OpenSMOKE::KineticsMap_CHEMKIN& kin,
-                const Tolerances& tol, bool nonnegative = true)
+                const Tolerances& tol, bool nonnegative = true, bool variable = false)
       : thermo_(thermo),
         kin_(kin),
         ns_(thermo.NumberOfSpecies()),
         nonnegative_(nonnegative),
+        variable_(variable),
         scratch_(ns_) {
     check(SUNContext_Create(SUN_COMM_NULL, &ctx_), "SUNContext_Create");
     y_ = N_VNew_Serial(ns_ + 1, ctx_);
@@ -80,7 +82,7 @@ public:
   CpuIntegrator& operator=(const CpuIntegrator&) = delete;
 
   // y1 = y(dt) from y(0) = y0 (both (Y_1 .. Y_ns, T); y1 may alias y0), at
-  // pressure P [Pa] with rho and cp frozen. Ends exactly at dt (a stop time,
+  // pressure P [Pa] with rho and cp frozen (ignored when `variable`). Ends exactly at dt (a stop time,
   // no interpolation). Throws if CVODE fails. With `nonnegative`, the Y_k of
   // y0 must be >= 0.
   IntegrationStats integrate(const double* y0, double P, double rho, double cp, double dt,
@@ -121,14 +123,14 @@ private:
   static int rhs(sunrealtype, N_Vector y, N_Vector ydot, void* user) {
     CpuIntegrator& self = *static_cast<CpuIntegrator*>(user);
     reactor_rhs(self.thermo_, self.kin_, self.P_, self.rho_, self.cp_, N_VGetArrayPointer(y),
-                N_VGetArrayPointer(ydot), self.scratch_);
+                N_VGetArrayPointer(ydot), self.scratch_, self.variable_);
     return 0;
   }
 
   OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo_;
   OpenSMOKE::KineticsMap_CHEMKIN& kin_;
   int ns_;
-  bool nonnegative_;
+  bool nonnegative_, variable_;
   RhsScratch scratch_;
   double P_ = 0., rho_ = 0., cp_ = 0.;
   SUNContext ctx_ = nullptr;

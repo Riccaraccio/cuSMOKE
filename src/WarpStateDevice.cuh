@@ -200,19 +200,41 @@ __device__ inline double rate_of_progress(const MechanismView& m, const int r, c
   return k * (fwd - rev);
 }
 
+// cp = sum_k Y_k cp_k(T) / sum_k Y_k at the bounded state, by a group: the cp of
+// variable rho and cp (device_batch_reactor_rhs, variable_rho_cp). Its rho is
+// the setup's C = P / (R T sum_k Y_k / MW_k).
+template <int G>
+__device__ inline double warp_variable_cp(const double* y, const StateTerms& st,
+                                          const ThermoView& th, const int ns, const Lanes<G>& ln) {
+  double part_cp = 0., part_y = 0.;
+  for (int k = ln.lane; k < ns; k += G) {
+    const double Yk = fmin(y[k], 1.0);
+    part_cp += Yk * cp_over_R(th, k, st.tt) / th.MW[k];
+    part_y += Yk;
+  }
+  const double cp_mw = ln.sum(part_cp);
+  const double sum_y = ln.sum(part_y);
+  return R_kmol_K * cp_mw / sum_y;
+}
+
 // device_batch_reactor_rhs for one state, by a group. y, dy: (Y, T), stride 1;
 // they must not alias. q: [nr + nch] per-group scratch (global): the rates of
 // progress, then the chunk sums. rad: the optically thin radiation of
 // device_batch_reactor_rhs (default off), added by lane 0 after Q with the
 // setup's 1/MW_mix (kPlanckMix needs only the 11 radiating species then).
+// variable: rho and cp of the state, not the inputs (device_batch_reactor_rhs).
 template <int G>
 __device__ inline void warp_reactor_rhs(const double* y, double* dy, const double P,
-                                        const double rho, const double cp, const MechanismView& m,
+                                        double rho, double cp, const MechanismView& m,
                                         const ThermoView& th, const WarpTables& t, double* c,
                                         double* g, double* q, const Lanes<G>& ln,
-                                        const Radiation& rad = {}) {
+                                        const Radiation& rad = {}, const bool variable = false) {
   const int ns = m.ns;
   const StateTerms st = warp_state_setup(y, P, m, th, c, g, nullptr, ln);
+  if (variable) {
+    rho = st.C;
+    cp = warp_variable_cp(y, st, th, ns, ln);
+  }
 
   for (int j = ln.lane; j < m.nr; j += G) {
     const int r = t.order[j];
@@ -331,18 +353,25 @@ __device__ inline double jacobian_reaction(const MechanismView& m, const WarpTab
 // device_batch_reactor_jacobian for one state, by a group. y stride 1, J stride
 // 1 (entry e at J[e]). ptr, idx: the pattern of J. q: [nr + nch] per-group
 // scratch, as in warp_reactor_rhs. Like device_batch_reactor_jacobian, J has no
-// radiation term.
+// radiation term. variable: the same formulas at the state's own rho and cp
+// (warp_reactor_rhs with variable), without their derivatives: for a
+// W-method that costs no steps (docs/jacobian.md, "Variable rho and cp").
 template <int G>
-__device__ inline void warp_reactor_jacobian(const double* y, const double P, const double rho,
-                                             const double cp, const MechanismView& m,
+__device__ inline void warp_reactor_jacobian(const double* y, const double P, double rho,
+                                             double cp, const MechanismView& m,
                                              const ThermoView& th, const WarpTables& t,
                                              const int* ptr, const int* idx, double* J, double* c,
-                                             double* g, double* h, double* q, const Lanes<G>& ln) {
+                                             double* g, double* h, double* q, const Lanes<G>& ln,
+                                             const bool variable = false) {
   const int ns = m.ns;
   const int nnz = ptr[ns + 1];
   for (int e = ln.lane; e < nnz; e += G)
     J[e] = 0.;
   const StateTerms st = warp_state_setup(y, P, m, th, c, g, h, ln);  // ends with sync
+  if (variable) {
+    rho = st.C;
+    cp = warp_variable_cp(y, st, th, ns, ln);
+  }
 
   for (int j = ln.lane; j < m.nr; j += G) {
     const int r = t.order[j];

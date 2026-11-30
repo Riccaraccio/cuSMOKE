@@ -63,6 +63,10 @@ public:
   OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo(int j) { return *workers_[j].thermo; }
   OpenSMOKE::KineticsMap_CHEMKIN& kinetics(int j) { return *workers_[j].kin; }
 
+  // With variable-property datasets: true gives every J the frozen-property
+  // formulas at the rho and cp of its state (ReactorProblem::set_properties).
+  void set_frozen_jacobian(bool f) { frozen_jacobian_ = f; }
+
   // Throws if the dataset's species are not the mechanism's, in order.
   void check_species(const BatchDataset& d, const std::string& name) const {
     if (d.ns != static_cast<int>(workers_[0].thermo->NumberOfSpecies())
@@ -70,8 +74,8 @@ public:
       throw std::runtime_error(name + ": species differ from the mechanism's");
   }
 
-  // Integrates every state of d from d.y0 over d.dt. y: the end states, in
-  // the layout of d.y1. jacobian_noise > 0: every J is perturbed by that
+  // Integrates every state of d from d.y0 over d.dt, with d's properties
+  // (frozen or variable rho and cp). y: the end states, in the layout of d.y1. jacobian_noise > 0: every J is perturbed by that
   // relative amount (ReactorProblem::set_jacobian_noise, seeded by the state
   // index, so the result does not depend on the thread that ran it).
   std::vector<TwinResult> integrate(const BatchDataset& d, const RoswOptions& o,
@@ -89,6 +93,7 @@ public:
       ReactorProblem& p = *workers_[j].problem;
       TwinResult& r = res[s];
       p.set_state(d.P[s], d.rho[s], d.cp[s]);
+      p.set_properties(d.variable_properties, frozen_jacobian_);
       p.set_jacobian_noise(jacobian_noise, static_cast<std::uint64_t>(s));
       const auto a = std::chrono::steady_clock::now();
       try {
@@ -116,6 +121,7 @@ private:
   MechanismTables mt_;
   ThermoTables tt_;
   std::unique_ptr<RoswLinearAlgebra> la_;
+  bool frozen_jacobian_ = false;
 };
 
 // Median (upper, for an even count) and maximum of a list; T{} if empty.

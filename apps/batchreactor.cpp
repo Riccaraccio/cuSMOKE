@@ -41,7 +41,12 @@
 // IgnitionDelayTimes_Analyzer, as OpenSMOKE++'s BatchReactor does after each of
 // its solver's steps. Refreshing rho and cp per interval is a first-order
 // splitting of the constant-pressure reactor; --dT-max sets its error (the
-// convergence study is in docs/batchreactor.md).
+// convergence study is in docs/batchreactor.md). With --properties variable
+// rho and cp are those of the state at every RHS call (the exact
+// constant-pressure reactor, the sandbox's VARPROP): no splitting, and
+// --dT-max only sets how often the analyzer and the profiles see the state.
+// Twin engine only: rho / w cannot carry w when rho is not an input (the GPU
+// engine would need a per-state time scale in rosw_batch).
 //
 // Options:
 //   --input FILE        the input dictionary file (required)
@@ -60,6 +65,8 @@
 //   --jacobian-age A    option C's Jacobian reuse (default 20)
 //   --lanes L           option C's lanes per state (default 0: auto)
 //   --threads N         host threads (properties, the twin; default 1)
+//   --properties P      frozen (default: per interval, as above) or variable
+//                       (per RHS call; --engine twin only)
 //
 // Exit status: 0, or 1 if a case failed or --engine both disagreed.
 #include "LuScheduleView.cuh"
@@ -255,7 +262,8 @@ private:
 // ReactorProblem, finite-difference J), over the physical w.
 class TwinEngine {
 public:
-  TwinEngine(RoswTwin& twin, const RoswBatchOptions& o, int nv) : atol_(nv, o.atol_Y) {
+  TwinEngine(RoswTwin& twin, const RoswBatchOptions& o, int nv)
+      : atol_(nv, o.atol_Y), variable_(o.variable_properties) {
     atol_[nv - 1] = o.atol_T;
     ro_.rtol = o.rtol;
     ro_.atol = atol_.data();
@@ -282,6 +290,7 @@ public:
 #endif
       ReactorProblem& p = *problems_[j];
       p.set_state(P[i], rho[i], cp[i]);
+      p.set_properties(variable_);
       const RoswStats st = rosw_integrate(p, 0., w[i], &y[static_cast<std::size_t>(i) * nv], ro_);
       a.ok[i] = st.status == RoswStatus::Success;
       a.steps[i] = static_cast<int>(st.steps);
@@ -298,6 +307,7 @@ public:
 
 private:
   std::vector<double> atol_;
+  bool variable_;
   RoswOptions ro_;
   std::vector<std::unique_ptr<ReactorProblem>> problems_;
 };
@@ -305,7 +315,7 @@ private:
 struct Options {
   std::string input, dictionary = "BatchReactor", output, engine = "gpu";
   double tol = 1e-3, dT_max = 5., dt_first = 1e-6, dt_max = 0.01, atol_T = -1.;
-  bool profiles = false;
+  bool profiles = false, variable = false;
   int jacobian_age = 20, lanes = 0, threads = 1;
 };
 
@@ -342,13 +352,19 @@ Options parse(int argc, char** argv) {
       o.lanes = std::stoi(v);
     else if (a == "--threads")
       o.threads = std::stoi(v);
-    else
+    else if (a == "--properties") {
+      if (v != "frozen" && v != "variable")
+        throw std::invalid_argument("--properties is frozen or variable");
+      o.variable = v == "variable";
+    } else
       throw std::invalid_argument("unknown option " + a);
   }
   if (o.input.empty())
     throw std::invalid_argument("--input is required");
   if (o.engine != "gpu" && o.engine != "twin" && o.engine != "both")
     throw std::invalid_argument("--engine is gpu, twin or both");
+  if (o.variable && o.engine != "twin")
+    throw std::invalid_argument("--properties variable needs --engine twin (the header)");
   if (!(o.dT_max > 0.) || !(o.dt_first > 0.) || !(o.dt_max >= o.dt_first) || o.dt_max > 1.)
     throw std::invalid_argument("need dT-max > 0 and 0 < dt-first <= dt-max <= 1");
   return o;
@@ -584,6 +600,7 @@ int main(int argc, char** argv) {
     ro.atol_T = o.atol_T > 0. ? o.atol_T : ode.absolute_tolerance();
     ro.jacobian_age = o.jacobian_age;
     ro.lanes_per_state = o.lanes;
+    ro.variable_properties = o.variable;
 
     // Parametric analysis: (T0, P) per point.
     std::vector<std::pair<double, double>> points;
@@ -672,10 +689,11 @@ int main(int argc, char** argv) {
       return cs;
     };
     std::printf("  %zu cases (%zu phi x %zu (P, T0) points), %d species, t %g to %g s, rtol %g, atol_Y %g, "
-                "atol_T %g, Jacobian age %d, dT-max %g K\n",
+                "atol_T %g, Jacobian age %d, dT-max %g K, %s rho and cp\n",
                 phis.empty() ? points.size() : phis.size() * points.size(),
                 phis.empty() ? std::size_t(1) : phis.size(), points.size(), ns, t_start, t_end,
-                ro.rtol, ro.atol_Y, ro.atol_T, ro.jacobian_age, o.dT_max);
+                ro.rtol, ro.atol_Y, ro.atol_T, ro.jacobian_age, o.dT_max,
+                o.variable ? "variable" : "frozen");
 
     std::vector<Case> cases;
     std::vector<Case> twin_cases;

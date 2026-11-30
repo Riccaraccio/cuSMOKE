@@ -12,6 +12,9 @@
 //   dY_k/dt = MW_k wdot_k / rho,  dT/dt = Q / (rho cp)
 // with rho and cp per state, frozen inputs. The test gives the mixture values
 // of the clamped state (any positive values would do: f is linear in 1/rho).
+// Then the same states with variable rho and cp (batch_rhs with null rho and
+// cp, against reactor_rhs with `variable`: rho and cp of the bounded state at
+// the call, docs/layout.md, "Variable rho and cp").
 //
 // Errors are scaled by the gross rates (opensmoke_reference.h), carried
 // through the same factors: MW_k/rho for dY_k/dt, 1/(rho cp) for dT/dt.
@@ -157,6 +160,7 @@ int main(int argc, char** argv) {
   // Reference pass 1: clamp, OpenSMOKE++ rates, and the frozen rho and cp of
   // the clamped state. Pass 2 (below) compares, once the GPU has these inputs.
   std::vector<double> rho(n), cp(n), dy_ref(st.y.size()), dy_scale(st.y.size());
+  std::vector<double> dy_ref_v(st.y.size()), dy_scale_v(st.y.size());  // variable
   std::vector<double> yc(ns), wscale;
   Reference ref(ns, nr);
   RhsScratch scratch(ns);
@@ -184,37 +188,52 @@ int main(int argc, char** argv) {
     // From the unclamped state: reactor_rhs clamps on its own.
     reactor_rhs(thermodynamicsMap, kineticsMap, st.P[s], rho[s], cp[s], y, &dy_ref[s * nv],
                 scratch);
+
+    // Variable: the same rho (of the bounded state), cp divided by sum Y.
+    const double cp_v = thermodynamicsMap.cpMolar_Mixture_From_MoleFractions(ref.x.data())
+                        / thermodynamicsMap.MolecularWeight_From_MoleFractions(ref.x.data());
+    double* ev = &dy_scale_v[s * nv];
+    for (int k = 0; k < ns; ++k)
+      ev[k] = e[k];
+    ev[ns] = heat_release_scale(wscale, ref, T) / (rho[s] * cp_v);
+    reactor_rhs(thermodynamicsMap, kineticsMap, st.P[s], 0., 0., y, &dy_ref_v[s * nv], scratch,
+                true);
   }
   std::printf("reactor_rhs: ns = %d, nr = %d, %d states (%d with T clamped, %d with Y clamped)\n",
               ns, nr, n, clamped_T, clamped_Y);
 
-  const std::vector<double> dy = eval_reactor_rhs(mech.view(), thermo.view(), st.y, st.P, rho, cp);
-
-  double worst_Y = 0., worst_T = 0.;
-  FailureLog fY, fT;
-  for (int s = 0; s < n; ++s) {
-    for (std::size_t k = 0; k < nv; ++k) {
-      const std::size_t i = s * nv + k;
-      const double err = scaled_error(dy[i], dy_ref[i], dy_scale[i]);
-      if (k < static_cast<std::size_t>(ns)) {
-        worst_Y = std::max(worst_Y, err);
-        if (!(err <= tol))  // !(<=) also catches NaN
-          fY.report("dY/dt of ", s, st, thermodynamicsMap.NamesOfSpecies()[k].c_str(), dy[i],
-                    dy_ref[i], err);
-      } else {
-        worst_T = std::max(worst_T, err);
-        if (!(err <= tol))
-          fT.report("dT/dt", s, st, "", dy[i], dy_ref[i], err);
+  // Compares one GPU pass with its reference; returns the number of mismatches.
+  auto compare = [&](const char* label, const std::vector<double>& dy,
+                     const std::vector<double>& want, const std::vector<double>& scale) {
+    double worst_Y = 0., worst_T = 0.;
+    FailureLog fY, fT;
+    for (int s = 0; s < n; ++s) {
+      for (std::size_t k = 0; k < nv; ++k) {
+        const std::size_t i = s * nv + k;
+        const double err = scaled_error(dy[i], want[i], scale[i]);
+        if (k < static_cast<std::size_t>(ns)) {
+          worst_Y = std::max(worst_Y, err);
+          if (!(err <= tol))  // !(<=) also catches NaN
+            fY.report("dY/dt of ", s, st, thermodynamicsMap.NamesOfSpecies()[k].c_str(), dy[i],
+                      want[i], err);
+        } else {
+          worst_T = std::max(worst_T, err);
+          if (!(err <= tol))
+            fT.report("dT/dt", s, st, "", dy[i], want[i], err);
+        }
       }
     }
-  }
-  std::printf("reactor_rhs: max error dY/dt %.1e, dT/dt %.1e (target %.0e)\n", worst_Y, worst_T,
-              tol);
+    std::printf("reactor_rhs (%s rho and cp): max error dY/dt %.1e, dT/dt %.1e (target %.0e)\n",
+                label, worst_Y, worst_T, tol);
+    if (fY.count + fT.count > 0)
+      std::fprintf(stderr, "reactor_rhs: FAILED, %s rho and cp (%d dY/dt, %d dT/dt mismatches)\n",
+                   label, fY.count, fT.count);
+    return fY.count + fT.count;
+  };
 
-  if (fY.count + fT.count > 0) {
-    std::fprintf(stderr, "reactor_rhs: FAILED (%d dY/dt, %d dT/dt mismatches)\n", fY.count,
-                 fT.count);
-    return 1;
-  }
-  return 0;
+  const std::vector<double> dy = eval_reactor_rhs(mech.view(), thermo.view(), st.y, st.P, rho, cp);
+  const std::vector<double> dy_v = eval_reactor_rhs(mech.view(), thermo.view(), st.y, st.P, {}, {});
+  const int failed = compare("frozen", dy, dy_ref, dy_scale)
+                     + compare("variable", dy_v, dy_ref_v, dy_scale_v);
+  return failed > 0 ? 1 : 0;
 }

@@ -18,7 +18,10 @@ __global__ void batch_rhs_kernel(double t, int n, const double* y, double* dy, c
   const double* Yd = y + (std::size_t)(m.ns + 1) * s;
   double* dYd = dy + (std::size_t)(m.ns + 1) * s;
 
-  device_batch_reactor_rhs<MaxNs>(t, Yd, dYd, P[s], rho[s], cp[s], m, th, 1, 1);
+  if (rho == nullptr)  // variable rho and cp (batch_rhs checks cp is null too)
+    device_batch_reactor_rhs<MaxNs>(t, Yd, dYd, P[s], 0., 0., m, th, 1, 1, {}, true);
+  else
+    device_batch_reactor_rhs<MaxNs>(t, Yd, dYd, P[s], rho[s], cp[s], m, th, 1, 1);
 }
 
 // 2. Launcher for one MaxNs (Kinetics.cu: launch_rates).
@@ -36,6 +39,8 @@ void launch_rhs(double t, int n, const double* y, double* dy, const double* P, c
 void batch_rhs(double t, int n, const double* y, double* dy, const double* P, const double* rho,
                const double* cp, const MechanismView& m, const ThermoView& th,
                cudaStream_t stream) {
+  if ((rho == nullptr) != (cp == nullptr))
+    throw std::invalid_argument("batch_rhs: rho and cp must be both given or both null");
   if (n == 0)
     return;
 

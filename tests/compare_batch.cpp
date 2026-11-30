@@ -83,10 +83,15 @@ int main(int argc, char** argv) {
     }
     std::printf("compare_batch: %s, batch %s, %d states, ns = %d, dt = %g s\n",
                 ref.mechanism.c_str(), ref.batch.c_str(), ref.n, ref.ns, ref.dt);
-    std::printf("  reference: %s (rtol %.1e, atol_Y %.1e, atol_T %.1e)\n", ref.integrator.c_str(),
-                ref.tol.rtol, ref.tol.atol_Y, ref.tol.atol_T);
-    std::printf("  result:    %s (rtol %.1e, atol_Y %.1e, atol_T %.1e)\n", res.integrator.c_str(),
-                res.tol.rtol, res.tol.atol_Y, res.tol.atol_T);
+    std::printf("  reference: %s (rtol %.1e, atol_Y %.1e, atol_T %.1e, %s rho and cp)\n",
+                ref.integrator.c_str(), ref.tol.rtol, ref.tol.atol_Y, ref.tol.atol_T,
+                properties_name(ref.variable_properties));
+    std::printf("  result:    %s (rtol %.1e, atol_Y %.1e, atol_T %.1e, %s rho and cp)\n",
+                res.integrator.c_str(), res.tol.rtol, res.tol.atol_Y, res.tol.atol_T,
+                properties_name(res.variable_properties));
+    if (ref.variable_properties != res.variable_properties)
+      std::printf("  note: the two files integrate different physics (frozen against variable "
+                  "rho and cp)\n");
 
     auto steps = [](const BatchDataset& d) {
       std::vector<std::int64_t> s = d.steps;

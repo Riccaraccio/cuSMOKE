@@ -98,6 +98,7 @@ int main(int argc, char** argv) {
     Thermo thermo(thermo_tables_from_opensmoke(ptree));
 
     const BatchDataset ref = read_dataset(argv[2]);
+    require_properties(ref, false, argv[2]);  // option A freezes rho and cp
     if (ref.ns != static_cast<int>(thermodynamicsMap.NumberOfSpecies())
         || ref.species != thermodynamicsMap.NamesOfSpecies())
       throw std::runtime_error(std::string(argv[2]) + ": species differ from the mechanism's");

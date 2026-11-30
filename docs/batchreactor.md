@@ -63,6 +63,16 @@ After each interval the state goes to OpenSMOKE++'s `IgnitionDelayTimes_Analyzer
 
 Refreshing `rho` and `cp` once per interval is a first-order splitting of the constant-pressure reactor, and `--dT-max` sets its error. It matters where heat is released gradually through the induction period, so that `rho` changes within the intervals. On the GRI map, the T0 + 400 K delays are later than OpenSMOKE++'s by 0.13% (median) at 5 K and by 0.03% at 1 K. On H2/CO, which releases almost no heat before ignition, 5 K and 1 K differ by only 0.05% (below). The default of 5 K takes a quarter of the rounds of 1 K and about half the time (the GRI map: 504 rounds and 17.4 s against 1997 and 31.2 s).
 
+**Variable `rho` and `cp`** (`--properties variable`, 2026-11-30, `--engine twin` only): `rho` and `cp` of the state at every RHS call (`docs/layout.md`, "Variable rho and cp"), the exact constant-pressure reactor, so there is no splitting and `--dT-max` only sets where the analyzer and the profiles see the state. The GPU engine cannot run it: `rho / w` carries `w` only while `rho` is an input. It would need a per-state time scale (or interval length) in `rosw_batch`, although `rosw_batch` itself has the variable mode since 2026-11-30. On the GRI map ("The GRI map" below: 117 reactors, the same input, OpenSMOKE++'s results of that run; laptop, 4 threads), `|cuSMOKE / OpenSMOKE++ - 1|`:
+
+| | T0 + 400 K median | largest | OH slope median | rounds | twin integrator time |
+|---|---|---|---|---|---|
+| frozen per interval, 5 K (GPU, as published) | 1.26e-3 | 1.65e-3 | 1.28e-3 | 504 | (GPU 17.4 s in all) |
+| variable, 5 K | 4.1e-7 | 3.0e-6 | 1.8e-5 | 504 | 32.2 s |
+| variable, 20 K | 8.0e-6 | 4.3e-5 | 5.6e-5 | 228 | 49.7 s |
+
+The splitting error was the whole residual: with variable properties the delays agree to 4e-7, well below the analyzer's sampling. At 20 K what is left (8e-6) is the analyzer reading the state at coarser output points. The 20 K run takes more integrator steps (344,251 against 262,890), since every interval restarts the step size. The twin's timings use a finite-difference J and are not a speed comparison. Data in `bench/results/ignition_map_laptop_variable{,_dT20}/` (git-ignored).
+
 **The time of the largest T** (`tau_T(max)`) is written but should not be used, and `--engine both` leaves it out of its comparison. At constant pressure T creeps up toward equilibrium after ignition, so where its maximum falls is rounding noise. Across tools it differed by up to 110% on H2/CO, and that holds for OpenSMOKE++ as much as for cuSMOKE.
 
 ## Checks

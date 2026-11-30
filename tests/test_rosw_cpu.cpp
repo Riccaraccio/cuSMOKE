@@ -22,6 +22,13 @@
 //                  counts (default 1)
 //   --out FILE     write the end states as a dataset (for compare_batch)
 //   --verbose 1    one line per state
+//   --frozen-jacobian 1   with a variable-property reference: every J by the
+//                  frozen-property formulas at the rho and cp of its state
+//                  (ReactorProblem::set_properties), the J of a kernel that
+//                  does not differentiate rho and cp
+//
+// rho and cp are frozen or variable as the reference's (`properties` in its
+// header), for the twin and for serial CVODE.
 //
 // Exit codes: 0 passed, 1 failed (a state failed or the error is over --max),
 // 2 usage, 77 (ctest: skipped) while rosw_integrate returns NotImplemented.
@@ -51,7 +58,7 @@ struct Options {
   RoswJacobian jac = RoswJacobian::FixedMW;
   double max_units = 10.;
   int states = -1, threads = 1, jacobian_age = 1;
-  bool cvode = true, verbose = false;
+  bool cvode = true, verbose = false, frozen_jacobian = false;
 };
 
 bool parse(int argc, char** argv, Options& o) {
@@ -87,6 +94,8 @@ bool parse(int argc, char** argv, Options& o) {
       o.out = v;
     else if (a == "--verbose")
       o.verbose = (v == "1");
+    else if (a == "--frozen-jacobian")
+      o.frozen_jacobian = (v == "1");
     else
       return false;
   }
@@ -157,19 +166,23 @@ int main(int argc, char** argv) {
                  "usage: %s <kinetics-folder> <reference> [--rtol R] [--atol-Y A] [--atol-T A]\n"
                  "       [--jacobian fixedmw|dropped|full] [--jacobian-age K] [--max E]\n"
                  "       [--states N] [--threads T] [--cvode 0|1] [--out FILE] [--verbose 1]\n"
-                 "       (docs/rosenbrock.md)\n",
+                 "       [--frozen-jacobian 1]   (docs/rosenbrock.md)\n",
                  argv[0]);
     return 2;
   }
   try {
+    const BatchDataset ref = first_states(read_dataset(o.reference), o.states);
+    if (o.frozen_jacobian && !ref.variable_properties)
+      throw std::runtime_error("--frozen-jacobian 1 needs a variable-property reference");
     RoswTwin twin(o.folder, o.jac, o.threads);
+    twin.set_frozen_jacobian(o.frozen_jacobian);
     const RoswLinearAlgebra& la = twin.linear_algebra();
     std::vector<std::unique_ptr<CpuIntegrator>> cvode(twin.threads());
     if (o.cvode)
       for (int j = 0; j < twin.threads(); ++j)
-        cvode[j].reset(new CpuIntegrator(twin.thermo(j), twin.kinetics(j), o.tol, false));
+        cvode[j].reset(new CpuIntegrator(twin.thermo(j), twin.kinetics(j), o.tol, false,
+                                         ref.variable_properties));
 
-    const BatchDataset ref = first_states(read_dataset(o.reference), o.states);
     twin.check_species(ref, o.reference);
     const int ns = ref.ns;
     const std::size_t nv = ref.nv();
@@ -181,6 +194,8 @@ int main(int argc, char** argv) {
         rosw_jacobian_name(o.jac), 2 * nv, la.pattern.nnz(), la.lu.lu.nnz(), o.jacobian_age);
     std::printf("rosw_cpu: rtol %.1e, atol_Y %.1e, atol_T %.1e K; reference: %s at rtol %.1e\n",
                 o.tol.rtol, o.tol.atol_Y, o.tol.atol_T, ref.integrator.c_str(), ref.tol.rtol);
+    std::printf("rosw_cpu: %s rho and cp%s\n", properties_name(ref.variable_properties),
+                o.frozen_jacobian ? ", J by the frozen-property formulas" : "");
 
     std::vector<double> atol(nv, o.tol.atol_Y);
     atol[ns] = o.tol.atol_T;

@@ -11,7 +11,8 @@ struct ThermoView;
 
 // y[n * (ns+1)] state-major (y[s*(ns+1) + k], T last); P, rho, cp [n].
 // Returns dy in the same layout. Entries the kernel does not write come back
-// as NaN. n == 0 returns an empty vector without a launch.
+// as NaN. rho and cp empty: variable rho and cp (batch_rhs with null
+// pointers). n == 0 returns an empty vector without a launch.
 std::vector<double> eval_reactor_rhs(const MechanismView& m, const ThermoView& th,
                                      const std::vector<double>& y, const std::vector<double>& P,
                                      const std::vector<double>& rho, const std::vector<double>& cp);

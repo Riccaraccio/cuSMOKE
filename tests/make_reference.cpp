@@ -63,6 +63,12 @@
 //   --unconstrained 1     reference without CVODE's Y_k >= 0 constraint (the
 //                  setup of the GPU integrators, for step counts; its Y_k
 //                  can go negative and drift, docs/reference.md)
+//   --properties frozen|variable   rho and cp of the reference integration:
+//                  frozen at the initial state (default), or the state's at
+//                  every RHS call (the sandbox's VARPROP). The initial states
+//                  are the same either way (the ignition trajectories that
+//                  pick them always refresh rho and cp per chunk), so the two
+//                  datasets of one seed compare with compare_batch.
 //
 // Host-only translation unit: OpenSMOKE++ may be included in only one per
 // executable (CLAUDE.md).
@@ -91,7 +97,7 @@ struct Options {
   std::string meta = "auto", end = "auto", run_out;  // --cells only
   bool P_given = false, n_given = false;
   int n = 200, threads = 1, max_trajectories = 32;
-  bool unconstrained = false, shuffle = false;
+  bool unconstrained = false, shuffle = false, variable = false;
   double dt = 1e-5, P = P_atm;
   double phi = 1., T_min = 1000., T_max = 1600.;  // sweep
   Tolerances tol{1e-12, 1e-16, 1e-10};
@@ -158,6 +164,8 @@ bool parse(int argc, char** argv, Options& o) {
       o.T_max = std::atof(v.c_str());
     else if (a == "--shuffle")
       o.shuffle = (v == "1");
+    else if (a == "--properties" && (v == "frozen" || v == "variable"))
+      o.variable = (v == "variable");
     else
       return false;
   }
@@ -595,7 +603,8 @@ int main(int argc, char** argv) {
                  "       %s <kinetics-folder> --from <dataset> <out-file> [options]\n"
                  "       %s <kinetics-folder> --cells <cells.bin> <out-file> --dt S [options]\n"
                  "options: --n N --dt S --rtol R --atol-Y A --atol-T A --fuel NAME --seed S\n"
-                 "         --P PA --threads T --max-trajectories M   (docs/reference.md)\n",
+                 "         --P PA --threads T --max-trajectories M --properties frozen|variable\n"
+                 "         (docs/reference.md)\n",
                  argv[0], argv[0], argv[0]);
     return 2;
   }
@@ -612,7 +621,7 @@ int main(int argc, char** argv) {
       for (Worker& w : workers) {
         w.thermo.reset(new OpenSMOKE::ThermodynamicsMap_CHEMKIN(ptree, false));
         w.kin.reset(new OpenSMOKE::KineticsMap_CHEMKIN(*w.thermo, ptree, false));
-        w.integ.reset(new CpuIntegrator(*w.thermo, *w.kin, o.tol, !o.unconstrained));
+        w.integ.reset(new CpuIntegrator(*w.thermo, *w.kin, o.tol, !o.unconstrained, o.variable));
         w.sample.reset(new CpuIntegrator(*w.thermo, *w.kin, sampling_tol));
       }
     }
@@ -679,8 +688,10 @@ int main(int argc, char** argv) {
 
     // Reference integration, one state per task.
     d.tol = o.tol;
+    d.variable_properties = o.variable;
     d.integrator = std::string("CVODE " SUNDIALS_VERSION " BDF, dense DQ Jacobian, serial CPU")
-                   + (o.unconstrained ? "" : ", Y >= 0 constraint");
+                   + (o.unconstrained ? "" : ", Y >= 0 constraint")
+                   + (o.variable ? ", variable rho and cp" : "");
     const std::size_t nv = d.nv();
     std::vector<double> rhs_evals(d.n);
     parallel_for(workers, d.n, [&](Worker& w, int s) {

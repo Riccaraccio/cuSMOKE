@@ -71,6 +71,50 @@ same (the extra `c_tot` terms cancel through `dc/dY`), but the FixedMW
 approximation is not, and `test_jacobian` will report it. `test_jacobian`
 expects `eff - 1`.
 
+## Variable rho and cp
+
+With `rho` and `cp` evaluated from the state at every call (the sandbox's
+`VARPROP`, `docs/layout.md`, "Variable rho and cp"), FixedMW also holds
+`MW_mix` in `rho = P MW_mix / (R T)`, so `1/rho` moves with `T` only, and
+`cp = sum_k Y_k cp_k / sum_k Y_k` with `T` and `Y`. On top of the frozen
+FixedMW Jacobian above, with `f_T = (Q + Q_rad) / (rho cp)`:
+
+```
+d f_k / dT   +=  f_k / T                                    species rows, T column
+d f_T / dT   +=  f_T (1/T - cp' / cp),   cp' = sum_k Y_k dcp_k/dT / sum_k Y_k
+d f_T / dY_m +=  -f_T (cp_m - cp) / (cp sum_k Y_k)          T row, every species
+```
+
+The third line reaches every species, including those in no reaction (the T
+row of `jacobian_pattern` has only species that are in some row), so an exact
+variable-property J needs a dense T row; within the present pattern those
+entries would be dropped. The terms through `MW_mix` (the sandbox's
+`f_i MW/MW_j` and `f_T MW/MW_j`) are rank one and dropped with the rest of
+FixedMW's.
+
+**Whether a kernel needs them.** Option C is a W-method: an approximate J
+costs steps, not accuracy. `test_rosw_cpu --frozen-jacobian 1` gives the CPU
+twin the J of the frozen formulas evaluated at the state's own `rho` and `cp`
+(what a device kernel gets that only adds `rho` and `cp` to the RHS and
+calls its present Jacobian with them), against the finite-difference J of
+the variable-property RHS. On the variable-property reference batches (200
+states, rtol 1e-7, Jacobian age 1, laptop, 2026-11-30):
+
+| Batch | steps median/max, frozen physics | variable, exact J | variable, frozen-formula J | largest error (units), the three |
+|---|---|---|---|---|
+| H2/CO ignition | 704 / 1098 | 767 / 1123 | 767 / 1123 | 670, 721, 721 |
+| H2/CO burning | 146 / 401 | 147 / 427 | 148 / 431 | 2.3, 2.0, 2.1 |
+| GRI ignition | 93 / 895 | 102 / 954 | 101 / 952 | 55, 112, 92 |
+| GRI burning | 156 / 846 | 182 / 888 | 181 / 887 | 27, 46, 40 |
+
+The frozen-formula J costs nothing (steps within 1%). The extra steps of the
+variable physics (up to 17%, GRI burning) come from the problem, not the J:
+serial CVODE also takes 3-13% more steps on the variable-property reference
+than on the frozen one from the same states (median, `compare_batch`), whose
+trajectories end hotter (`docs/reference.md`, "Variable rho and cp"). So for
+option C the device Jacobian can stay as it is; option A (CVODE's Newton) is
+not measured.
+
 ## Pattern
 
 `jacobian_pattern(MechanismTables, ThirdBody)`, CSR, rows `f_k`, columns

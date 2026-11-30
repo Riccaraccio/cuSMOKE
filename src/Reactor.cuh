@@ -10,7 +10,10 @@
 //   y, dy       [n * (ns+1)]  state-major: y[s*(ns+1) + k] = Y_k for k < ns,
 //                             y[s*(ns+1) + ns] = T [K]; dy likewise (1/s, K/s)
 //   P, rho, cp  [n]           per state: Pa, kg/m^3, J/(kg K) (rho and cp frozen
-//                             over the step)
+//                             over the step). rho = cp = nullptr: variable rho
+//                             and cp, those of each state at this call
+//                             (ReactorDevice.cuh); one null alone throws
+//                             std::invalid_argument
 // No padding states: exactly n states, as in a CVODE vector. y is only read.
 // Launches on `stream` and returns without synchronizing; n == 0 launches
 // nothing.
