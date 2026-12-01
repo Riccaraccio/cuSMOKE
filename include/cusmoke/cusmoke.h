@@ -48,7 +48,7 @@ extern "C" {
 #endif
 
 /* Bumped when a declaration below changes. */
-#define CUSMOKE_API_VERSION 1
+#define CUSMOKE_API_VERSION 2
 
 typedef struct cusmoke_s* cusmoke_t; /* opaque handle: one mechanism on one GPU */
 
@@ -165,6 +165,28 @@ CUSMOKE_API cusmoke_status cusmoke_mixture_properties(cusmoke_t handle, int n, c
 CUSMOKE_API cusmoke_status cusmoke_integrate(cusmoke_t handle, int n, double dt, double* y,
                                              const double* P, const double* rho, const double* cp,
                                              double* sources, int* status, cusmoke_stats* stats);
+
+/* Source terms of n states, without integrating (Phase 2: the chemistry of
+ * the premixed flame, docs/premixed-flame.md).
+ *   y        [n*(ns+1)] the states (the batch layout above)
+ *   P        [n] Pa
+ *   sources  [n*(ns+1)] out: MW_k wdot_k [kg/(m^3 s)] for k < ns and the heat
+ *            release Q [W/m^3] in slot ns, plus divq_rad with radiation:
+ *            those of cusmoke_integrate, at the states given
+ *   stats    out, or NULL: n and the timings: seconds (the call), seconds_host
+ *            (checks and staging), and the GPU's own times (CUDA events) of the
+ *            copies (seconds_transfer) and of the kernel (seconds_sources); the
+ *            rest of seconds is launch and synchronization latency
+ * The rates are those of the reactor's RHS: concentrations P/(R T) X_k, with X
+ * from Y as given (not clipped at 0 nor normalized: a flame's Newton
+ * iterates are rates at those exact values), except Y_k > 1 taken as 1 and T
+ * clamped to [200, 5000] K. Warp or thread per state as the options say.
+ * Every state must have a finite T > 0, a finite P > 0, finite Y_k and
+ * sum_k min(Y_k, 1)/MW_k > 0; otherwise CUSMOKE_ERROR_INVALID_ARGUMENT, naming
+ * the first bad state, and sources unchanged. */
+CUSMOKE_API cusmoke_status cusmoke_source_terms(cusmoke_t handle, int n, const double* y,
+                                                const double* P, double* sources,
+                                                cusmoke_stats* stats);
 
 #ifdef __cplusplus
 }

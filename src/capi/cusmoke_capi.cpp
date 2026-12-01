@@ -1,6 +1,7 @@
 // cuSMOKE C API (M4.3, include/cusmoke/cusmoke.h; docs/capi.md).
 //
-// Plumbing around option C: the mechanism is read once with OpenSMOKE++ and
+// Plumbing around option C (and, for cusmoke_source_terms, the reactor RHS
+// alone, Phase 2): the mechanism is read once with OpenSMOKE++ and
 // uploaded (Mechanism, Thermo, LuSchedule); each call packs the cells into
 // pinned host buffers, copies them to persistent device buffers and runs
 // rosw_batch_device with a persistent RoswWorkspace. Nothing is allocated
@@ -22,6 +23,8 @@
 #include "Reactor.cuh"
 #include "RoswBatch.h"
 #include "ThermoView.cuh"
+#include "WarpBatch.cuh"
+#include "WarpStateTables.cuh"
 #include "cuCommon.cuh"
 #include "opensmoke/MechanismFromOpenSMOKE.h"
 #include "opensmoke/RadiationFromOpenSMOKE.h"
@@ -168,6 +171,7 @@ struct cusmoke_s {
   std::unique_ptr<Mechanism> mech;
   std::unique_ptr<Thermo> thermo;
   std::unique_ptr<LuSchedule> sched;
+  std::unique_ptr<WarpBatch> warp;  // cusmoke_source_terms' kernels, made on first use
   RoswBatchOptions ro;
 
   // Per call: y and dy [cap (ns+1)], aux = P, rho, cp [3 cap], on the device
@@ -176,6 +180,27 @@ struct cusmoke_s {
   int cap = 0;
   Buffer<false> y_d, dy_d, aux_d;
   Buffer<true> y_h, aux_h;
+  // cusmoke_source_terms: rho = cp = 1 for every state, filled once per growth,
+  // and the events that time its copies and kernel
+  Buffer<false> ones_d;
+  int ones_n = 0;
+  cudaEvent_t ev[4] = {nullptr, nullptr, nullptr, nullptr};
+
+  ~cusmoke_s() {
+    for (cudaEvent_t& e : ev)
+      if (e)
+        cudaEventDestroy(e);
+  }
+
+  void reserve_ones(int n) {
+    if (n <= ones_n)
+      return;
+    ones_d.reserve(cap);
+    const std::vector<double> ones(cap, 1.);
+    cuda(cudaMemcpy(ones_d.data(), ones.data(), sizeof(double) * cap, cudaMemcpyHostToDevice),
+         "copy ones");
+    ones_n = cap;
+  }
   RoswWorkspace ws;
   RoswBatchStats st;
 
@@ -497,6 +522,102 @@ cusmoke_status cusmoke_integrate(cusmoke_t h, int n, double dt, double* y, const
       stats->seconds_sources = seconds_sources;
       stats->device_bytes =
           h->y_d.bytes() + h->dy_d.bytes() + h->aux_d.bytes() + h->ws.device_bytes();
+      stats->seconds = since(t_call);
+    }
+  });
+}
+
+cusmoke_status cusmoke_source_terms(cusmoke_t h, int n, const double* y, const double* P,
+                                    double* sources, cusmoke_stats* stats) {
+  if (stats)
+    std::memset(stats, 0, sizeof(*stats));
+  return guarded("cusmoke_source_terms", [&] {
+    const auto t_call = Clock::now();
+    if (!h || n < 0 || (n > 0 && (!y || !P || !sources)))
+      throw InvalidArgument("NULL handle or array, or n < 0");
+    if (n == 0) {
+      if (stats)
+        stats->seconds = since(t_call);
+      return;
+    }
+    DeviceScope scope(h->device);
+    h->reserve(n);
+    h->reserve_ones(n);
+    h->dy_d.reserve(h->cap * h->nv());
+    if (!h->ev[0])
+      for (cudaEvent_t& e : h->ev)
+        cuda(cudaEventCreate(&e), "cudaEventCreate");
+    if (h->ro.warp_per_state && !h->warp) {
+      const int lanes = h->ro.lanes_per_state ? h->ro.lanes_per_state
+                                              : warp_state::auto_lanes(h->nr);
+      h->warp.reset(new WarpBatch(h->mech->view(), h->thermo->view(), h->pattern,
+                                  h->sched->view(), lanes));
+    }
+    const std::size_t nv = h->nv();
+    const std::size_t ny = n * nv;
+
+    // Check the states and stage them, with P after them in the same pinned
+    // buffer (aux_h): rho = cp = 1 come from ones_d, so the reactor RHS returns
+    // MW_k wdot_k and Q themselves (the rates take their concentrations from
+    // P, T and Y only; rho and cp only divide, and a division by 1 is exact).
+    auto t = Clock::now();
+    double* Ph = h->aux_h.data();
+    for (int i = 0; i < n; ++i) {
+      const double* yi = y + i * nv;
+      h->check_cell(yi, P[i], i);
+      double inv_mw = 0.;
+      for (int k = 0; k < h->ns; ++k)
+        inv_mw += std::min(yi[k], 1.) / h->tt.MW[k];
+      if (!(inv_mw > 0.))
+        throw InvalidArgument("cell " + std::to_string(i) + ": sum_k Y_k/MW_k <= 0");
+      Ph[i] = P[i];
+    }
+    std::memcpy(h->y_h.data(), y, sizeof(double) * ny);
+    double seconds_host = since(t);
+
+    // Copies and kernel queued on the default stream, one synchronization:
+    // per call the latency of the copies is paid once, not per copy.
+    double* y_d = h->y_d.data();
+    double* P_d = h->aux_d.data();
+    double* dy_d = h->dy_d.data();
+    const double* one_d = h->ones_d.data();
+    cuda(cudaEventRecord(h->ev[0]), "cudaEventRecord");
+    cuda(cudaMemcpyAsync(y_d, h->y_h.data(), sizeof(double) * ny, cudaMemcpyHostToDevice),
+         "copy y");
+    cuda(cudaMemcpyAsync(P_d, Ph, sizeof(double) * n, cudaMemcpyHostToDevice), "copy P");
+    cuda(cudaEventRecord(h->ev[1]), "cudaEventRecord");
+    if (h->ro.warp_per_state) {
+      h->warp->rhs(0., n, y_d, dy_d, P_d, one_d, one_d, h->ro.radiation);
+      cuda(cudaGetLastError(), "WarpBatch::rhs");
+    } else {
+      batch_rhs(0., n, y_d, dy_d, P_d, one_d, one_d, h->mech->view(), h->thermo->view(),
+                h->ro.radiation);
+      cuda(cudaGetLastError(), "batch_rhs");
+    }
+    cuda(cudaEventRecord(h->ev[2]), "cudaEventRecord");
+    cuda(cudaMemcpyAsync(h->y_h.data(), dy_d, sizeof(double) * ny, cudaMemcpyDeviceToHost),
+         "copy sources");
+    cuda(cudaEventRecord(h->ev[3]), "cudaEventRecord");
+    cuda(cudaEventSynchronize(h->ev[3]), "source terms");
+    float ms_in = 0.f, ms_kernel = 0.f, ms_out = 0.f;
+    cuda(cudaEventElapsedTime(&ms_in, h->ev[0], h->ev[1]), "cudaEventElapsedTime");
+    cuda(cudaEventElapsedTime(&ms_kernel, h->ev[1], h->ev[2]), "cudaEventElapsedTime");
+    cuda(cudaEventElapsedTime(&ms_out, h->ev[2], h->ev[3]), "cudaEventElapsedTime");
+
+    t = Clock::now();
+    std::memcpy(sources, h->y_h.data(), sizeof(double) * ny);
+    seconds_host += since(t);
+
+    if (stats) {
+      stats->n = n;
+      stats->seconds_host = seconds_host;
+      // GPU-side times of the copies and the kernel (events); the rest of the
+      // wall clock of the device part is launch and synchronization latency
+      stats->seconds_transfer = 1e-3 * (ms_in + ms_out);
+      stats->seconds_sources = 1e-3 * ms_kernel;
+      stats->seconds_solve = 0.;
+      stats->device_bytes = h->y_d.bytes() + h->dy_d.bytes() + h->aux_d.bytes()
+                            + h->ones_d.bytes() + h->ws.device_bytes();
       stats->seconds = since(t_call);
     }
   });

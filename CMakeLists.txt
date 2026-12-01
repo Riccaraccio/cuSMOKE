@@ -305,6 +305,13 @@ if(CUSMOKE_WITH_OPENSMOKE)
   add_executable(test_capi_dataset tests/test_capi_dataset.cpp)
   target_link_libraries(test_capi_dataset PRIVATE cusmoke_c)
   target_include_directories(test_capi_dataset PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+  # Phase 2 test_capi_sources  cusmoke_source_terms (the flame's chemistry)
+  #      against OpenSMOKE++ on flame-like states, warp and thread kernels.
+  #      Links libcusmoke_c.so next to its own OpenSMOKE++, as the flame does
+  add_executable(test_capi_sources tests/test_capi_sources.cpp)
+  target_link_libraries(test_capi_sources PRIVATE cusmoke_c opensmoke)
+  target_include_directories(test_capi_sources PRIVATE ${PROJECT_SOURCE_DIR}/src
+                                                       ${PROJECT_SOURCE_DIR}/tests)
   add_executable(test_rosw_batch tests/test_rosw_batch.cpp)
   target_link_libraries(test_rosw_batch PRIVATE cusmoke_opensmoke)
   target_include_directories(test_rosw_batch PRIVATE ${PROJECT_SOURCE_DIR}/src
@@ -424,6 +431,7 @@ if(CUSMOKE_WITH_OPENSMOKE)
       add_test(NAME lu_${mech} COMMAND test_lu ${dir})
       add_test(NAME warp_batch_${mech} COMMAND test_warp_batch ${dir})
       add_test(NAME capi_${mech} COMMAND test_capi ${dir})
+      add_test(NAME capi_sources_${mech} COMMAND test_capi_sources ${dir})
       if(CUSMOKE_USE_SUNDIALS AND mech IN_LIST CUSMOKE_REFERENCE_MECHANISMS)
         foreach(batch cold ignition burning mixed)
           set(ref ${CMAKE_BINARY_DIR}/reference/${mech}_${batch}.bin)

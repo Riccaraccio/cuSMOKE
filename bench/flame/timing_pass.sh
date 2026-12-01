@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# One timing pass of the Phase 2 flames: for each mechanism, the hooked flame in
+# each configuration of RUNS, one run at a time (no other load: the timings are
+# wall clock).
+#
+#   [RUNS="cpu gpu-warp ..."] bench/flame/timing_pass.sh <flame-exe> <results-dir> [mechanism ...]
+#
+# Configurations (default RUNS="cpu gpu-warp gpu-thread"):
+#   cpu            CPU kinetics, plain finite-difference Jacobians (OpenSMOKE++ as is)
+#   gpu-warp       residual rates on the GPU, warp per point
+#   gpu-thread     residual rates on the GPU, thread per point
+#   split-cpu      split Jacobians (M2.4), chemistry blocks on the CPU, CPU residual
+#   split-gpu      split Jacobians, blocks and residual rates on the GPU (warp)
+#   split-gpujac   split Jacobians, blocks on the GPU (warp), residual rates on the CPU
+# Default mechanisms: hydrogen gri30 creck2003_c1c3_ht_114. Serial CPU
+# (OMP_NUM_THREADS=MKL_NUM_THREADS=1), as OpenSMOKE++'s flame is serial.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+exe=$1; results=$2; shift 2
+mechs=("$@")
+[[ ${#mechs[@]} -gt 0 ]] || mechs=(hydrogen gri30 creck2003_c1c3_ht_114)
+runs=(${RUNS:-cpu gpu-warp gpu-thread})
+
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+for m in "${mechs[@]}"; do
+  for r in "${runs[@]}"; do
+    case $r in
+      cpu)          extra=() ;;
+      gpu-warp)     extra=("@cuSMOKE true;") ;;
+      gpu-thread)   extra=("@cuSMOKE true;" "@cuSMOKEKernel thread;") ;;
+      split-cpu)    extra=("@SplitJacobian true;") ;;
+      split-gpu)    extra=("@SplitJacobian true;" "@cuSMOKE true;") ;;
+      split-gpujac) extra=("@SplitJacobian true;" "@cuSMOKE true;" "@cuSMOKEResidual false;") ;;
+      *) echo "unknown configuration $r" >&2; exit 2 ;;
+    esac
+    "$here/run_flame.sh" "$exe" "$here/$m" "$results" "$r" "${extra[@]}"
+  done
+done
