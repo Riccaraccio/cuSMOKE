@@ -29,7 +29,7 @@ rm -rf "$run"; mkdir -p "$run"
 kin=$(sed -n 's/^\s*@KineticsFolder\s\+\([^;]*\);.*/\1/p' "$case_dir/input.dic" | head -1)
 kin_abs=$(cd "$case_dir" && realpath "$kin")
 sed "s|^\(\s*@KineticsFolder\s\+\)[^;]*;|\1$kin_abs;|" "$case_dir/input.dic" > "$run/input.dic"
-for line in "${extra[@]}"; do
+for line in ${extra[@]+"${extra[@]}"}; do
   sed -i "0,/^\s*@Type\s/{/^\s*@Type\s/a\\	$line
 }" "$run/input.dic"
 done
@@ -41,7 +41,7 @@ cd "$run"
   echo "host:    $(hostname)"
   echo "cpu:     $(lscpu | sed -n 's/^Model name:\s*//p' | head -1)"
   echo "date:    $(date -Is)"
-  echo "extra:   ${extra[*]:-none}"
+  echo "extra:   ${extra[*]+"${extra[*]}"}"
   echo "threads: OMP_NUM_THREADS=${OMP_NUM_THREADS:-unset} MKL_NUM_THREADS=${MKL_NUM_THREADS:-unset}"
 } > run.info
 

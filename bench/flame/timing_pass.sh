@@ -33,6 +33,6 @@ for m in "${mechs[@]}"; do
       split-gpujac) extra=("@SplitJacobian true;" "@cuSMOKE true;" "@cuSMOKEResidual false;") ;;
       *) echo "unknown configuration $r" >&2; exit 2 ;;
     esac
-    "$here/run_flame.sh" "$exe" "$here/$m" "$results" "$r" "${extra[@]}"
+    "$here/run_flame.sh" "$exe" "$here/$m" "$results" "$r" ${extra[@]+"${extra[@]}"}
   done
 done
