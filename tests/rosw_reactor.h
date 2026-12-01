@@ -3,7 +3,8 @@
 // (rosw_problem.h), on the CPU twin of the GPU RHS (reactor_rhs,
 // opensmoke_reference.h), with rho and cp frozen over the interval as
 // batch_rhs, or those of the state at each call (set_properties, the
-// sandbox's VARPROP). docs/rosenbrock.md, "Reactor test".
+// sandbox's VARPROP), and with or without the optically thin radiation
+// (set_radiation). docs/rosenbrock.md, "Reactor test".
 //
 // The Jacobian is a central finite difference (fd_jacobian.h, 2n RHS
 // evaluations, not counted in RoswCounters::rhs), in one of three versions:
@@ -101,6 +102,15 @@ public:
     frozen_jacobian_ = variable && frozen_jacobian;
   }
 
+  // rad: the optically thin radiation in the RHS (not owned), or nullptr
+  // (off). The Jacobian leaves it out, as the GPU kernels' J does, unless
+  // in_jacobian: then J is the difference quotient of the RHS with radiation
+  // (docs/rosenbrock.md, "Radiation").
+  void set_radiation(CpuRadiation* rad, bool in_jacobian = false) {
+    rad_ = rad;
+    rad_jacobian_ = rad && in_jacobian;
+  }
+
   // Every entry of the Jacobians that follow is multiplied by 1 + rel u, u
   // uniform in [-1, 1] from `seed`: a J that differs from this one by rel, as
   // an analytic J differs from a difference quotient. rel = 0 (default): off.
@@ -112,18 +122,19 @@ public:
 
 protected:
   void eval_rhs(double, const double* y, double* f) override {
-    reactor_rhs(thermo_, kin_, P_, rho_, cp_, y, f, scratch_, variable_);
+    reactor_rhs(thermo_, kin_, P_, rho_, cp_, y, f, scratch_, variable_, rad_);
   }
 
   void eval_jacobian(double, const double* y, double* J) override {
     const Formulation form =
         (jac_ == RoswJacobian::Full) ? Formulation::Full : Formulation::FixedMW;
+    CpuRadiation* rad = rad_jacobian_ ? rad_ : nullptr;
     if (frozen_jacobian_) {
       double rho, cp;
       state_rho_cp(y, rho, cp);
-      fd_jacobian(thermo_, kin_, form, P_, rho, cp, y, dense_);
+      fd_jacobian(thermo_, kin_, form, P_, rho, cp, y, dense_, nullptr, nullptr, false, rad);
     } else {
-      fd_jacobian(thermo_, kin_, form, P_, rho_, cp_, y, dense_, nullptr, nullptr, variable_);
+      fd_jacobian(thermo_, kin_, form, P_, rho_, cp_, y, dense_, nullptr, nullptr, variable_, rad);
     }
     const SparsePattern& jp = pattern();
     const int n = jp.n;
@@ -157,6 +168,8 @@ private:
   OpenSMOKE::KineticsMap_CHEMKIN& kin_;
   RoswJacobian jac_;
   bool variable_ = false, frozen_jacobian_ = false;
+  CpuRadiation* rad_ = nullptr;
+  bool rad_jacobian_ = false;
   RhsScratch scratch_;
   std::vector<double> dense_;  // [n * n] fd_jacobian's output
   double P_ = 0., rho_ = 0., cp_ = 0.;

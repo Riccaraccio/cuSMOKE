@@ -281,6 +281,16 @@ What it shows:
    and the radicals that follow it (H, OH and O set the largest error of
    most cells). The frozen `rho` and `cp` cannot explain it: the gas changes
    by 0.07 K over a half (median).
+   **Confirmed 2026-11-30**: with the radiation in cuSMOKE's RHS
+   (`make_reference --cells ... --radiation 1123`, the case's `TG0`;
+   `docs/rosenbrock.md`, "Radiation"), half 134064-1 replays with
+   `T_run - T_replay` of -0.0000 K (median of the 4367 cells above 1500 K;
+   5th-95th percentile -0.014 to +0.002 K) instead of -0.300 K, and the
+   replay's error against the run falls from median 15.0 / p99 105 to
+   3.2 / 80 tolerance units (max unchanged, 5.9e5: the run's negative
+   `Y_k`, point 2). Adding `--properties variable` (the sandbox's `VARPROP`)
+   changes this little: median 3.25, p99 93, -0.0002 K; this dump alone does
+   not show whether the run had `VARPROP`.
 2. **Negative mass fractions in the run.** The run's solver (OpenSMOKE++,
    no `Y >= 0` constraint) leaves negative `Y_k` that its right-hand side,
    which reads them as 0, cannot bring back (the M3.2 finding, now in the
@@ -312,11 +322,10 @@ the run, not a target to reproduce.
 - P = 101325 Pa for every cell in the replays above. Since 2026-11-16
   `make_reference --cells` reads each cell's P (`Pref + p`) from the
   `.meta` file (`docs/reference.md`, "Cells of a Basilisk run").
-- cuSMOKE's physics: `rho` and `cp` frozen over the call, no radiation,
-  `Y_k` not clamped below 0. The sandbox's reactor under `VARPROP`
-  recomputes `rho` and `cp` at each evaluation and adds the optically thin
-  radiation (M3.1, "still to match"). The comparison of the end states
-  ("End states against the run") puts the difference mostly on the
-  radiation.
+- cuSMOKE's physics in the replays above: `rho` and `cp` frozen over the
+  call, no radiation, `Y_k` not clamped below 0. Since 2026-11-30 cuSMOKE
+  has both of the sandbox's terms (`--properties variable`, `--radiation`;
+  option C and the C API too), and with the radiation the replay matches
+  the run's temperature (point 1 above).
 - GPU times include allocation and the host-device copies on every call;
   the persistent buffers of the C API (M4.3) would remove the allocation.

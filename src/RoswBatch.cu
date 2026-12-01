@@ -151,8 +151,8 @@ __constant__ double SAFETY = 0.9, FAC_MIN = 0.2, FAC_MAX = 5., FAC_FAIL = 0.25;
 template <int MaxNs>
 __device__ int rosw_step_device(MechanismView m, ThermoView th, LuScheduleView lu,
                                 double* __restrict__ a, const double P, const double rho,
-                                const double cp, const bool variable, const int n,
-                                const int nstates, const double* f0,
+                                const double cp, const bool variable, const Radiation& rad,
+                                const int n, const int nstates, const double* f0,
                                 double* rhs, double* u, const std::size_t us, double t,
                                 const double* y, double h, double* y_new, double* err) {
   namespace rw = ros34pw2_device;
@@ -166,7 +166,7 @@ __device__ int rosw_step_device(MechanismView m, ThermoView th, LuScheduleView l
           Yj += rw::a[i * 4 + k] * u[(k * n + j) * us];
         y_new[j] = Yj;
       }
-      device_batch_reactor_rhs<MaxNs>(t, y_new, rhs, P, rho, cp, m, th, 1, 1, {}, variable);
+      device_batch_reactor_rhs<MaxNs>(t, y_new, rhs, P, rho, cp, m, th, 1, 1, rad, variable);
     }
 
     for (int j = 0; j < n; ++j) {
@@ -195,8 +195,9 @@ __device__ int rosw_step_device(MechanismView m, ThermoView th, LuScheduleView l
 
 template <int MaxNs>
 __global__ void rosw_integrate_kernel(const MechanismView m, const ThermoView th, const int n,
-                                      const double t0, const double t1, double* y,
-                                      const RoswBatchOptions o, RoswBatchDeviceStats* status,
+                                      const double t0, const double t1_batch, const double* t1v,
+                                      double* y, const RoswBatchOptions o,
+                                      RoswBatchDeviceStats* status,
                                       const double* Pv, const double* rhov, const double* cpv,
                                       const int* ptr, const int* idx, double* J,
                                       const LuScheduleView lu, double* __restrict__ a,
@@ -204,6 +205,7 @@ __global__ void rosw_integrate_kernel(const MechanismView m, const ThermoView th
   const int s = blockIdx.x * blockDim.x + threadIdx.x;
   if (s >= n)
     return;
+  const double t1 = t1v ? t1v[s] : t1_batch;  // the state's own end time, if given
 
   RoswBatchDeviceStats stats = {rosw_success, 0, 0, 0};
   const double span = t1 - t0;
@@ -223,9 +225,11 @@ __global__ void rosw_integrate_kernel(const MechanismView m, const ThermoView th
   // Variable rho and cp (docs/layout.md): the RHS evaluates its own, J takes
   // those of the state where it is evaluated (docs/jacobian.md).
   const bool variable = o.variable_properties;
+  // Radiation (RoswBatchOptions::radiation) in every RHS call; not in J.
+  const Radiation& rad = o.radiation;
 
   double f0[MaxNs + 1];
-  device_batch_reactor_rhs<MaxNs>(t, ys, f0, P, rho, cp, m, th, 1, 1, {}, variable);
+  device_batch_reactor_rhs<MaxNs>(t, ys, f0, P, rho, cp, m, th, 1, 1, rad, variable);
   double h = (o.h0 > 0) ? o.h0 : rosw_initial_step_device(ns + 1, ys, f0, span, o);
   h = std::fmin(h, h_max);
   // Jacobian reuse (jacobian_age > 1; with 1 none of this ever triggers):
@@ -272,8 +276,8 @@ __global__ void rosw_integrate_kernel(const MechanismView m, const ThermoView th
 
     stats.status = rosw_singular_matrix;
     if (factor_device(Js, ros34pw2_device::GAMMA * hs, lu, n, n, a + s))
-      stats.status = rosw_step_device<MaxNs>(m, th, lu, a + s, P, rho, cp, variable, ns + 1, n, f0,
-                                             rhs, u, n, t, ys, hs, y_new, err);
+      stats.status = rosw_step_device<MaxNs>(m, th, lu, a + s, P, rho, cp, variable, rad, ns + 1,
+                                             n, f0, rhs, u, n, t, ys, hs, y_new, err);
     const double E =
         (stats.status == rosw_success) ? rosw_norm_device(ns + 1, err, ys, y_new, o) : INFINITY;
 
@@ -289,7 +293,7 @@ __global__ void rosw_integrate_kernel(const MechanismView m, const ThermoView th
       if (stale)
         backoff /= 2;
       if (t < t1)
-        device_batch_reactor_rhs<MaxNs>(t, ys, f0, P, rho, cp, m, th, 1, 1, {}, variable);
+        device_batch_reactor_rhs<MaxNs>(t, ys, f0, P, rho, cp, m, th, 1, 1, rad, variable);
       const double fac = (E > 0.) ? ros34pw2_device::SAFETY * rcbrt(E) : ros34pw2_device::FAC_MAX;
       h = hs * clmp(fac, ros34pw2_device::FAC_MIN, grow ? ros34pw2_device::FAC_MAX : 1.);
       grow = true;
@@ -321,14 +325,15 @@ __global__ void rosw_integrate_kernel(const MechanismView m, const ThermoView th
 }
 
 template <int MaxNs>
-void launch_rosw_batch(MechanismView m, ThermoView th, int n, double t0, double t1, double* y,
+void launch_rosw_batch(MechanismView m, ThermoView th, int n, double t0, double t1,
+                       const double* t1v, double* y,
                        RoswBatchOptions o, RoswBatchDeviceStats* status, const double* P,
                        const double* rho, const double* cp, const int* ptr, const int* idx,
                        double* J, LuScheduleView lu, double* a, double* u) {
   const int block = block_size_for(rosw_integrate_kernel<MaxNs>, n);
   const int grid = (n + block - 1) / block;
   rosw_integrate_kernel<MaxNs>
-      <<<grid, block>>>(m, th, n, t0, t1, y, o, status, P, rho, cp, ptr, idx, J, lu, a, u);
+      <<<grid, block>>>(m, th, n, t0, t1, t1v, y, o, status, P, rho, cp, ptr, idx, J, lu, a, u);
   CUDA_CHECK(cudaGetLastError());
 }
 
@@ -378,8 +383,8 @@ template <int G>
 __device__ inline int rosw_step_warp(const MechanismView& m, const ThermoView& th,
                                      const LuScheduleView& lu, const ws::WarpTables& tb,
                                      const double P, const double rho, const double cp,
-                                     const bool variable, const double* y, const double h,
-                                     const WarpScratch& sc,
+                                     const bool variable, const Radiation& rad, const double* y,
+                                     const double h, const WarpScratch& sc,
                                      const ws::Lanes<G>& ln) {
   namespace rw = ros34pw2_device;
   const int nv = m.ns + 1;
@@ -394,7 +399,7 @@ __device__ inline int rosw_step_warp(const MechanismView& m, const ThermoView& t
         sc.Y[j] = Yj;
       }
       ln.sync();
-      ws::warp_reactor_rhs(sc.Y, sc.f, P, rho, cp, m, th, tb, sc.c, sc.g, sc.q, ln, {}, variable);
+      ws::warp_reactor_rhs(sc.Y, sc.f, P, rho, cp, m, th, tb, sc.c, sc.g, sc.q, ln, rad, variable);
     }
     for (int j = ln.lane; j < nv; j += G) {
       double r = h * rw::GAMMA * f[j];
@@ -436,9 +441,10 @@ __device__ inline RoswBatchDeviceStats rosw_integrate_warp(
   const double h_max = (o.h_max > 0.) ? fmin(o.h_max, span) : span;
   const int jacobian_age = o.jacobian_age;
   const bool variable = o.variable_properties;
+  const Radiation& rad = o.radiation;  // in every RHS call; not in J
 
   double t = t0;
-  ws::warp_reactor_rhs(ys, sc.f0, P, rho, cp, m, th, tb, sc.c, sc.g, sc.q, ln, {}, variable);
+  ws::warp_reactor_rhs(ys, sc.f0, P, rho, cp, m, th, tb, sc.c, sc.g, sc.q, ln, rad, variable);
   double h = o.h0;
   if (!(h > 0.)) {
     const double d0 = warp_norm(nv, ys, ys, ys, o, ln);
@@ -475,7 +481,7 @@ __device__ inline RoswBatchDeviceStats rosw_integrate_warp(
 
     int st = rosw_singular_matrix;
     if (ws::warp_factor_lu(lu, rw::GAMMA * hs, sc.J, sc.a, sc.pinv, sc.row, ln))
-      st = rosw_step_warp(m, th, lu, tb, P, rho, cp, variable, ys, hs, sc, ln);
+      st = rosw_step_warp(m, th, lu, tb, P, rho, cp, variable, rad, ys, hs, sc, ln);
     const double E = (st == rosw_success) ? warp_norm(nv, sc.err, ys, sc.Y, o, ln) : INFINITY;
 
     if (E <= 1.) {
@@ -491,7 +497,7 @@ __device__ inline RoswBatchDeviceStats rosw_integrate_warp(
       if (stale)
         backoff /= 2;
       if (t < t1)
-        ws::warp_reactor_rhs(ys, sc.f0, P, rho, cp, m, th, tb, sc.c, sc.g, sc.q, ln, {}, variable);
+        ws::warp_reactor_rhs(ys, sc.f0, P, rho, cp, m, th, tb, sc.c, sc.g, sc.q, ln, rad, variable);
       const double fac = (E > 0.) ? rw::SAFETY * rcbrt(E) : rw::FAC_MAX;
       h = hs * clmp(fac, rw::FAC_MIN, grow ? rw::FAC_MAX : 1.);
       grow = true;
@@ -522,7 +528,7 @@ __device__ inline RoswBatchDeviceStats rosw_integrate_warp(
 template <int G>
 __global__ void ROSW_WARP_LAUNCH_BOUNDS rosw_warp_kernel(
     const MechanismView m, const ThermoView th, const int n, const double t0, const double t1,
-    double* y, const RoswBatchOptions o, RoswBatchDeviceStats* status, const double* Pv,
+    const double* t1v, double* y, const RoswBatchOptions o, RoswBatchDeviceStats* status, const double* Pv,
     const double* rhov, const double* cpv, const int* ptr, const int* idx, const ws::WarpTables tb,
     const LuScheduleView lu, double* q, double* J, double* a, double* vec, int* next) {
   extern __shared__ double smem[];
@@ -557,7 +563,7 @@ __global__ void ROSW_WARP_LAUNCH_BOUNDS rosw_warp_kernel(
     if (s >= n)
       return;
     const RoswBatchDeviceStats st =
-        rosw_integrate_warp(m, th, lu, tb, ptr, idx, t0, t1, y + (std::size_t)nv * s, Pv[s],
+        rosw_integrate_warp(m, th, lu, tb, ptr, idx, t0, t1v ? t1v[s] : t1, y + (std::size_t)nv * s, Pv[s],
                             rhov[s], cpv[s], o, sc, ln);
     if (ln.lane == 0)
       status[s] = st;
@@ -697,7 +703,7 @@ static void run_rosw_warp(const MechanismView& m, const ThermoView& th,
                           const SparsePattern& pattern, const LuScheduleView& lu, int n, double dt,
                           double* y_d, const RoswBatchOptions& opt, RoswBatchDeviceStats* stats_d,
                           const double* P_d, const double* rho_d, const double* cp_d,
-                          RoswWorkspace::Impl& w) {
+                          const double* dt_d, RoswWorkspace::Impl& w) {
   const int nv = m.ns + 1;
   const WarpLaunch l = warp_launch<G>(m.ns, n);
   const std::size_t groups = (std::size_t)l.blocks * l.groups_per_block;
@@ -714,7 +720,8 @@ static void run_rosw_warp(const MechanismView& m, const ThermoView& th,
   CUDA_CHECK(cudaMemset(w.next.p, 0, sizeof(int)));
 
   rosw_warp_kernel<G><<<l.blocks, l.groups_per_block * G, l.shared_bytes>>>(
-      m, th, n, 0., dt, y_d, opt, stats_d, P_d, rho_d, cp_d, w.ptr.get<int>(), w.idx.get<int>(),
+      m, th, n, 0., dt, dt_d, y_d, opt, stats_d, P_d, rho_d, cp_d, w.ptr.get<int>(),
+      w.idx.get<int>(),
       tb, lu, w.q.get<double>(), w.J.get<double>(), w.a.get<double>(), w.vec.get<double>(),
       w.next.get<int>());
   CUDA_CHECK(cudaGetLastError());
@@ -723,7 +730,7 @@ static void run_rosw_warp(const MechanismView& m, const ThermoView& th,
 void rosw_batch_device(const MechanismView& m, const ThermoView& th, const SparsePattern& pattern,
                        const LuScheduleView& lu, int n, double dt, double* y_d, const double* P_d,
                        const double* rho_d, const double* cp_d, const RoswBatchOptions& opt,
-                       RoswWorkspace& workspace, RoswBatchStats& stats) {
+                       RoswWorkspace& workspace, RoswBatchStats& stats, const double* dt_d) {
   if (n < 0 || !(dt > 0.))
     throw std::invalid_argument("rosw_batch: n < 0 or dt <= 0");
   if (pattern.n != m.ns + 1 || lu.n != m.ns + 1 || lu.nnz_a != pattern.nnz())
@@ -732,6 +739,7 @@ void rosw_batch_device(const MechanismView& m, const ThermoView& th, const Spars
   if (!(opt.rtol > 0.) || !(opt.atol_Y > 0.) || !(opt.atol_T > 0.) || opt.max_steps < 1
       || opt.jacobian_age < 1)
     throw std::invalid_argument("rosw_batch: invalid options");
+  check_radiation(opt.radiation, m.ns, "rosw_batch");
 
   if (m.ns > 640 && !opt.warp_per_state)
     throw std::invalid_argument("rosw_batch: too many species for thread-per-state");
@@ -772,25 +780,25 @@ void rosw_batch_device(const MechanismView& m, const ThermoView& th, const Spars
   const int* idx_d = w.idx.get<int>();
 
   if (opt.warp_per_state && lanes == 8)
-    run_rosw_warp<8>(m, th, pattern, lu, n, dt, y_d, opt, stats_d, P_d, rho_d, cp_d, w);
+    run_rosw_warp<8>(m, th, pattern, lu, n, dt, y_d, opt, stats_d, P_d, rho_d, cp_d, dt_d, w);
   else if (opt.warp_per_state && lanes == 16)
-    run_rosw_warp<16>(m, th, pattern, lu, n, dt, y_d, opt, stats_d, P_d, rho_d, cp_d, w);
+    run_rosw_warp<16>(m, th, pattern, lu, n, dt, y_d, opt, stats_d, P_d, rho_d, cp_d, dt_d, w);
   else if (opt.warp_per_state)
-    run_rosw_warp<32>(m, th, pattern, lu, n, dt, y_d, opt, stats_d, P_d, rho_d, cp_d, w);
+    run_rosw_warp<32>(m, th, pattern, lu, n, dt, y_d, opt, stats_d, P_d, rho_d, cp_d, dt_d, w);
   else if (ns <= 32)
-    launch_rosw_batch<32>(m, th, n, 0., dt, y_d, opt, stats_d, P_d, rho_d, cp_d, ptr_d, idx_d, J_d,
+    launch_rosw_batch<32>(m, th, n, 0., dt, dt_d, y_d, opt, stats_d, P_d, rho_d, cp_d, ptr_d, idx_d, J_d,
                           lu, a_d, u_d);
   else if (ns <= 64)
-    launch_rosw_batch<64>(m, th, n, 0., dt, y_d, opt, stats_d, P_d, rho_d, cp_d, ptr_d, idx_d, J_d,
+    launch_rosw_batch<64>(m, th, n, 0., dt, dt_d, y_d, opt, stats_d, P_d, rho_d, cp_d, ptr_d, idx_d, J_d,
                           lu, a_d, u_d);
   else if (ns <= 128)
-    launch_rosw_batch<128>(m, th, n, 0., dt, y_d, opt, stats_d, P_d, rho_d, cp_d, ptr_d, idx_d, J_d,
+    launch_rosw_batch<128>(m, th, n, 0., dt, dt_d, y_d, opt, stats_d, P_d, rho_d, cp_d, ptr_d, idx_d, J_d,
                            lu, a_d, u_d);
   else if (ns <= 256)
-    launch_rosw_batch<256>(m, th, n, 0., dt, y_d, opt, stats_d, P_d, rho_d, cp_d, ptr_d, idx_d, J_d,
+    launch_rosw_batch<256>(m, th, n, 0., dt, dt_d, y_d, opt, stats_d, P_d, rho_d, cp_d, ptr_d, idx_d, J_d,
                            lu, a_d, u_d);
   else if (ns <= 640)
-    launch_rosw_batch<640>(m, th, n, 0., dt, y_d, opt, stats_d, P_d, rho_d, cp_d, ptr_d, idx_d, J_d,
+    launch_rosw_batch<640>(m, th, n, 0., dt, dt_d, y_d, opt, stats_d, P_d, rho_d, cp_d, ptr_d, idx_d, J_d,
                            lu, a_d, u_d);
   CUDA_CHECK(cudaDeviceSynchronize());
 
@@ -808,8 +816,13 @@ void rosw_batch_device(const MechanismView& m, const ThermoView& th, const Spars
 RoswBatchStats rosw_batch(const MechanismView& m, const ThermoView& th,
                           const SparsePattern& pattern, const LuScheduleView& lu, int n, double dt,
                           double* y, const double* P, const double* rho, const double* cp,
-                          const RoswBatchOptions& opt) {
+                          const RoswBatchOptions& opt, const double* dt_per_state) {
   RoswBatchStats stats;
+  if (dt_per_state)
+    for (int s = 0; s < n; ++s)
+      if (!(dt_per_state[s] > 0.) || !std::isfinite(dt_per_state[s]))
+        throw std::invalid_argument("rosw_batch: dt_per_state[" + std::to_string(s)
+                                    + "] = " + std::to_string(dt_per_state[s]));
   if (n <= 0) {  // n < 0 and dt are rejected by rosw_batch_device, with no allocation
     RoswWorkspace none;
     rosw_batch_device(m, th, pattern, lu, n, dt, nullptr, nullptr, nullptr, nullptr, opt, none,
@@ -819,16 +832,19 @@ RoswBatchStats rosw_batch(const MechanismView& m, const ThermoView& th,
   const std::size_t ny = (std::size_t)n * (m.ns + 1);
   DeviceBuffer y_d, aux_d;  // aux: P, rho, cp
   y_d.reserve(sizeof(double) * ny);
-  aux_d.reserve(sizeof(double) * 3 * n);
+  aux_d.reserve(sizeof(double) * 4 * n);  // P, rho, cp, dt per state
   double* P_d = aux_d.get<double>();
   CUDA_CHECK(cudaMemcpy(y_d.p, y, sizeof(double) * ny, cudaMemcpyHostToDevice));
   CUDA_CHECK(cudaMemcpy(P_d, P, sizeof(double) * n, cudaMemcpyHostToDevice));
   CUDA_CHECK(cudaMemcpy(P_d + n, rho, sizeof(double) * n, cudaMemcpyHostToDevice));
   CUDA_CHECK(cudaMemcpy(P_d + 2 * n, cp, sizeof(double) * n, cudaMemcpyHostToDevice));
+  if (dt_per_state)
+    CUDA_CHECK(
+        cudaMemcpy(P_d + 3 * n, dt_per_state, sizeof(double) * n, cudaMemcpyHostToDevice));
 
   RoswWorkspace w;
   rosw_batch_device(m, th, pattern, lu, n, dt, y_d.get<double>(), P_d, P_d + n, P_d + 2 * n, opt,
-                    w, stats);
+                    w, stats, dt_per_state ? P_d + 3 * n : nullptr);
   CUDA_CHECK(cudaMemcpy(y, y_d.p, sizeof(double) * ny, cudaMemcpyDeviceToHost));
   return stats;
 }

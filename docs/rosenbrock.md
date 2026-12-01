@@ -549,6 +549,62 @@ cells, Solid-gas-88) at the run's (rtol 1.19e-5, atol 1e-10):
   but for the footprint (163 to 132 registers, stack 13.4 to 9.3 KB per
   thread at MaxNs=128), not for time: 0.4% on Fatehi, 0.2% on burning.
 
+## Radiation (2026-11-30)
+
+Written at the user's request: the optically thin radiation of the sandbox's
+gas reactor (`radiation.h`, `opensmoke_optically_thin`, which reactors.h
+adds to the energy equation in every case built with OpenSMOKE++) in option
+C. `RoswBatchOptions::radiation` (a `Radiation`, `src/Radiation.h`) reaches
+every RHS call of both kernels; the device term is the user's
+(`device_batch_reactor_rhs`, `warp_reactor_rhs`, `kPlanckMix`). Off by
+default. The C API takes it as `cusmoke_options::radiation_T_env`
+(`docs/capi.md`).
+
+**The device term against OpenSMOKE++.** `test_reactor_rhs` compares
+`batch_rhs` with a `Radiation` against `reactor_rhs` with a `CpuRadiation`
+(`tests/opensmoke_reference.h`: OpenSMOKE++'s own
+`TransportPropertiesMap_CHEMKIN::kPlanckMix`, the sandbox's sigma 5.669e-8),
+`T_env` 300 K, on its 1000 random states: dT/dt within 1.3e-13 (H2/CO; 6e-14
+to 2.2e-13 on the other four mechanisms, frozen and variable rho and cp),
+the species rows bit for bit those without radiation, and dT/dt changed on
+62-93% of the states.
+
+**No radiation term in J.** The kernels' Jacobian leaves radiation out, and
+so does the twin's (`ReactorProblem::set_radiation`). What that costs, on the
+CPU twin: `test_rosw_cpu --radiation-jacobian 1` puts the term in J (the
+difference quotient of the RHS with radiation) on the radiation reference
+batches (200 states, `T_env` 300 K, rtol 1e-7, Jacobian age 1, laptop,
+2026-11-30). Every state takes the same accepted and rejected steps either
+way: H2/CO ignition 146,854 + 291, burning 30,852 + 399, GRI ignition 42,302
++ 257, burning 60,134 + 206 (accepted + rejected, over the batch), with the
+same largest errors (670, 2.3, 55, 27 tolerance units). Radiation is slow
+next to the chemistry: over the batches' `dt` of 1e-5 s it cools the end
+states by 0.016-0.052 K (median; at most 0.155 K) at end temperatures of
+1764-2772 K (median), so its eigenvalue is far from what limits the step.
+
+**The GPU against the twin.** ctest `rosw_batch_radiation_<batch>_<mech>`
+(warp) and `rosw_batch_radiation_thread_<batch>_<mech>`, ignition and
+burning, H2/CO and GRI, plus `rosw_batch_variable_radiation_burning_<mech>`
+(with variable rho and cp): both kernels take exactly the twin's accepted
+steps, attempts and Jacobians on every batch (laptop, Release). Largest
+errors against the reference: 671, 2.2, 46 and 14 tolerance units (H2/CO
+ignition, burning, GRI ignition, burning), 2.8 and 33 with variable rho and
+cp. The tests are sensitive to the term: the radiation reference and the one
+without, from the same initial states, are 155, 563, 702 and 904 tolerance
+units apart (median; max 1.4e3 to 2.0e4).
+
+**Cost when off.** With radiation now a runtime branch, the thread kernel
+uses 135 registers (was 132) and the warp kernel 144 bytes of stack (was
+136), no spills (sm_75, `cuobjdump --dump-resource-usage`).
+
+**On a real run.** Half 134064-1 of the Fatehi dump (`docs/snapshot.md`,
+"End states against the run") replayed with `make_reference --cells
+--radiation 1123` (the case's `TG0`) at the run's tolerances: the run's
+temperature against the replay's, median over the 4367 cells above 1500 K,
+goes from -0.300 K without radiation to -0.0000 K (5th-95th percentile
+-0.014 to +0.002 K), and the median error of the replay against the run from
+15.0 to 3.2 tolerance units (p99 105 to 80).
+
 ## Running
 
 ```bash

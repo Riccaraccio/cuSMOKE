@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <memory>
 #include <vector>
 
 // OpenSMOKE++'s values for one state, plus the gross rates the errors are scaled by.
@@ -94,8 +95,9 @@ inline double heat_release_scale(const std::vector<double>& wscale, const Refere
 // call, by the sandbox's OpenSMOKE++ calls (basilisk-sandbox src/reactors.h):
 //   rho = c_tot MW_mix,  MW_mix = 1 / sum_k Y_k / MW_k
 //   cp  = sum_k x_k Cp_k / sum_k x_k MW_k = sum_k Y_k cp_k / sum_k Y_k
-// (Y signed, not normalized). test_reactor_rhs checks the GPU against this
-// function, and make_reference integrates it.
+// (Y signed, not normalized). With a CpuRadiation (below), dT/dt also has the
+// optically thin radiation: (Q + divq_rad) / (rho cp). test_reactor_rhs checks
+// the GPU against this function, and make_reference integrates it.
 const double T_min = 200., T_max = 5000.;  // clamp of ReactorDevice.cuh
 
 struct RhsScratch {
@@ -103,11 +105,37 @@ struct RhsScratch {
   explicit RhsScratch(int ns) : yc(ns), x(ns), c(ns), wdot(ns) {}
 };
 
+// Optically thin radiation on the CPU, by OpenSMOKE++'s own kPlanckMix
+// (TransportPropertiesMap_CHEMKIN), as the sandbox computes it (radiation.h,
+// opensmoke_optically_thin, added to the energy equation by reactors.h):
+//   divq_rad = -4 sigma kP (T^4 - T_env^4)   [W/m^3]
+// at the clamped T, with the mole fractions of the bounded Y, sigma the
+// sandbox's STEFAN_BOLTZMANN. The GPU's kPlanckMix (src/Radiation.cuh) is a
+// port of the same function; test_reactor_rhs compares the two. One per
+// thread: the map keeps state.
+struct CpuRadiation {
+  static constexpr double sigma = 5.669e-8;  // W/(m^2 K^4), basilisk-sandbox radiation.h
+  std::unique_ptr<OpenSMOKE::TransportPropertiesMap_CHEMKIN> transport;
+  double T_env = 300.;  // K
+
+  CpuRadiation(boost::property_tree::ptree& ptree, double T_env_K)
+      : transport(new OpenSMOKE::TransportPropertiesMap_CHEMKIN(ptree)), T_env(T_env_K) {}
+
+  // divq_rad at T [K], P [Pa] and mole fractions x.
+  double divq(double T, double P, const double* x) {
+    transport->SetTemperature(T);
+    transport->SetPressure(P);
+    const double kP = transport->kPlanckMix(x);
+    return -4. * sigma * kP * (std::pow(T, 4.) - std::pow(T_env, 4.));
+  }
+};
+
 // y and dy: (Y_1 .. Y_ns, T), contiguous. y is only read. With `variable`,
-// rho and cp are ignored.
+// rho and cp are ignored. rad: radiation, or nullptr (off).
 inline void reactor_rhs(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
                         OpenSMOKE::KineticsMap_CHEMKIN& kin, double P, double rho, double cp,
-                        const double* y, double* dy, RhsScratch& w, bool variable = false) {
+                        const double* y, double* dy, RhsScratch& w, bool variable = false,
+                        CpuRadiation* rad = nullptr) {
   const std::size_t ns = thermo.NumberOfSpecies();
   const double T = std::clamp(y[ns], T_min, T_max);
   for (std::size_t k = 0; k < ns; ++k)
@@ -132,9 +160,11 @@ inline void reactor_rhs(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
          / thermo.MolecularWeight_From_MoleFractions(w.x.data());
   }
 
+  const double Qrad = rad ? rad->divq(T, P, w.x.data()) : 0.;
+
   for (std::size_t k = 0; k < ns; ++k)
     dy[k] = thermo.MW(k) * w.wdot[k] / rho;
-  dy[ns] = Q / (rho * cp);
+  dy[ns] = (Q + Qrad) / (rho * cp);
 }
 
 // Mixture density [kg/m^3] and mass-based cp [J/(kg K)] at (T, P, Y). Y must

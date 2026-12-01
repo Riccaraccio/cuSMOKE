@@ -293,9 +293,14 @@ int main(int argc, char** argv) {
     // J is the frozen-property one at the state's rho and cp: so is the twin's.
     o.rosw.variable_properties = ref.variable_properties;
     twin.set_frozen_jacobian(ref.variable_properties);
+    // With radiation, neither J has the radiation term (the twin's default).
+    if (ref.radiation_T_env > 0.)
+      o.rosw.radiation = radiation_from_names(ref.species, ref.radiation_T_env);
     const std::size_t nv = ref.nv();
-    std::printf("rosw_batch: %s, batch %s, %d states, ns = %d, dt = %g s\n", ref.mechanism.c_str(),
-                ref.batch.c_str(), ref.n, ref.ns, ref.dt);
+    std::printf("rosw_batch: %s, batch %s, %d states, ns = %d, dt = %g s; %s rho and cp, %s\n",
+                ref.mechanism.c_str(), ref.batch.c_str(), ref.n, ref.ns, ref.dt,
+                properties_name(ref.variable_properties),
+                radiation_name(ref.radiation_T_env).c_str());
     std::printf(
         "rosw_batch: nnz(J) %d, nnz(L+U) %d, jacobian age %d%s%s; rtol %.1e, atol_Y %.1e, "
         "atol_T %.1e K; reference: %s at rtol %.1e\n",

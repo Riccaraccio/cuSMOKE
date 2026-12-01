@@ -45,8 +45,8 @@
 // rho and cp are those of the state at every RHS call (the exact
 // constant-pressure reactor, the sandbox's VARPROP): no splitting, and
 // --dT-max only sets how often the analyzer and the profiles see the state.
-// Twin engine only: rho / w cannot carry w when rho is not an input (the GPU
-// engine would need a per-state time scale in rosw_batch).
+// rho / w cannot carry w when rho is not an input, so there the GPU engine
+// gives each case its own interval (rosw_batch's dt_per_state).
 //
 // Options:
 //   --input FILE        the input dictionary file (required)
@@ -66,7 +66,7 @@
 //   --lanes L           option C's lanes per state (default 0: auto)
 //   --threads N         host threads (properties, the twin; default 1)
 //   --properties P      frozen (default: per interval, as above) or variable
-//                       (per RHS call; --engine twin only)
+//                       (per RHS call)
 //
 // Exit status: 0, or 1 if a case failed or --engine both disagreed.
 #include "LuScheduleView.cuh"
@@ -216,7 +216,8 @@ struct Advanced {
   std::vector<std::string> why;
 };
 
-// Option C on the GPU, every case over dt = 1 with rho / w (the header).
+// Option C on the GPU: every case over dt = 1 with rho / w (the header), or,
+// with variable rho and cp, over its own w (dt_per_state).
 class GpuEngine {
 public:
   GpuEngine(const RoswTwin& twin, const RoswBatchOptions& o)
@@ -228,12 +229,18 @@ public:
 
   void advance(int n, double* y, const double* P, const double* rho, const double* cp,
                const double* w, Advanced& a) {
-    std::vector<double> rho_w(n);
-    for (int i = 0; i < n; ++i)
-      rho_w[i] = rho[i] / w[i];
     const auto t0 = std::chrono::steady_clock::now();
-    const RoswBatchStats st = rosw_batch(mech_.view(), thermo_.view(), pattern_, sched_.view(), n,
-                                         1., y, P, rho_w.data(), cp, o_);
+    RoswBatchStats st;
+    if (o_.variable_properties) {  // rho and cp unused: the RHS evaluates its own
+      st = rosw_batch(mech_.view(), thermo_.view(), pattern_, sched_.view(), n, 1., y, P, rho, cp,
+                      o_, w);
+    } else {
+      std::vector<double> rho_w(n);
+      for (int i = 0; i < n; ++i)
+        rho_w[i] = rho[i] / w[i];
+      st = rosw_batch(mech_.view(), thermo_.view(), pattern_, sched_.view(), n, 1., y, P,
+                      rho_w.data(), cp, o_);
+    }
     seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     ++calls;
     a.ok.assign(n, 0);
@@ -363,8 +370,6 @@ Options parse(int argc, char** argv) {
     throw std::invalid_argument("--input is required");
   if (o.engine != "gpu" && o.engine != "twin" && o.engine != "both")
     throw std::invalid_argument("--engine is gpu, twin or both");
-  if (o.variable && o.engine != "twin")
-    throw std::invalid_argument("--properties variable needs --engine twin (the header)");
   if (!(o.dT_max > 0.) || !(o.dt_first > 0.) || !(o.dt_max >= o.dt_first) || o.dt_max > 1.)
     throw std::invalid_argument("need dT-max > 0 and 0 < dt-first <= dt-max <= 1");
   return o;

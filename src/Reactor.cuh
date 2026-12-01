@@ -3,6 +3,7 @@
 // right-hand side f(t, y) for a batch of states. Physics and clamping:
 // ReactorDevice.cuh. Kernel: Reactor.cu.
 #include "MechanismView.cuh"
+#include "Radiation.h"
 #include "ThermoView.cuh"
 #include <cuda_runtime.h>
 
@@ -14,9 +15,11 @@
 //                             and cp, those of each state at this call
 //                             (ReactorDevice.cuh); one null alone throws
 //                             std::invalid_argument
+//   rad                       the optically thin radiation in dT/dt (default
+//                             off; ReactorDevice.cuh)
 // No padding states: exactly n states, as in a CVODE vector. y is only read.
 // Launches on `stream` and returns without synchronizing; n == 0 launches
 // nothing.
 void batch_rhs(double t, int n, const double* y, double* dy, const double* P, const double* rho,
                const double* cp, const MechanismView& m, const ThermoView& th,
-               cudaStream_t stream = 0);
+               const Radiation& rad = {}, cudaStream_t stream = 0);

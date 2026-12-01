@@ -69,6 +69,10 @@
 //                  are the same either way (the ignition trajectories that
 //                  pick them always refresh rho and cp per chunk), so the two
 //                  datasets of one seed compare with compare_batch.
+//   --radiation T_env|off   the optically thin radiation of the sandbox
+//                  (OpenSMOKE++'s kPlanckMix, opensmoke_reference.h) to
+//                  surroundings at T_env [K] in the reference integration
+//                  (default off). The initial states are the same either way.
 //
 // Host-only translation unit: OpenSMOKE++ may be included in only one per
 // executable (CLAUDE.md).
@@ -99,6 +103,7 @@ struct Options {
   int n = 200, threads = 1, max_trajectories = 32;
   bool unconstrained = false, shuffle = false, variable = false;
   double dt = 1e-5, P = P_atm;
+  double radiation_T_env = 0.;  // K; 0: no radiation
   double phi = 1., T_min = 1000., T_max = 1600.;  // sweep
   Tolerances tol{1e-12, 1e-16, 1e-10};
   std::uint64_t seed = 20261028;
@@ -166,6 +171,11 @@ bool parse(int argc, char** argv, Options& o) {
       o.shuffle = (v == "1");
     else if (a == "--properties" && (v == "frozen" || v == "variable"))
       o.variable = (v == "variable");
+    else if (a == "--radiation") {
+      o.radiation_T_env = (v == "off") ? 0. : std::atof(v.c_str());
+      if (v != "off" && !(std::isfinite(o.radiation_T_env) && o.radiation_T_env > 0.))
+        return false;
+    }
     else
       return false;
   }
@@ -184,6 +194,7 @@ const Tolerances sampling_tol{1e-8, 1e-12, 1e-6};
 struct Worker {
   std::unique_ptr<OpenSMOKE::ThermodynamicsMap_CHEMKIN> thermo;
   std::unique_ptr<OpenSMOKE::KineticsMap_CHEMKIN> kin;
+  std::unique_ptr<CpuRadiation> rad;      // --radiation, or nullptr
   std::unique_ptr<CpuIntegrator> integ;   // reference, Options::tol
   std::unique_ptr<CpuIntegrator> sample;  // trajectories, sampling_tol
 };
@@ -604,6 +615,7 @@ int main(int argc, char** argv) {
                  "       %s <kinetics-folder> --cells <cells.bin> <out-file> --dt S [options]\n"
                  "options: --n N --dt S --rtol R --atol-Y A --atol-T A --fuel NAME --seed S\n"
                  "         --P PA --threads T --max-trajectories M --properties frozen|variable\n"
+                 "         --radiation T_env|off\n"
                  "         (docs/reference.md)\n",
                  argv[0], argv[0], argv[0]);
     return 2;
@@ -621,7 +633,10 @@ int main(int argc, char** argv) {
       for (Worker& w : workers) {
         w.thermo.reset(new OpenSMOKE::ThermodynamicsMap_CHEMKIN(ptree, false));
         w.kin.reset(new OpenSMOKE::KineticsMap_CHEMKIN(*w.thermo, ptree, false));
-        w.integ.reset(new CpuIntegrator(*w.thermo, *w.kin, o.tol, !o.unconstrained, o.variable));
+        if (o.radiation_T_env > 0.)
+          w.rad.reset(new CpuRadiation(ptree, o.radiation_T_env));
+        w.integ.reset(new CpuIntegrator(*w.thermo, *w.kin, o.tol, !o.unconstrained, o.variable,
+                                        w.rad.get()));
         w.sample.reset(new CpuIntegrator(*w.thermo, *w.kin, sampling_tol));
       }
     }
@@ -689,9 +704,11 @@ int main(int argc, char** argv) {
     // Reference integration, one state per task.
     d.tol = o.tol;
     d.variable_properties = o.variable;
+    d.radiation_T_env = o.radiation_T_env;
     d.integrator = std::string("CVODE " SUNDIALS_VERSION " BDF, dense DQ Jacobian, serial CPU")
                    + (o.unconstrained ? "" : ", Y >= 0 constraint")
-                   + (o.variable ? ", variable rho and cp" : "");
+                   + (o.variable ? ", variable rho and cp" : "")
+                   + (o.radiation_T_env > 0. ? ", radiation" : "");
     const std::size_t nv = d.nv();
     std::vector<double> rhs_evals(d.n);
     parallel_for(workers, d.n, [&](Worker& w, int s) {

@@ -11,8 +11,10 @@ Source: `apps/batchreactor.cpp`; map bench: `bench/ignition_map.sh` and
 
 *CH4/air, GRI 3.0, constant pressure, 117 reactors (φ 0.5, 1, 2; 1, 10, 40 atm;
 T0 1100 to 1700 K), ignition when T reaches T0 + 400 K. Lines: OpenSMOKE++'s
-BatchReactor on the CPU; markers: `cusmoke_batchreactor` on the GPU (GTX 1650
-Ti, Release, tree 637dddc plus this change). The largest difference is 0.17%.*
+BatchReactor on the CPU; markers: `cusmoke_batchreactor --properties variable` on
+the GPU (GTX 1650 Ti, Release, 2026-12-01). Median difference 4.1e-7, largest 3.0e-6;
+with `rho` and `cp` frozen per 5 K interval (the default, figure of 2026-11-24) the
+largest was 0.17% ("How it integrates").*
 
 ## Usage
 
@@ -63,13 +65,14 @@ After each interval the state goes to OpenSMOKE++'s `IgnitionDelayTimes_Analyzer
 
 Refreshing `rho` and `cp` once per interval is a first-order splitting of the constant-pressure reactor, and `--dT-max` sets its error. It matters where heat is released gradually through the induction period, so that `rho` changes within the intervals. On the GRI map, the T0 + 400 K delays are later than OpenSMOKE++'s by 0.13% (median) at 5 K and by 0.03% at 1 K. On H2/CO, which releases almost no heat before ignition, 5 K and 1 K differ by only 0.05% (below). The default of 5 K takes a quarter of the rounds of 1 K and about half the time (the GRI map: 504 rounds and 17.4 s against 1997 and 31.2 s).
 
-**Variable `rho` and `cp`** (`--properties variable`, 2026-11-30, `--engine twin` only): `rho` and `cp` of the state at every RHS call (`docs/layout.md`, "Variable rho and cp"), the exact constant-pressure reactor, so there is no splitting and `--dT-max` only sets where the analyzer and the profiles see the state. The GPU engine cannot run it: `rho / w` carries `w` only while `rho` is an input. It would need a per-state time scale (or interval length) in `rosw_batch`, although `rosw_batch` itself has the variable mode since 2026-11-30. On the GRI map ("The GRI map" below: 117 reactors, the same input, OpenSMOKE++'s results of that run; laptop, 4 threads), `|cuSMOKE / OpenSMOKE++ - 1|`:
+**Variable `rho` and `cp`** (`--properties variable`, 2026-11-30; on the GPU since 2026-12-01): `rho` and `cp` of the state at every RHS call (`docs/layout.md`, "Variable rho and cp"), the exact constant-pressure reactor, so there is no splitting and `--dT-max` only sets where the analyzer and the profiles see the state. `rho / w` carries `w` only while `rho` is an input, so the GPU engine gives each case its own interval instead: `rosw_batch`'s `dt_per_state` (`rosw_batch_device`'s `dt_d`), the end time of each state in both option C kernels. ctest `batchreactor_variable_<mech>` checks the GPU against the twin (GRI: 2.5e-9, against 5e-14 frozen: the twin's J is the exact finite-difference one, the GPU's the frozen-formula J at the state's `rho` and `cp`, so their steps differ at the tolerance). On the GRI map ("The GRI map" below: 117 reactors, the same input, OpenSMOKE++'s results of that run; laptop, 4 threads), `|cuSMOKE / OpenSMOKE++ - 1|`:
 
 | | T0 + 400 K median | largest | OH slope median | rounds | twin integrator time |
 |---|---|---|---|---|---|
 | frozen per interval, 5 K (GPU, as published) | 1.26e-3 | 1.65e-3 | 1.28e-3 | 504 | (GPU 17.4 s in all) |
 | variable, 5 K | 4.1e-7 | 3.0e-6 | 1.8e-5 | 504 | 32.2 s |
 | variable, 20 K | 8.0e-6 | 4.3e-5 | 5.6e-5 | 228 | 49.7 s |
+| variable, 5 K, GPU (2026-12-01) | 4.1e-7 | 3.0e-6 | 1.75e-5 | 504 | (GPU 18.3 s in all) |
 
 The splitting error was the whole residual: with variable properties the delays agree to 4e-7, well below the analyzer's sampling. At 20 K what is left (8e-6) is the analyzer reading the state at coarser output points. The 20 K run takes more integrator steps (344,251 against 262,890), since every interval restarts the step size. The twin's timings use a finite-difference J and are not a speed comparison. Data in `bench/results/ignition_map_laptop_variable{,_dT20}/` (git-ignored).
 
@@ -139,6 +142,69 @@ The tool is not tuned for speed, and it pays three costs a plain chemistry step 
 - The last rounds run only the slowest cases, so the GPU is mostly idle.
 
 The A30 has not run it yet. Speed is measured in `docs/speedup.md`; the purpose of this tool is a validated GPU batch reactor with OpenSMOKE++'s inputs and outputs.
+
+### n-heptane, CRECK HT+LT 621 and HT 368, with variable `rho` and `cp` (2026-12-01)
+
+![n-heptane ignition delays, CRECK HT+LT against CRECK HT](figures/m39_nc7h16_lt_vs_ht.png)
+
+*NC7H16/air at constant pressure, T0 650 to 1400 K, 144 reactors per mechanism;
+lines OpenSMOKE++'s BatchReactor (CPU), markers `cusmoke_batchreactor --properties
+variable` (GPU, GTX 1650 Ti, Release). Missing points: no T0 + 400 K before 0.5 s.
+The HT+LT mechanism has the negative temperature coefficient region at 10 and 40 atm
+and a late two-stage ignition at 1 atm, φ 1 and 2, 650 to 700 K; the HT one has no
+low-temperature branch. Drawn with `bench/plot_ignition_mechs.py`.*
+
+The n-heptane map of 2026-11-27 (branch `worktree-nc7h16-idt`, commit cc0f2a4: NC7H16/air at constant pressure, φ 0.5, 1, 2; 1, 10, 40 atm; T0 650 to 1400 K, 16 points; end time 0.5 s, rtol 1e-7, atol 1e-12, `--dT-max` 5 K; 144 reactors on `creck2003_tot_ht_lt_soot_nox_621`) again on the GPU with `--properties variable`, against the same OpenSMOKE++ BatchReactor results (the mechanism and the inputs are unchanged). Laptop, GTX 1650 Ti, Release.
+
+```bash
+bench/ignition_map.sh build --mech creck2003_tot_ht_lt_soot_nox_621 --fuel NC7H16 --T-min 650 --T-max 1400 \
+  --n 16 --properties variable --opensmoke none --out bench/results/ignition_map_nc7h16_621_variable
+cp -r bench/results/ignition_map_nc7h16_621/opensmoke bench/results/ignition_map_nc7h16_621_variable/
+bench/plot_ignition_map.py bench/results/ignition_map_nc7h16_621_variable
+# the same for creck2003_tot_ht_368 (_368_variable), then
+bench/plot_ignition_mechs.py --out docs/figures/m39_nc7h16_lt_vs_ht.png \
+  bench/results/ignition_map_nc7h16_621_variable:"CRECK HT+LT (621 species)" \
+  bench/results/ignition_map_nc7h16_368_variable:"CRECK HT (368 species)"
+R=bench/results
+bench/plot_ignition_error.py --out docs/figures/m39_nc7h16_error.png \
+  $R/ignition_map_nc7h16_621_variable:$R/ignition_map_nc7h16_621:"CRECK HT+LT 621" \
+  $R/ignition_map_nc7h16_368_variable:$R/ignition_map_nc7h16_368:"CRECK HT 368" \
+  --tight $R/ignition_map_nc7h16_621_variable_tight:"CRECK HT+LT 621"
+```
+
+`cuSMOKE / OpenSMOKE++ - 1` on T0 + 400 K, the 133 cases that ignite on HT+LT 621 (the same 133 in both tools), then HT 368:
+
+| Mechanism, rho and cp | median of the absolute value | p90 | largest | later / earlier | GPU time |
+|---|---|---|---|---|---|
+| HT+LT 621, frozen per 5 K interval (2026-11-27) | 2.4e-3 | 3.5e-3 | 7.7e-3 | 133 / 0 | 1283 s, 554 calls |
+| HT+LT 621, variable | 1.5e-6 | 1.2e-3 | 6.9e-3 | 110 / 23 | 1348 s, 554 calls |
+| HT 368, frozen per 5 K interval (2026-11-27) | 2.2e-3 | | 4.0e-3 | | 398 s, 531 calls |
+| HT 368, variable (108 cases ignite, the same in both tools) | 7.0e-7 | | 4.8e-6 | | 413 s, 531 calls |
+
+On HT 368, with no low-temperature chemistry, every delay agrees to 5e-6. On HT+LT the splitting bias is gone too: the median falls by three orders of magnitude, and cuSMOKE is no longer later everywhere. 30 cases stay above 1e-4, all in the low-temperature and NTC region (T0 650 to 850 K, two-stage ignition, up to 0.5 s), the largest at φ 0.5, 10 atm, 650 K. The other criteria (OH, the T slope) keep their outliers where there is no main ignition (the cool flame at 1 atm, sampled at the 5 K intervals; the 1e-12 s T(slope) artefact of OpenSMOKE++ at 1 atm, 1150 to 1200 K); their medians fall from 2.5e-3 to 3e-5 to 8e-5.
+
+![Ignition-delay error, n-heptane, CRECK HT+LT and HT](figures/m39_nc7h16_error.png)
+
+*|cuSMOKE / OpenSMOKE++ − 1| on T0 + 400 K, per case (no point: no ignition before
+0.5 s in either tool). Colour: variable `rho` and `cp`, one series per φ; grey: `rho`
+and `cp` frozen per 5 K interval (2026-11-27), every φ. Black crosses (HT+LT, 10 atm):
+OpenSMOKE++'s own error at the map's tolerances, against its run at rtol 1e-9, atol
+1e-14 (below). Dotted: the map's rtol, 1e-7. Drawn with `bench/plot_ignition_error.py`.*
+
+**Where the rest comes from: OpenSMOKE++'s tolerance.** Eight of those cases (φ 0.5 and 1, 10 atm, T0 650 to 800 K) again with both tools at rtol 1e-9, atol 1e-14 (`bench/results/ignition_map_nc7h16_621_variable_tight/`):
+
+| φ | T0 [K] | GPU / OSM - 1, default tol | both tight | OSM default / OSM tight - 1 | GPU default / OSM tight - 1 |
+|---|---|---|---|---|---|
+| 0.5 | 650 | 6.9e-3 | 2.3e-4 | -6.2e-3 | 6.3e-4 |
+| 0.5 | 700 | 3.7e-3 | 9.0e-5 | -3.4e-3 | 3.5e-4 |
+| 0.5 | 750 | 8.8e-4 | 8.1e-6 | -8.3e-4 | 6.0e-5 |
+| 0.5 | 800 | 1.2e-4 | 4.4e-7 | -1.0e-4 | 1.1e-5 |
+| 1 | 650 | 5.6e-3 | 1.8e-4 | -5.0e-3 | 5.7e-4 |
+| 1 | 700 | 3.5e-3 | 8.4e-5 | -3.2e-3 | 3.0e-4 |
+| 1 | 750 | 1.1e-3 | 8.3e-6 | -1.0e-3 | 1.1e-4 |
+| 1 | 800 | 2.3e-4 | 3.3e-7 | -2.1e-4 | 1.7e-5 |
+
+At the map's tolerances OpenSMOKE++'s delays are early by up to 0.62% against its own tight solution, cuSMOKE's within 0.063%: the deviation in the table above is mostly OpenSMOKE++'s integration error over the long low-temperature induction (as on H2/CO, the absolute tolerance on a small radical pool), and with both tools tight they agree to 3e-7 to 2.3e-4, still shrinking with the tolerance. The tight run is slow on the GPU (1730 s for 8 cases, 541 calls of a few states each, against OpenSMOKE++'s 245 s): a handful of states fills no GPU.
 
 ## Limits
 

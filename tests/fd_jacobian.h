@@ -27,11 +27,13 @@ enum class Formulation { Full, FixedMW };
 
 // reactor_rhs with MW_mix given. Same clamps. With `variable`, rho and cp are
 // ignored: rho = c_tot MW_mix with the given MW_mix, cp = sum_k Y_k cp_k /
-// sum_k Y_k of the clamped Y.
+// sum_k Y_k of the clamped Y. rad: radiation with x_k = MW_mix Y_k / MW_k,
+// or nullptr (off; the GPU's J has no radiation term).
 inline void reactor_rhs_fixed_mw(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
                                  OpenSMOKE::KineticsMap_CHEMKIN& kin, double P, double rho,
                                  double cp, double MWmix, const double* y, double* dy,
-                                 RhsScratch& w, bool variable = false) {
+                                 RhsScratch& w, bool variable = false,
+                                 CpuRadiation* rad = nullptr) {
   const std::size_t ns = thermo.NumberOfSpecies();
   const double T = std::clamp(y[ns], T_min, T_max);
   thermo.SetTemperature(T);
@@ -44,18 +46,20 @@ inline void reactor_rhs_fixed_mw(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
   kin.ReactionRates(w.c.data(), cTot);
   kin.FormationRates(w.wdot.data());
   const double Q = kin.HeatRelease(w.wdot.data());
+  if (variable || rad)
+    for (std::size_t k = 0; k < ns; ++k)
+      w.x[k] = MWmix * std::min(y[k], 1.) / thermo.MW(k);
   if (variable) {
     // x_k = MW_mix Y_k / MW_k, so sum x Cp / sum x MW = sum Y cp_k / sum Y
     // whatever MW_mix is: the sandbox's cp, with the T dependence of cp_k.
     rho = cTot * MWmix;
-    for (std::size_t k = 0; k < ns; ++k)
-      w.x[k] = MWmix * std::min(y[k], 1.) / thermo.MW(k);
     cp = thermo.cpMolar_Mixture_From_MoleFractions(w.x.data())
          / thermo.MolecularWeight_From_MoleFractions(w.x.data());
   }
+  const double Qrad = rad ? rad->divq(T, P, w.x.data()) : 0.;
   for (std::size_t k = 0; k < ns; ++k)
     dy[k] = thermo.MW(k) * w.wdot[k] / rho;
-  dy[ns] = Q / (rho * cp);
+  dy[ns] = (Q + Qrad) / (rho * cp);
 }
 
 // Mixture molecular weight [kg/kmol] of the clamped Y.
@@ -84,15 +88,16 @@ inline void fd_jacobian(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo,
                         OpenSMOKE::KineticsMap_CHEMKIN& kin, Formulation form, double P, double rho,
                         double cp, const double* y0, std::vector<double>& J,
                         const std::vector<double>* scale = nullptr,
-                        std::vector<double>* noise = nullptr, bool variable = false) {
+                        std::vector<double>* noise = nullptr, bool variable = false,
+                        CpuRadiation* rad = nullptr) {
   const int ns = static_cast<int>(thermo.NumberOfSpecies()), n = ns + 1;
   RhsScratch w(ns);
   const double MWmix = mixture_mw(thermo, y0);
   auto f = [&](const std::vector<double>& y, std::vector<double>& dy) {
     if (form == Formulation::Full)
-      reactor_rhs(thermo, kin, P, rho, cp, y.data(), dy.data(), w, variable);
+      reactor_rhs(thermo, kin, P, rho, cp, y.data(), dy.data(), w, variable, rad);
     else
-      reactor_rhs_fixed_mw(thermo, kin, P, rho, cp, MWmix, y.data(), dy.data(), w, variable);
+      reactor_rhs_fixed_mw(thermo, kin, P, rho, cp, MWmix, y.data(), dy.data(), w, variable, rad);
   };
   const double h0 = std::cbrt(std::numeric_limits<double>::epsilon());
   std::vector<double> y(y0, y0 + n), f0(n), f1(n), f2(n);

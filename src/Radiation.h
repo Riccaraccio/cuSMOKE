@@ -74,3 +74,20 @@ inline Radiation radiation_from_names(const std::vector<std::string>& names, dou
   }
   return r;
 }
+
+// Throws std::invalid_argument unless r is off, or on with a positive, finite
+// T_env and every index in [-1, ns): what a kernel may index the mechanism's
+// species with. `who` prefixes the message.
+inline void check_radiation(const Radiation& r, int ns, const char* who) {
+  if (!r.enabled)
+    return;
+  if (!(std::isfinite(r.T_env) && r.T_env > 0.))
+    throw std::invalid_argument(std::string(who) + ": radiation T_env must be a positive "
+                                "temperature in K, got " + std::to_string(r.T_env));
+  for (int s = 0; s < rad_species_count; ++s)
+    if (r.index[s] < -1 || r.index[s] >= ns)
+      throw std::invalid_argument(std::string(who) + ": radiation index of "
+                                  + radiation_species_names[s] + " is "
+                                  + std::to_string(r.index[s]) + ", the mechanism has "
+                                  + std::to_string(ns) + " species");
+}

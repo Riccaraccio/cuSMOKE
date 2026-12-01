@@ -69,6 +69,7 @@ int main(int argc, char** argv) {
   try {
     const BatchDataset d = read_dataset(argv[2]);
     opt.variable_properties = d.variable_properties ? 1 : 0;  // the dataset's physics
+    opt.radiation_T_env = d.radiation_T_env;
     cusmoke_t h = nullptr;
     if (cusmoke_init(argv[1], &opt, &h) != CUSMOKE_SUCCESS) {
       std::printf("FAIL cusmoke_init: %s\n", cusmoke_last_error());

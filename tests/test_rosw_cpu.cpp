@@ -26,9 +26,13 @@
 //                  frozen-property formulas at the rho and cp of its state
 //                  (ReactorProblem::set_properties), the J of a kernel that
 //                  does not differentiate rho and cp
+//   --radiation-jacobian 1   with a radiation reference: every J by the
+//                  difference quotient of the RHS with radiation, instead of
+//                  without (the GPU kernels' J; docs/rosenbrock.md, "Radiation")
 //
 // rho and cp are frozen or variable as the reference's (`properties` in its
-// header), for the twin and for serial CVODE.
+// header), and radiation on or off as its (`radiation`), for the twin and
+// for serial CVODE.
 //
 // Exit codes: 0 passed, 1 failed (a state failed or the error is over --max),
 // 2 usage, 77 (ctest: skipped) while rosw_integrate returns NotImplemented.
@@ -58,7 +62,7 @@ struct Options {
   RoswJacobian jac = RoswJacobian::FixedMW;
   double max_units = 10.;
   int states = -1, threads = 1, jacobian_age = 1;
-  bool cvode = true, verbose = false, frozen_jacobian = false;
+  bool cvode = true, verbose = false, frozen_jacobian = false, radiation_jacobian = false;
 };
 
 bool parse(int argc, char** argv, Options& o) {
@@ -96,6 +100,8 @@ bool parse(int argc, char** argv, Options& o) {
       o.verbose = (v == "1");
     else if (a == "--frozen-jacobian")
       o.frozen_jacobian = (v == "1");
+    else if (a == "--radiation-jacobian")
+      o.radiation_jacobian = (v == "1");
     else
       return false;
   }
@@ -166,7 +172,7 @@ int main(int argc, char** argv) {
                  "usage: %s <kinetics-folder> <reference> [--rtol R] [--atol-Y A] [--atol-T A]\n"
                  "       [--jacobian fixedmw|dropped|full] [--jacobian-age K] [--max E]\n"
                  "       [--states N] [--threads T] [--cvode 0|1] [--out FILE] [--verbose 1]\n"
-                 "       [--frozen-jacobian 1]   (docs/rosenbrock.md)\n",
+                 "       [--frozen-jacobian 1] [--radiation-jacobian 1]   (docs/rosenbrock.md)\n",
                  argv[0]);
     return 2;
   }
@@ -174,14 +180,18 @@ int main(int argc, char** argv) {
     const BatchDataset ref = first_states(read_dataset(o.reference), o.states);
     if (o.frozen_jacobian && !ref.variable_properties)
       throw std::runtime_error("--frozen-jacobian 1 needs a variable-property reference");
+    if (o.radiation_jacobian && !(ref.radiation_T_env > 0.))
+      throw std::runtime_error("--radiation-jacobian 1 needs a reference with radiation");
     RoswTwin twin(o.folder, o.jac, o.threads);
     twin.set_frozen_jacobian(o.frozen_jacobian);
+    twin.set_radiation_jacobian(o.radiation_jacobian);
+    twin.prepare_radiation(ref.radiation_T_env);  // for serial CVODE too
     const RoswLinearAlgebra& la = twin.linear_algebra();
     std::vector<std::unique_ptr<CpuIntegrator>> cvode(twin.threads());
     if (o.cvode)
       for (int j = 0; j < twin.threads(); ++j)
         cvode[j].reset(new CpuIntegrator(twin.thermo(j), twin.kinetics(j), o.tol, false,
-                                         ref.variable_properties));
+                                         ref.variable_properties, twin.radiation(j)));
 
     twin.check_species(ref, o.reference);
     const int ns = ref.ns;
@@ -194,8 +204,10 @@ int main(int argc, char** argv) {
         rosw_jacobian_name(o.jac), 2 * nv, la.pattern.nnz(), la.lu.lu.nnz(), o.jacobian_age);
     std::printf("rosw_cpu: rtol %.1e, atol_Y %.1e, atol_T %.1e K; reference: %s at rtol %.1e\n",
                 o.tol.rtol, o.tol.atol_Y, o.tol.atol_T, ref.integrator.c_str(), ref.tol.rtol);
-    std::printf("rosw_cpu: %s rho and cp%s\n", properties_name(ref.variable_properties),
-                o.frozen_jacobian ? ", J by the frozen-property formulas" : "");
+    std::printf("rosw_cpu: %s rho and cp%s; %s%s\n", properties_name(ref.variable_properties),
+                o.frozen_jacobian ? ", J by the frozen-property formulas" : "",
+                radiation_name(ref.radiation_T_env).c_str(),
+                ref.radiation_T_env > 0. ? (o.radiation_jacobian ? ", in J" : ", not in J") : "");
 
     std::vector<double> atol(nv, o.tol.atol_Y);
     atol[ns] = o.tol.atol_T;

@@ -112,8 +112,22 @@ replays.
 
 ctest: `reference_variable_<batch>_<mech>` (ignition and burning, H2/CO and
 GRI) writes `<mech>_<batch>_variable.bin`; `rosw_cpu_variable_<batch>_<mech>`
-runs the CPU twin on it. The GPU tests on it (`rosw_batch_variable_*`,
-`capi_variable_*`) are registered and disabled until the device has the mode.
+runs the CPU twin on it, `rosw_batch_variable_*` and `capi_variable_*` the
+GPU.
+
+### Radiation
+
+`--radiation T_env` adds the optically thin radiation of the sandbox's gas
+reactor (`radiation.h`, `opensmoke_optically_thin`) to `dT/dt`:
+`divq_rad = -4 sigma kP (T^4 - T_env^4)`, with OpenSMOKE++'s own
+`kPlanckMix` (`TransportPropertiesMap_CHEMKIN`, through `CpuRadiation` in
+`tests/opensmoke_reference.h`), `sigma` the sandbox's 5.669e-8, `T_env` the
+case's `TG0`. Off by default. As with `--properties`, the initial states do
+not change, and the dataset records it (`radiation`, "Format"). It combines
+with `--properties variable`, the sandbox's reactor with `VARPROP`.
+
+ctest: `reference_radiation_<batch>_<mech>` (ignition and burning, H2/CO and
+GRI, `T_env` 300 K) and `reference_variable_radiation_burning_<mech>`.
 
 ## Test batches
 
@@ -217,7 +231,9 @@ One file holds one batch. First a text header, one `key value` per line:
 `cusmoke-batch 1`, `mechanism`, `batch`, `integrator`, `ns`, `n`, `dt`,
 `rtol`, `atol_Y`, `atol_T` (the tolerances `y1` was computed with),
 `properties` (`frozen` or `variable`: the reactor's `rho` and `cp`; absent
-in files written before 2026-11-30, which read as `frozen`), and `species`
+in files written before 2026-11-30, which read as `frozen`), `radiation`
+(`off`, or `T_env` in K: the optically thin radiation; absent reads as
+`off`), and `species`
 with the names. Then the line `data`, followed by binary arrays in
 host byte order:
 

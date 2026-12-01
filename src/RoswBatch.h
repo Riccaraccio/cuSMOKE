@@ -6,6 +6,7 @@
 // user's, in RoswBatch.cu; this header fixes only what tests/test_rosw_batch.cpp
 // calls. Change it together with that test. docs/rosenbrock.md, "GPU test".
 // rosw_batch_device and RoswWorkspace serve the C API (M4.3, docs/capi.md).
+#include "Radiation.h"
 #include <cstddef>
 #include <memory>
 #include <vector>
@@ -74,6 +75,10 @@ struct RoswBatchOptions {
   // which are then unused. J keeps the frozen formulas at the rho and cp of
   // the state it is evaluated at (docs/jacobian.md, "Variable rho and cp").
   bool variable_properties = false;
+  // The optically thin radiation in dT/dt (src/Radiation.h; default off), as
+  // the sandbox's opensmoke_optically_thin. J has no radiation term: a
+  // W-method keeps its order without it (docs/rosenbrock.md, "Radiation").
+  Radiation radiation;
   double h_min = 0;
   double h_max = 0;
   double h0 = 0;
@@ -95,13 +100,16 @@ struct RoswBatchStats {
 //              fails keeps the last y it accepted.
 //   P, rho, cp host, [n]: Pa, kg/m^3, J/(kg K); rho and cp frozen over dt
 //              (unless opt.variable_properties)
+//   dt_per_state  host, [n], or nullptr: state s integrates over
+//              [0, dt_per_state[s]] instead of [0, dt] (cusmoke_batchreactor,
+//              each case over its own output interval); each > 0 and finite
 // A state's failure is reported in its status, not thrown. Throws
 // std::invalid_argument if the sizes of m, pattern and lu disagree or an
-// option is out of range.
+// option is out of range (check_radiation for opt.radiation).
 RoswBatchStats rosw_batch(const MechanismView& m, const ThermoView& th,
                           const SparsePattern& pattern, const LuScheduleView& lu, int n, double dt,
                           double* y, const double* P, const double* rho, const double* cp,
-                          const RoswBatchOptions& opt);
+                          const RoswBatchOptions& opt, const double* dt_per_state = nullptr);
 
 // The device scratch of rosw_batch_device, kept from one call to the next
 // (M4.3: no allocation per chemistry step once the workspace has served the
@@ -128,9 +136,10 @@ private:
 
 // rosw_batch on device arrays, with the scratch of ws. y_d, P_d, rho_d and
 // cp_d have rosw_batch's layouts and stay on the device; stats are copied
-// back (assigned, [n] each, their capacity reused). Launches on the default
-// stream and synchronizes before returning. Throws as rosw_batch.
+// back (assigned, [n] each, their capacity reused). dt_d: device, [n], or
+// nullptr, as rosw_batch's dt_per_state (not checked here). Launches on the
+// default stream and synchronizes before returning. Throws as rosw_batch.
 void rosw_batch_device(const MechanismView& m, const ThermoView& th, const SparsePattern& pattern,
                        const LuScheduleView& lu, int n, double dt, double* y_d, const double* P_d,
                        const double* rho_d, const double* cp_d, const RoswBatchOptions& opt,
-                       RoswWorkspace& ws, RoswBatchStats& stats);
+                       RoswWorkspace& ws, RoswBatchStats& stats, const double* dt_d = nullptr);

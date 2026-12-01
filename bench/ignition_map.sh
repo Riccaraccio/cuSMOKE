@@ -12,7 +12,8 @@
 # Options (defaults): --mech gri30, --fuel CH4, --phis "0.5 1 2",
 # --pressures "1 10 40" (atm), --T-min 1100, --T-max 1700, --n 13 (T0 points),
 # --end-time 0.5 (s), --rtol 1e-7, --atol 1e-12, --dT-max 5, --species OH,
-# --opensmoke <OpenSMOKEpp_BatchReactor.sh> (default
+# --properties frozen|variable (cusmoke_batchreactor's rho and cp; default
+# frozen: per interval), --opensmoke <OpenSMOKEpp_BatchReactor.sh> (default
 # ~/OpenSMOKEppSolvers/build/OpenSMOKEpp_BatchReactor.sh; "none" skips it),
 # --out DIR (default bench/results/ignition_map_<host>_<date>).
 # Then: bench/plot_ignition_map.py <out> (comparison table and figure).
@@ -21,7 +22,7 @@ set -uo pipefail
 build=${1:?usage: $0 <build-dir> [options]}
 shift
 mech=gri30 fuel=CH4 phis="0.5 1 2" pressures="1 10 40" tmin=1100 tmax=1700 n=13 tend=0.5
-rtol=1e-7 atol=1e-12 dTmax=5 species=OH
+rtol=1e-7 atol=1e-12 dTmax=5 species=OH props=frozen
 osm=$HOME/OpenSMOKEppSolvers/build/OpenSMOKEpp_BatchReactor.sh
 out=""
 while [[ $# -gt 0 ]]; do
@@ -29,7 +30,7 @@ while [[ $# -gt 0 ]]; do
     --mech) mech="$2" ;; --fuel) fuel="$2" ;; --phis) phis="$2" ;; --pressures) pressures="$2" ;;
     --T-min) tmin="$2" ;; --T-max) tmax="$2" ;; --n) n="$2" ;; --end-time) tend="$2" ;;
     --rtol) rtol="$2" ;; --atol) atol="$2" ;; --dT-max) dTmax="$2" ;; --species) species="$2" ;;
-    --opensmoke) osm="$2" ;; --out) out="$2" ;;
+    --opensmoke) osm="$2" ;; --out) out="$2" ;; --properties) props="$2" ;;
     *) echo "unknown option $1"; exit 2 ;;
   esac
   shift 2
@@ -101,7 +102,7 @@ EOF
 
 {
   echo "# ignition map: $mech, $fuel/air, phi $phis, P $pressures atm, T0 $tmin..$tmax K ($n points),"
-  echo "# end time $tend s, rtol $rtol, atol $atol, dT-max $dTmax K; $(date -Iseconds), $(hostname -s)"
+  echo "# end time $tend s, rtol $rtol, atol $atol, dT-max $dTmax K, $props rho and cp; $(date -Iseconds), $(hostname -s)"
   nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null | sed 's/^/# GPU /'
   echo "# tree $(git -C "$root" rev-parse --short HEAD 2>/dev/null)$(git -C "$root" diff --quiet 2>/dev/null || echo +dirty)"
 } > "$out/log.txt"
@@ -112,7 +113,7 @@ input "$out/cusmoke.dic" "$first_phi" "$first_p" "$out/cusmoke" \
     @Pressures           $pressures atm;"
 t0=$(date +%s.%N)
 CUDA_MODULE_LOADING=EAGER "$build/cusmoke_batchreactor" --input "$out/cusmoke.dic" --dT-max "$dTmax" \
-  < /dev/null > "$out/cusmoke.log" 2>&1
+  --properties "$props" < /dev/null > "$out/cusmoke.log" 2>&1
 rc=$?
 t1=$(date +%s.%N)
 cat "$out/cusmoke.log" | command grep -E "^  " >> "$out/log.txt"

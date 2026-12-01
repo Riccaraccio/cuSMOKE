@@ -92,6 +92,11 @@ int main(int argc, char** argv) {
     if (ref.variable_properties != res.variable_properties)
       std::printf("  note: the two files integrate different physics (frozen against variable "
                   "rho and cp)\n");
+    if (ref.radiation_T_env != res.radiation_T_env)
+      std::printf("  note: the two files integrate different physics (reference: %s, result: "
+                  "%s)\n",
+                  radiation_name(ref.radiation_T_env).c_str(),
+                  radiation_name(res.radiation_T_env).c_str());
 
     auto steps = [](const BatchDataset& d) {
       std::vector<std::int64_t> s = d.steps;

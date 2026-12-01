@@ -89,11 +89,17 @@ wdot_k` and `Q` do not depend on them; `docs/layout.md`, "Variable rho and
 cp"). Checked by `capi_variable_<batch>_<mech>` against the variable-property
 reference batches. The default stays frozen, the sandbox without `VARPROP`.
 
+The optically thin radiation of the sandbox (`radiation.h`,
+`opensmoke_optically_thin`, on in every case built with OpenSMOKE++) is
+`cusmoke_options::radiation_T_env` (2026-11-30): the case's `TG0` [K] turns it
+on, 0 (the default) leaves it off. It enters `dT/dt` at every RHS evaluation
+and the energy source (`sources[ns]` is `Q + divq_rad`, as the sandbox's
+`sources[NGS] = dy[NGS] rhog cpg`); the Jacobian leaves it out
+(`docs/rosenbrock.md`, "Radiation"). Checked by `capi_radiation_<batch>_<mech>`
+and `capi_variable_radiation_burning_<mech>`.
+
 Not yet supported:
 
-- **Radiation.** Option C's kernels take no `Radiation` (`src/Radiation.h`),
-  so `divq_rad` is missing from the energy equation and from the heat
-  source. A case with radiation on needs it in the kernel first.
 - **DRG** (`GAS_DRG`): the full mechanism only.
 - The frozen-cell gate stays in the caller. Gate first, then pass only the
   cells to solve.
@@ -208,5 +214,3 @@ against 3.1 s.
   `libcusmoke_c` and integrates a few cells.
 - M4.4: the gather and scatter in `chemistry-cell.h` behind `-DCUSMOKE`,
   including the species and temperature `sources` for the solid path.
-- Radiation in option C's kernels, so that the energy source matches
-  `divq_rad`.

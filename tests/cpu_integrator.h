@@ -4,6 +4,7 @@
 // (opensmoke_reference.h), the CPU twin of the GPU RHS. One state at a time,
 // rho and cp frozen over the interval, as the GPU integrators do, or with
 // `variable` those of the state at every RHS call (the sandbox's VARPROP).
+// With a CpuRadiation, the optically thin radiation in dT/dt.
 //
 // With `nonnegative` (the default), CVODE keeps every Y_k >= 0
 // (CVodeSetConstraints), as the exact solution does. Without it, BDF
@@ -33,12 +34,14 @@ struct IntegrationStats {
 class CpuIntegrator {
 public:
   CpuIntegrator(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo, OpenSMOKE::KineticsMap_CHEMKIN& kin,
-                const Tolerances& tol, bool nonnegative = true, bool variable = false)
+                const Tolerances& tol, bool nonnegative = true, bool variable = false,
+                CpuRadiation* rad = nullptr)
       : thermo_(thermo),
         kin_(kin),
         ns_(thermo.NumberOfSpecies()),
         nonnegative_(nonnegative),
         variable_(variable),
+        rad_(rad),
         scratch_(ns_) {
     check(SUNContext_Create(SUN_COMM_NULL, &ctx_), "SUNContext_Create");
     y_ = N_VNew_Serial(ns_ + 1, ctx_);
@@ -123,7 +126,7 @@ private:
   static int rhs(sunrealtype, N_Vector y, N_Vector ydot, void* user) {
     CpuIntegrator& self = *static_cast<CpuIntegrator*>(user);
     reactor_rhs(self.thermo_, self.kin_, self.P_, self.rho_, self.cp_, N_VGetArrayPointer(y),
-                N_VGetArrayPointer(ydot), self.scratch_, self.variable_);
+                N_VGetArrayPointer(ydot), self.scratch_, self.variable_, self.rad_);
     return 0;
   }
 
@@ -131,6 +134,7 @@ private:
   OpenSMOKE::KineticsMap_CHEMKIN& kin_;
   int ns_;
   bool nonnegative_, variable_;
+  CpuRadiation* rad_;  // not owned; nullptr: no radiation
   RhsScratch scratch_;
   double P_ = 0., rho_ = 0., cp_ = 0.;
   SUNContext ctx_ = nullptr;

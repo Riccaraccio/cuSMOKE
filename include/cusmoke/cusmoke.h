@@ -5,11 +5,13 @@
  * docs/integrator-choice.md). The physics is that of the sandbox's gas
  * reactor (reactors.h, gas_batch_nonisothermal_constantpressure):
  *
- *   dY_k/dt = MW_k wdot_k / rho        dT/dt = Q / (rho cp)
+ *   dY_k/dt = MW_k wdot_k / rho        dT/dt = (Q + divq_rad) / (rho cp)
  *
  * with wdot from the ideal-gas concentrations P/(R T) and rho, cp frozen over
  * dt, or (variable_properties, the sandbox's VARPROP) those of the state at
- * every evaluation. No radiation yet.
+ * every evaluation. divq_rad is the optically thin radiation of the sandbox
+ * (radiation.h, opensmoke_optically_thin: OpenSMOKE++'s kPlanckMix),
+ * -4 sigma kP (T^4 - T_env^4), with radiation_T_env > 0; 0 without.
  *
  * Plain C (C99), no CUDA types: a C or C++ program, Basilisk's qcc included,
  * uses it with this header and libcusmoke_c.so only. The library holds its
@@ -89,6 +91,8 @@ typedef struct {
   int variable_properties; /* 1: rho and cp of the state at every RHS evaluation, as the
                             * sandbox with VARPROP (the rho, cp of cusmoke_integrate are
                             * then unused); 0 (default): frozen over dt */
+  double radiation_T_env;  /* K; > 0: optically thin radiation to surroundings at this
+                            * temperature (the sandbox's TG0); 0 (default): none */
 } cusmoke_options;
 
 /* Counters and timings of one cusmoke_integrate call. */
@@ -150,7 +154,8 @@ CUSMOKE_API cusmoke_status cusmoke_mixture_properties(cusmoke_t handle, int n, c
  *            then each cell's own value at t (cusmoke_mixture_properties)
  *   sources  [n*(ns+1)] out, or NULL: at the states at t + dt, MW_k wdot_k
  *            [kg/(m^3 s)] for k < ns and the heat release Q [W/m^3] in slot
- *            ns, i.e. rho dY_k/dt and rho cp dT/dt (the sandbox's `sources`)
+ *            ns, plus divq_rad with radiation, i.e. rho dY_k/dt and
+ *            rho cp dT/dt (the sandbox's `sources`)
  *   status   [n] out, or NULL: cusmoke_cell_status of each cell
  *   stats    out, or NULL
  * Every cell must have a finite T > 0, a finite P > 0, finite Y_k with

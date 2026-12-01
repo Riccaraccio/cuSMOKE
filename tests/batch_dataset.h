@@ -10,7 +10,9 @@
 // default) rho and cp are frozen over dt (the physics of ReactorDevice.cuh);
 // with `properties variable` the RHS evaluates them from the state at every
 // call (the sandbox's VARPROP, docs/layout.md, "Variable rho and cp"), and
-// the file's rho and cp are those of y0, for information. y1 is what some
+// the file's rho and cp are those of y0, for information. With `radiation
+// T_env` dT/dt has the optically thin radiation to surroundings at T_env [K]
+// (src/Radiation.h; `radiation off` or no key: none). y1 is what some
 // integrator produced from y0 at the tolerances recorded in the file.
 //
 // File: a text header, one "key value" per line, then the line "data" and the
@@ -21,6 +23,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <limits>
 #include <sstream>
@@ -71,6 +74,7 @@ struct BatchDataset {
   double dt = 0.;                    // [s]
   Tolerances tol;                    // tolerances y1 was computed with
   bool variable_properties = false;  // header `properties variable`: rho, cp per RHS call
+  double radiation_T_env = 0.;       // header `radiation T_env` [K]; 0: no radiation
   std::vector<std::string> species;  // [ns]
   std::vector<std::int32_t> kind;    // [n] StateKind
   std::vector<std::int64_t> steps;   // [n] integrator steps per state, 0 if unknown
@@ -126,8 +130,12 @@ inline void write_dataset(const std::string& path, const BatchDataset& d) {
     << "rtol " << d.tol.rtol << "\n"
     << "atol_Y " << d.tol.atol_Y << "\n"
     << "atol_T " << d.tol.atol_T << "\n"
-    << "properties " << (d.variable_properties ? "variable" : "frozen") << "\n"
-    << "species";
+    << "properties " << (d.variable_properties ? "variable" : "frozen") << "\n";
+  if (d.radiation_T_env > 0.)
+    f << "radiation " << d.radiation_T_env << "\n";
+  else
+    f << "radiation off\n";
+  f << "species";
   for (const std::string& s : d.species)
     f << ' ' << s;
   f << "\ndata\n";
@@ -182,6 +190,14 @@ inline BatchDataset read_dataset(const std::string& path) {
       if (rest != "frozen" && rest != "variable")
         throw std::runtime_error(path + ": properties '" + rest + "' (frozen or variable)");
       d.variable_properties = (rest == "variable");
+    } else if (key == "radiation") {
+      if (rest != "off") {
+        char* end = nullptr;
+        d.radiation_T_env = std::strtod(rest.c_str(), &end);
+        if (end == rest.c_str() || *end != '\0' || !std::isfinite(d.radiation_T_env)
+            || !(d.radiation_T_env > 0.))
+          throw std::runtime_error(path + ": radiation '" + rest + "' (off or T_env in K)");
+      }
     } else if (key == "species")
       for (std::string s; v >> s;)
         species.push_back(s);
@@ -193,7 +209,7 @@ inline BatchDataset read_dataset(const std::string& path) {
 
   const Tolerances tol = d.tol;
   const double dt = d.dt;
-  d.resize(d.n, d.ns);  // keeps variable_properties
+  d.resize(d.n, d.ns);  // keeps variable_properties and radiation_T_env
   d.tol = tol;
   d.dt = dt;
   d.species = species;
@@ -220,6 +236,20 @@ inline void require_properties(const BatchDataset& d, bool variable, const std::
     throw std::runtime_error(path + ": a dataset with " + properties_name(d.variable_properties)
                              + " rho and cp, this run has " + properties_name(variable)
                              + " ones");
+}
+
+inline std::string radiation_name(double T_env) {
+  if (!(T_env > 0.))
+    return "no radiation";
+  char buf[64];
+  std::snprintf(buf, sizeof buf, "radiation to %g K", T_env);
+  return buf;
+}
+
+// Throws if d has radiation and the program does not implement it (option A).
+inline void require_no_radiation(const BatchDataset& d, const std::string& path) {
+  if (d.radiation_T_env > 0.)
+    throw std::runtime_error(path + ": a dataset with radiation, which this program does not have");
 }
 
 // The first n states of d (all of them for n < 0 or n >= d.n).

@@ -245,6 +245,7 @@ cusmoke_options cusmoke_default_options(void) {
   o.h0 = r.h0;
   o.device = -1;
   o.variable_properties = r.variable_properties ? 1 : 0;
+  o.radiation_T_env = 0.;
   return o;
 }
 
@@ -259,6 +260,7 @@ cusmoke_status cusmoke_init(const char* kinetics_folder, const cusmoke_options* 
     if (!(o.rtol > 0.) || !(o.atol_Y > 0.) || !(o.atol_T > 0.) || o.max_steps < 1
         || o.jacobian_age < 1 || (o.warp_per_state != 0 && o.warp_per_state != 1)
         || (o.variable_properties != 0 && o.variable_properties != 1)
+        || !(o.radiation_T_env >= 0.) || !std::isfinite(o.radiation_T_env)
         || !(o.h_min >= 0.) || !(o.h_max >= 0.) || !(o.h0 >= 0.))
       throw InvalidArgument("invalid options");
     if (o.lanes_per_state != 0 && o.lanes_per_state != 8 && o.lanes_per_state != 16
@@ -292,6 +294,8 @@ cusmoke_status cusmoke_init(const char* kinetics_folder, const cusmoke_options* 
         const MechanismTables mt = tables_from_opensmoke(kin, ptree);
         h->tt = thermo_tables_from_opensmoke(ptree);
         h->names = species_names_from_opensmoke(ptree);
+        if (o.radiation_T_env > 0.)
+          h->ro.radiation = radiation_from_opensmoke(ptree, o.radiation_T_env);
         h->ns = mt.ns;
         h->nr = mt.nr;
         h->pattern = jacobian_pattern(mt, ThirdBody::Exact);
@@ -446,7 +450,8 @@ cusmoke_status cusmoke_integrate(cusmoke_t h, int n, double dt, double* y, const
     if (sources) {
       t = Clock::now();
       h->dy_d.reserve(h->cap * nv);
-      batch_rhs(0., n, y_d, h->dy_d.data(), P_d, rho_d, cp_d, h->mech->view(), h->thermo->view());
+      batch_rhs(0., n, y_d, h->dy_d.data(), P_d, rho_d, cp_d, h->mech->view(), h->thermo->view(),
+                h->ro.radiation);
       cuda(cudaGetLastError(), "batch_rhs");
       cuda(cudaDeviceSynchronize(), "batch_rhs");
       seconds_sources = since(t);

@@ -7,7 +7,7 @@
 std::vector<double> eval_reactor_rhs(const MechanismView& m, const ThermoView& th,
                                      const std::vector<double>& y, const std::vector<double>& P,
                                      const std::vector<double>& rho,
-                                     const std::vector<double>& cp) {
+                                     const std::vector<double>& cp, const Radiation& rad) {
   const int n = static_cast<int>(P.size());
   if (n == 0)
     return {};
@@ -29,7 +29,8 @@ std::vector<double> eval_reactor_rhs(const MechanismView& m, const ThermoView& t
   // All bytes 0xFF is a NaN: an entry the kernel misses fails the comparison.
   CUDA_CHECK(cudaMemset(d_dy, 0xFF, ny * sizeof(double)));
 
-  batch_rhs(0., n, d_y, d_dy, d_P, variable ? nullptr : d_rho, variable ? nullptr : d_cp, m, th);
+  batch_rhs(0., n, d_y, d_dy, d_P, variable ? nullptr : d_rho, variable ? nullptr : d_cp, m, th,
+            rad);
   CUDA_CHECK(cudaDeviceSynchronize());  // reports execution errors here
 
   std::vector<double> dy(ny);

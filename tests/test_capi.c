@@ -120,6 +120,10 @@ int main(int argc, char** argv) {
   opt.lanes_per_state = 12;
   s = cusmoke_init(argv[1], &opt, &h);
   CHECK(s == CUSMOKE_ERROR_INVALID_ARGUMENT, "12 lanes: status %d", (int)s);
+  opt = cusmoke_default_options();
+  opt.radiation_T_env = -300.;
+  s = cusmoke_init(argv[1], &opt, &h);
+  CHECK(s == CUSMOKE_ERROR_INVALID_ARGUMENT, "radiation_T_env < 0: status %d", (int)s);
 
   s = cusmoke_init(argv[1], NULL, &h);
   if (s != CUSMOKE_SUCCESS) {

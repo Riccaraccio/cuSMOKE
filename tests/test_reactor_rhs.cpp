@@ -14,13 +14,19 @@
 // of the clamped state (any positive values would do: f is linear in 1/rho).
 // Then the same states with variable rho and cp (batch_rhs with null rho and
 // cp, against reactor_rhs with `variable`: rho and cp of the bounded state at
-// the call, docs/layout.md, "Variable rho and cp").
+// the call, docs/layout.md, "Variable rho and cp"). Then both again with the
+// optically thin radiation to 300 K surroundings (batch_rhs with a Radiation,
+// src/Radiation.cuh, against reactor_rhs with a CpuRadiation, OpenSMOKE++'s
+// own kPlanckMix): the dT/dt scale adds |divq_rad| / (rho cp), the species
+// rows must equal those without radiation bit for bit, and radiation must
+// change dT/dt somewhere.
 //
 // Errors are scaled by the gross rates (opensmoke_reference.h), carried
 // through the same factors: MW_k/rho for dY_k/dt, 1/(rho cp) for dT/dt.
 // Target 1e-10 (CLAUDE.md).
 #include "MechanismView.cuh"
 #include "ThermoView.cuh"
+#include "opensmoke/RadiationFromOpenSMOKE.h"
 #include "opensmoke_reference.h"  // the only OpenSMOKE++ include in this executable
 #include "rhs_eval.h"
 #include <algorithm>
@@ -161,6 +167,12 @@ int main(int argc, char** argv) {
   // the clamped state. Pass 2 (below) compares, once the GPU has these inputs.
   std::vector<double> rho(n), cp(n), dy_ref(st.y.size()), dy_scale(st.y.size());
   std::vector<double> dy_ref_v(st.y.size()), dy_scale_v(st.y.size());  // variable
+  // With radiation (r: frozen, rv: variable rho and cp).
+  const double T_env = 300.;
+  CpuRadiation crad(ptree, T_env);
+  const Radiation rad = radiation_from_opensmoke(ptree, T_env);
+  std::vector<double> dy_ref_r(st.y.size()), dy_scale_r(st.y.size());
+  std::vector<double> dy_ref_rv(st.y.size()), dy_scale_rv(st.y.size());
   std::vector<double> yc(ns), wscale;
   Reference ref(ns, nr);
   RhsScratch scratch(ns);
@@ -198,6 +210,19 @@ int main(int argc, char** argv) {
     ev[ns] = heat_release_scale(wscale, ref, T) / (rho[s] * cp_v);
     reactor_rhs(thermodynamicsMap, kineticsMap, st.P[s], 0., 0., y, &dy_ref_v[s * nv], scratch,
                 true);
+
+    // Radiation: the same, dT/dt's scale widened by |divq_rad|.
+    const double qrad = std::abs(crad.divq(T, st.P[s], ref.x.data()));
+    double* er = &dy_scale_r[s * nv];
+    double* erv = &dy_scale_rv[s * nv];
+    for (int k = 0; k < ns; ++k)
+      er[k] = erv[k] = e[k];
+    er[ns] = (heat_release_scale(wscale, ref, T) + qrad) / (rho[s] * cp[s]);
+    erv[ns] = (heat_release_scale(wscale, ref, T) + qrad) / (rho[s] * cp_v);
+    reactor_rhs(thermodynamicsMap, kineticsMap, st.P[s], rho[s], cp[s], y, &dy_ref_r[s * nv],
+                scratch, false, &crad);
+    reactor_rhs(thermodynamicsMap, kineticsMap, st.P[s], 0., 0., y, &dy_ref_rv[s * nv], scratch,
+                true, &crad);
   }
   std::printf("reactor_rhs: ns = %d, nr = %d, %d states (%d with T clamped, %d with Y clamped)\n",
               ns, nr, n, clamped_T, clamped_Y);
@@ -233,7 +258,32 @@ int main(int argc, char** argv) {
 
   const std::vector<double> dy = eval_reactor_rhs(mech.view(), thermo.view(), st.y, st.P, rho, cp);
   const std::vector<double> dy_v = eval_reactor_rhs(mech.view(), thermo.view(), st.y, st.P, {}, {});
-  const int failed = compare("frozen", dy, dy_ref, dy_scale)
-                     + compare("variable", dy_v, dy_ref_v, dy_scale_v);
+  const std::vector<double> dy_r =
+      eval_reactor_rhs(mech.view(), thermo.view(), st.y, st.P, rho, cp, rad);
+  const std::vector<double> dy_rv =
+      eval_reactor_rhs(mech.view(), thermo.view(), st.y, st.P, {}, {}, rad);
+  int failed = compare("frozen", dy, dy_ref, dy_scale)
+               + compare("variable", dy_v, dy_ref_v, dy_scale_v)
+               + compare("radiation, frozen", dy_r, dy_ref_r, dy_scale_r)
+               + compare("radiation, variable", dy_rv, dy_ref_rv, dy_scale_rv);
+
+  // Radiation touches dT/dt only, and must change it on some state.
+  int radiating = 0;
+  for (int k = 0; k < rad_species_count; ++k)
+    radiating += (rad.index[k] >= 0);
+  int species_differ = 0, T_changed = 0;
+  for (int s = 0; s < n; ++s) {
+    for (int k = 0; k < ns; ++k)
+      species_differ += (dy_r[s * nv + k] != dy[s * nv + k])
+                        + (dy_rv[s * nv + k] != dy_v[s * nv + k]);
+    T_changed += (dy_r[s * nv + ns] != dy[s * nv + ns]);
+  }
+  std::printf("reactor_rhs: radiation (%d radiating species, T_env %.0f K) changes dT/dt on %d "
+              "of %d states; species rows that differ: %d\n",
+              radiating, T_env, T_changed, n, species_differ);
+  if (species_differ > 0 || (radiating > 0 && T_changed == 0)) {
+    std::fprintf(stderr, "reactor_rhs: FAILED, radiation changed species rows or no dT/dt\n");
+    ++failed;
+  }
   return failed > 0 ? 1 : 0;
 }

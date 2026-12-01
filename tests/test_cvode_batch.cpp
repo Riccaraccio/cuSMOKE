@@ -99,6 +99,7 @@ int main(int argc, char** argv) {
 
     const BatchDataset ref = read_dataset(argv[2]);
     require_properties(ref, false, argv[2]);  // option A freezes rho and cp
+    require_no_radiation(ref, argv[2]);       // and has no radiation in cvode_batch
     if (ref.ns != static_cast<int>(thermodynamicsMap.NumberOfSpecies())
         || ref.species != thermodynamicsMap.NamesOfSpecies())
       throw std::runtime_error(std::string(argv[2]) + ": species differ from the mechanism's");

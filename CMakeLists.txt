@@ -345,6 +345,12 @@ if(CUSMOKE_WITH_OPENSMOKE)
       add_test(NAME batchreactor_${mech}
                COMMAND cusmoke_batchreactor --input ${CMAKE_BINARY_DIR}/batchreactor/${mech}.dic
                        --engine both --tol 1e-6 --threads 4)
+      # Variable rho and cp: the GPU integrates each case over its own interval
+      # (rosw_batch's dt_per_state) instead of rho / w.
+      add_test(NAME batchreactor_variable_${mech}
+               COMMAND cusmoke_batchreactor --input ${CMAKE_BINARY_DIR}/batchreactor/${mech}.dic
+                       --engine both --tol 1e-6 --threads 4 --properties variable
+                       --output ${BR_OUTPUT}_variable)
     endif()
   endforeach()
   # Analytic integrator test (docs/analytic.md): batches of the toy mechanism
@@ -532,6 +538,49 @@ if(CUSMOKE_WITH_OPENSMOKE)
                                  rosw_batch_variable_thread_${batch}_${mech}
                                  capi_variable_${batch}_${mech} PROPERTIES
                                  FIXTURES_REQUIRED reference_variable_${batch}_${mech}
+                                 SKIP_RETURN_CODE 77)
+          endif()
+          # Optically thin radiation to 300 K surroundings (the sandbox's
+          # opensmoke_optically_thin; docs/rosenbrock.md, "Radiation") on the
+          # same batches: the reference with OpenSMOKE++'s kPlanckMix, the CPU
+          # twin, option C (warp and thread) and the C API against it. Then
+          # radiation with variable rho and cp, on burning.
+          if(batch STREQUAL "ignition" OR batch STREQUAL "burning")
+            set(rref ${CMAKE_BINARY_DIR}/reference/${mech}_${batch}_radiation.bin)
+            add_test(NAME reference_radiation_${batch}_${mech}
+                     COMMAND make_reference ${dir} ${batch} ${rref} --n 200 --radiation 300)
+            set_tests_properties(reference_radiation_${batch}_${mech} PROPERTIES
+                                 FIXTURES_SETUP reference_radiation_${batch}_${mech})
+            add_test(NAME rosw_cpu_radiation_${batch}_${mech}
+                     COMMAND test_rosw_cpu ${dir} ${rref} --max ${rosw_max_${batch}})
+            add_test(NAME rosw_batch_radiation_${batch}_${mech}
+                     COMMAND test_rosw_batch ${dir} ${rref} --max ${rosw_max_${batch}})
+            add_test(NAME rosw_batch_radiation_thread_${batch}_${mech}
+                     COMMAND test_rosw_batch ${dir} ${rref} --max ${rosw_max_${batch}}
+                             --warp 0 --share-jacobian 0)
+            add_test(NAME capi_radiation_${batch}_${mech}
+                     COMMAND test_capi_dataset ${dir} ${rref} --max ${rosw_max_${batch}})
+            set_tests_properties(rosw_cpu_radiation_${batch}_${mech}
+                                 rosw_batch_radiation_${batch}_${mech}
+                                 rosw_batch_radiation_thread_${batch}_${mech}
+                                 capi_radiation_${batch}_${mech} PROPERTIES
+                                 FIXTURES_REQUIRED reference_radiation_${batch}_${mech}
+                                 SKIP_RETURN_CODE 77)
+          endif()
+          if(batch STREQUAL "burning")
+            set(vrref ${CMAKE_BINARY_DIR}/reference/${mech}_${batch}_variable_radiation.bin)
+            add_test(NAME reference_variable_radiation_${batch}_${mech}
+                     COMMAND make_reference ${dir} ${batch} ${vrref} --n 200
+                             --properties variable --radiation 300)
+            set_tests_properties(reference_variable_radiation_${batch}_${mech} PROPERTIES
+                                 FIXTURES_SETUP reference_variable_radiation_${batch}_${mech})
+            add_test(NAME rosw_batch_variable_radiation_${batch}_${mech}
+                     COMMAND test_rosw_batch ${dir} ${vrref} --max ${rosw_max_${batch}})
+            add_test(NAME capi_variable_radiation_${batch}_${mech}
+                     COMMAND test_capi_dataset ${dir} ${vrref} --max ${rosw_max_${batch}})
+            set_tests_properties(rosw_batch_variable_radiation_${batch}_${mech}
+                                 capi_variable_radiation_${batch}_${mech} PROPERTIES
+                                 FIXTURES_REQUIRED reference_variable_radiation_${batch}_${mech}
                                  SKIP_RETURN_CODE 77)
           endif()
         endforeach()

@@ -18,8 +18,8 @@
 
 namespace {
 
-// device_batch_reactor_rhs with radiation, one thread per state: batch_rhs
-// does not take a Radiation yet.
+// device_batch_reactor_rhs with radiation, one thread per state (written
+// before batch_rhs took a Radiation; it does the same).
 template <int MaxNs>
 __global__ void rhs_rad_kernel(const int n, const double* y, double* dy, const double* P,
                                const double* rho, const double* cp, const MechanismView m,

@@ -40,8 +40,9 @@ public:
       throw std::invalid_argument("RoswTwin: threads < 1");
     boost::filesystem::path path = folder;
     OpenSMOKE::CheckKineticsFolder(path);
+    xml_ = (path / "kinetics.xml").string();
     boost::property_tree::ptree ptree;  // large for big mechanisms: freed after setup
-    boost::property_tree::read_xml((path / "kinetics.xml").string(), ptree);
+    boost::property_tree::read_xml(xml_, ptree);
     workers_.resize(threads);
     for (Worker& w : workers_) {
       w.thermo.reset(new OpenSMOKE::ThermodynamicsMap_CHEMKIN(ptree, false));
@@ -67,6 +68,31 @@ public:
   // formulas at the rho and cp of its state (ReactorProblem::set_properties).
   void set_frozen_jacobian(bool f) { frozen_jacobian_ = f; }
 
+  // With radiation datasets: true puts the radiation term in every J too
+  // (ReactorProblem::set_radiation); false (default) leaves it out, as the
+  // GPU kernels do.
+  void set_radiation_jacobian(bool r) { radiation_jacobian_ = r; }
+
+  // Per-thread radiation (OpenSMOKE++'s transport maps, read from
+  // kinetics.xml again) for surroundings at T_env [K]; T_env <= 0 drops it.
+  // integrate() calls it with the dataset's T_env; a caller that runs
+  // something else on the twin's threads (test_rosw_cpu: serial CVODE) may
+  // call it first and take radiation(j).
+  void prepare_radiation(double T_env) {
+    if (!(T_env > 0.)) {
+      for (Worker& w : workers_)
+        w.rad.reset();
+      return;
+    }
+    if (workers_[0].rad && workers_[0].rad->T_env == T_env)
+      return;
+    boost::property_tree::ptree ptree;
+    boost::property_tree::read_xml(xml_, ptree);
+    for (Worker& w : workers_)
+      w.rad.reset(new CpuRadiation(ptree, T_env));
+  }
+  CpuRadiation* radiation(int j) { return workers_[j].rad.get(); }
+
   // Throws if the dataset's species are not the mechanism's, in order.
   void check_species(const BatchDataset& d, const std::string& name) const {
     if (d.ns != static_cast<int>(workers_[0].thermo->NumberOfSpecies())
@@ -75,13 +101,14 @@ public:
   }
 
   // Integrates every state of d from d.y0 over d.dt, with d's properties
-  // (frozen or variable rho and cp). y: the end states, in the layout of d.y1. jacobian_noise > 0: every J is perturbed by that
+  // (frozen or variable rho and cp) and radiation. y: the end states, in the layout of d.y1. jacobian_noise > 0: every J is perturbed by that
   // relative amount (ReactorProblem::set_jacobian_noise, seeded by the state
   // index, so the result does not depend on the thread that ran it).
   std::vector<TwinResult> integrate(const BatchDataset& d, const RoswOptions& o,
                                     std::vector<double>& y, double jacobian_noise = 0.) {
     const std::size_t nv = d.nv();
     y = d.y0;
+    prepare_radiation(d.radiation_T_env);
     std::vector<TwinResult> res(d.n);
     std::string thrown;  // the first exception from a state
 #pragma omp parallel for num_threads(threads()) schedule(dynamic, 1)
@@ -94,6 +121,7 @@ public:
       TwinResult& r = res[s];
       p.set_state(d.P[s], d.rho[s], d.cp[s]);
       p.set_properties(d.variable_properties, frozen_jacobian_);
+      p.set_radiation(workers_[j].rad.get(), radiation_jacobian_);
       p.set_jacobian_noise(jacobian_noise, static_cast<std::uint64_t>(s));
       const auto a = std::chrono::steady_clock::now();
       try {
@@ -116,12 +144,14 @@ private:
     std::unique_ptr<OpenSMOKE::ThermodynamicsMap_CHEMKIN> thermo;
     std::unique_ptr<OpenSMOKE::KineticsMap_CHEMKIN> kin;
     std::unique_ptr<ReactorProblem> problem;
+    std::unique_ptr<CpuRadiation> rad;  // nullptr: no radiation
   };
+  std::string xml_;  // <folder>/kinetics.xml
   std::vector<Worker> workers_;
   MechanismTables mt_;
   ThermoTables tt_;
   std::unique_ptr<RoswLinearAlgebra> la_;
-  bool frozen_jacobian_ = false;
+  bool frozen_jacobian_ = false, radiation_jacobian_ = false;
 };
 
 // Median (upper, for an even count) and maximum of a list; T{} if empty.
