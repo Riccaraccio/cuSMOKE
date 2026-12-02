@@ -8,7 +8,10 @@
 # (default here: all six configurations). Results in bench/results/flame_a30_<job>/:
 # node.txt (node, GPU and its other processes before and after), capi_sources.txt
 # (the C API against OpenSMOKE++ on this GPU, first), the runs, timing.txt/.csv.
-# The flame is serial; the 16 slots keep other jobs off the cores it runs on.
+# The flame is serial: 1 slot (a 16-slot request starved for a day on acch2.q,
+# whose slots are taken one at a time by single-core jobs; job 671157).
+# Long runs (CRECK 368/621): qsub -l h_rt=120:00:00 ...; pin a GPU job to a node
+# (-l h=node-c-1) to keep two GPU jobs off the same A30.
 #$ -N cusmoke_flame
 #$ -S /bin/bash
 #$ -cwd
@@ -17,8 +20,8 @@
 #$ -l h_rt=06:00:00
 #$ -q acch2.q
 #$ -l h=node-c-1|node-c-2  # GPU nodes of acch2.q
-#$ -pe smp 16
-#$ -binding linear:16
+#$ -pe smp 1
+#$ -binding linear:1
 cd "${SGE_O_WORKDIR:-$PWD}"
 set -uo pipefail
 
@@ -42,7 +45,7 @@ node_state() {
 node_state start > "$out/node.txt" 2>&1
 
 # The rates on this GPU first: a wrong GPU result makes the timings meaningless
-for m in hydrogen gri30 creck2003_c1c3_ht_114; do
+for m in $(printf "%s\n" hydrogen gri30 creck2003_c1c3_ht_114 "$@" | awk '!seen[$0]++'); do
   build/test_capi_sources "tests/kinetics/$m/kinetics-compiled" >> "$out/capi_sources.txt" 2>&1 \
     || { echo "capi_sources $m FAILED" | tee -a "$out/capi_sources.txt"; exit 1; }
 done
