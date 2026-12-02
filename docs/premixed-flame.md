@@ -11,6 +11,13 @@ the CPU. cuSMOKE supplies two things:
 Not to be confused with `docs/flames.md`, which is the sandbox's laminar-flame
 dumps replayed as batch-reactor datasets.
 
+**Result (A30, CRECK 114):** 1.85× faster than OpenSMOKE++ v0.23.0 as it is,
+with the same converged flame. Of that, 1.39× comes from the split Jacobian on
+the CPU alone. Against that split CPU baseline the GPU gives 1.33×, the whole
+Amdahl ceiling: the chemistry is down to 2.4% of the run, and transport (54%)
+and the solver's own work (42%) remain on the CPU. GRI: 1.35×, of which the
+GPU gives 1.13× over its baseline. H2/CO: no gain.
+
 ## Where the code is
 
 | What | Where |
@@ -168,8 +175,8 @@ whole run.
 run of a mechanism. It still varies from 11.6 to 15.4 s on GRI and from 111 to
 185 s on CRECK 114, the same session's load and thermal throttling. Wall-time
 differences under about 30% between runs are therefore not significant here.
-The per-part timers carry the conclusions below; the A30 node, dedicated, is
-for the definitive numbers.
+The per-part timers carry the conclusions below; the A30 runs (next
+section) are the definitive numbers.
 
 What the laptop shows:
 
@@ -208,6 +215,123 @@ What the laptop shows:
    **Amdahl:** with all the chemistry free, split-cpu on CRECK 114 would
    still take about 262 s. The GPU can win at most 1.34× over the fair CPU
    baseline on this flame, and the laptop's GPU wins far less.
+
+## M2.3 on the A30 (job 671157)
+
+`bench/flame/sge_flame_timing.sh` (1 slot, `qalter`ed from 16: the node's
+slots were full of single-core jobs) on node-c-2: A30, EPYC 9684X, Release,
+serial CPU, 2026-12-02. The flame was built on the cluster from the same two
+`cusmoke-flame` commits, with MKL 2025.3 and linked `--as-needed`, since the
+compute nodes have no `libconfig++`. Data: `bench/results/flame_a30_671157/`
+(git-ignored).
+
+`test_capi_sources` passes first on this GPU, with errors around 1e-13 as on
+the laptop. The warp kernel takes 0.09, 0.12 and 0.52 ms for 500 states of
+H2/CO, GRI and CRECK 114; the thread kernel takes 43, 9.5 and 14 ms.
+
+Every run converges to the same flame as the A30's own `cpu` run and the
+laptop's reference:
+
+- same S_L to 10 digits;
+- same grid;
+- profiles within 2e-10 of each species' peak (H2/CO, GRI) and within 3e-5
+  for the trace HO2CHO (CRECK 114).
+
+The node ran other users' CPU jobs at load 176–192 throughout. That load was
+steady: transport, the same CPU work in every run, varies only from 155 to
+161 s on CRECK 114 and from 15.2 to 15.5 s on GRI across the six
+configurations. Comparisons between runs are reliable, but the absolute CPU
+times are those of a loaded node: slower than the laptop's i7 per core on
+CRECK 114 (535 s against 421 s).
+
+Times in seconds; columns as in the laptop table.
+
+| Mechanism | Run | Wall | Properties | Transport | Kinetics | of which GPU kernel | Blocks |
+|---|---|---|---|---|---|---|---|
+| H2/CO | cpu | 4.6 | 2.32 | 0.93 | 1.26 | | |
+| | gpu-warp | 4.9 | 2.06 | 0.85 | 1.09 | 0.54 | |
+| | gpu-thread | 6.0 | 3.23 | 0.86 | 2.24 | 1.72 | |
+| | split-cpu | 4.6 | 2.02 | 1.00 | 0.87 | | 0.11 |
+| | split-gpu | 4.7 | 1.79 | 0.87 | 0.79 | 0.42 | 0.03 |
+| | split-gpujac | 4.2 | 1.88 | 0.89 | 0.87 | | 0.04 |
+| GRI | cpu | 47.4 | 30.69 | 15.25 | 14.76 | | |
+| | gpu-warp | 35.9 | 19.43 | 15.20 | 3.55 | 1.71 | |
+| | gpu-thread | 49.3 | 33.57 | 15.27 | 17.62 | 15.77 | |
+| | split-cpu | 39.6 | 21.94 | 15.19 | 6.06 | | 1.56 |
+| | split-gpu | 35.0 | 17.75 | 15.48 | 1.56 | 0.75 | 0.38 |
+| | split-gpujac | 38.8 | 21.98 | 15.23 | 6.07 | | 0.39 |
+| CRECK 114 | cpu | 535.3 | 407.18 | 161.08 | 242.35 | | |
+| | gpu-warp | 298.2 | 176.95 | 155.33 | 18.61 | 12.03 | |
+| | gpu-thread | 435.4 | 312.61 | 155.81 | 153.77 | 147.32 | |
+| | split-cpu | 384.2 | 218.58 | 159.15 | 56.11 | | 38.78 |
+| | split-gpu | 288.7 | 163.96 | 156.15 | 4.62 | 2.99 | 2.42 |
+| | split-gpujac | 341.9 | 215.61 | 156.28 | 55.95 | | 2.96 |
+
+**Speedups over OpenSMOKE++ v0.23.0 as it is** (`cpu`, wall):
+
+| Mechanism | split-cpu (no GPU) | gpu-warp | split-gpu | split-gpu over split-cpu |
+|---|---|---|---|---|
+| H2/CO | 0.98× | 0.93× | 0.98× | 1.00× |
+| GRI | 1.20× | 1.32× | **1.35×** | 1.13× |
+| CRECK 114 | 1.39× | 1.80× | **1.85×** | **1.33×** |
+
+On H2/CO every configuration falls within about 10% of the others
+(split-gpujac 4.2 s, gpu-thread 6.0 s). At 4.6 s in all and 1.3 s of
+kinetics, there is nothing to win.
+
+What the A30 changes from the laptop:
+
+1. **The rates are nearly free on the GPU.** On CRECK 114 the rates of the
+   whole run go from 242 s (CPU) to 18.6 s with one GPU call per residual
+   (13×). With the split they go from 56 + 39 = 95 s (split-cpu) to
+   4.6 + 2.4 = 7.0 s (split-gpu, 13.5×). A residual call costs 0.57 ms
+   (0.37 kernel, 0.15 copies), against a CPU's 7.4 ms for the same ~112
+   points. Even per call, without the split, the GPU now wins on GRI (14.8 →
+   3.6 s) as well as on CRECK 114.
+
+2. **The fair baseline is still split-cpu,** and against it the GPU gives
+   1.33× on CRECK 114 and 1.13× on GRI. That is the Amdahl ceiling, reached:
+   split-cpu with zero chemistry would take 384 − 95 = 289 s on CRECK 114,
+   and split-gpu takes 288.7 s.
+
+3. **What is left is not chemistry.** Of split-gpu's 289 s on CRECK 114:
+   - transport: 156 s (54%), on the CPU;
+   - the rest outside `Properties()`: 122 s (42%), the diffusion fluxes,
+     derivatives, the block LU and the DAE/NLS bookkeeping;
+   - all chemistry together: 7 s (2.4%).
+
+   Any further gain must come from transport and from that rest, not from the
+   rates.
+
+4. **With chemistry on the GPU the split hardly matters.** gpu-warp (298 s)
+   and split-gpu (289 s) are within 3% on CRECK 114, because the Jacobian's
+   chemistry calls are already cheap on the GPU. The split is what the *CPU*
+   needs.
+
+### Outlook for larger mechanisms
+
+This is a structural argument, not a measurement: no flame larger than
+CRECK 114 has been run.
+
+After the split, each Jacobian evaluates the rates (Ns+2)·Np times but the
+transport properties 3·(Ns+2)·Np times, in the finite-difference groups.
+That ratio is independent of the mechanism. Measured per point on the laptop:
+
+| Mechanism | Kinetics | Transport | Kinetics ÷ transport |
+|---|---|---|---|
+| H2/CO | 2.9 µs | 1.8 µs | 1.6 |
+| GRI | 10.8 µs | 8.1 µs | 1.3 |
+| CRECK 114 | 52 µs | 30 µs | 1.7 |
+
+Kinetics grows with the number of reactions, transport roughly with Ns². The
+chemistry share of a split-cpu run, and so the GPU's ceiling over it, should
+therefore stay near CRECK 114's 1.33× for the larger CRECK mechanisms, not
+grow with them. Two things would raise the ceiling:
+
+- **Cheaper transport in the Jacobian, on the CPU.** Each finite-difference
+  group recomputes the properties of every point, though it perturbs only a
+  third of them.
+- **Transport on the GPU** (roadmap, Phase 5).
 
 ## M2.4: split Jacobian
 
