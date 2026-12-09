@@ -48,7 +48,7 @@ extern "C" {
 #endif
 
 /* Bumped when a declaration below changes. */
-#define CUSMOKE_API_VERSION 2
+#define CUSMOKE_API_VERSION 3
 
 typedef struct cusmoke_s* cusmoke_t; /* opaque handle: one mechanism on one GPU */
 
@@ -109,6 +109,9 @@ typedef struct {
   double seconds_solve;     /* the integration on the GPU */
   double seconds_sources;   /* the source terms (0 if not asked for) */
   size_t device_bytes;      /* device memory the handle holds, mechanism tables excluded */
+  double seconds_transport; /* cusmoke_transport_properties: its kernels (GPU time) */
+  long long transport_shared; /* cusmoke_transport_properties: states in runs that shared
+                               * their binary diffusion matrix */
 } cusmoke_stats;
 
 CUSMOKE_API cusmoke_options cusmoke_default_options(void);
@@ -187,6 +190,39 @@ CUSMOKE_API cusmoke_status cusmoke_integrate(cusmoke_t handle, int n, double dt,
 CUSMOKE_API cusmoke_status cusmoke_source_terms(cusmoke_t handle, int n, const double* y,
                                                 const double* P, double* sources,
                                                 cusmoke_stats* stats);
+
+/* Transport properties of n states (Phase 2: the transport of the premixed
+ * flame, docs/flame-transport.md), as OpenSMOKE++'s
+ * TransportPropertiesMap_CHEMKIN gives them from the same kinetics.xml, with
+ * X the mole fractions from Y as given (not clipped nor normalized):
+ *   y        [n*(ns+1)] the states (the batch layout above)
+ *   P        [n] Pa
+ *   lambda   [n] out: mixture thermal conductivity [W/(m K)]
+ *            (ThermalConductivity)
+ *   gamma    [n*ns] out: mixture-averaged diffusion coefficients [m^2/s]
+ *            (MassDiffusionCoefficients, no species bundling)
+ *   theta    [n*nl] out, or NULL: thermal diffusion ratios of the nl light
+ *            species (ThermalDiffusionRatios; entry l of a state is that of
+ *            species cusmoke_transport_light_species(handle, l))
+ *   stats    out, or NULL: n, seconds, seconds_host, seconds_transfer
+ *            (copies, GPU time) and seconds_transport (kernels, GPU time)
+ * Consecutive states with bitwise equal T and P share their binary diffusion
+ * coefficients (one matrix per run, as a flame Jacobian's columns at one
+ * point); a state's results are the same bits whatever its neighbours.
+ * Every state must have a finite T > 0, a finite P > 0, finite Y_k and
+ * sum_k Y_k/MW_k > 0; otherwise CUSMOKE_ERROR_INVALID_ARGUMENT, naming the
+ * first bad state. CUSMOKE_ERROR_MECHANISM if kinetics.xml has no transport
+ * data this function reads (CHEMKIN, version 07-12-2023). */
+CUSMOKE_API cusmoke_status cusmoke_transport_properties(cusmoke_t handle, int n, const double* y,
+                                                        const double* P, double* lambda,
+                                                        double* gamma, double* theta,
+                                                        cusmoke_stats* stats);
+
+/* Number of light species (MW <= 5 kg/kmol), which have thermal diffusion
+ * ratios; -1 if the mechanism has no transport data. */
+CUSMOKE_API int cusmoke_transport_num_light(cusmoke_t handle);
+/* Species index of light species l, 0 <= l < nl; -1 if out of range. */
+CUSMOKE_API int cusmoke_transport_light_species(cusmoke_t handle, int l);
 
 #ifdef __cplusplus
 }
