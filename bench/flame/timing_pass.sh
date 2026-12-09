@@ -12,6 +12,11 @@
 #   split-cpu      split Jacobians (M2.4), chemistry blocks on the CPU, CPU residual
 #   split-gpu      split Jacobians, blocks and residual rates on the GPU (warp)
 #   split-gpujac   split Jacobians, blocks on the GPU (warp), residual rates on the CPU
+#   split-cpu-tp, split-gpu-tp   as split-cpu, split-gpu, with the transport of the
+#                  points a finite-difference group leaves unchanged reused
+#                  (@SplitJacobianTransport points)
+#   split-cpu-tt, split-gpu-tt   also the T-only species properties reused at the
+#                  Y columns (@SplitJacobianTransport temperature)
 # Default mechanisms: hydrogen gri30 creck2003_c1c3_ht_114. Serial CPU
 # (OMP_NUM_THREADS=MKL_NUM_THREADS=1), as OpenSMOKE++'s flame is serial.
 set -uo pipefail
@@ -31,6 +36,10 @@ for m in "${mechs[@]}"; do
       split-cpu)    extra=("@SplitJacobian true;") ;;
       split-gpu)    extra=("@SplitJacobian true;" "@cuSMOKE true;") ;;
       split-gpujac) extra=("@SplitJacobian true;" "@cuSMOKE true;" "@cuSMOKEResidual false;") ;;
+      split-cpu-tp) extra=("@SplitJacobian true;" "@SplitJacobianTransport points;") ;;
+      split-cpu-tt) extra=("@SplitJacobian true;" "@SplitJacobianTransport temperature;") ;;
+      split-gpu-tp) extra=("@SplitJacobian true;" "@cuSMOKE true;" "@SplitJacobianTransport points;") ;;
+      split-gpu-tt) extra=("@SplitJacobian true;" "@cuSMOKE true;" "@SplitJacobianTransport temperature;") ;;
       *) echo "unknown configuration $r" >&2; exit 2 ;;
     esac
     "$here/run_flame.sh" "$exe" "$here/$m" "$results" "$r" ${extra[@]+"${extra[@]}"}

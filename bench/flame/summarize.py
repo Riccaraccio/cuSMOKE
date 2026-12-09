@@ -7,6 +7,11 @@
 points, Properties() calls and point evaluations, and the Properties() timers
 (thermo, transport, kinetics; with cuSMOKE the GPU's host, transfer and kernel
 times; with @SplitJacobian the split Jacobians' chemistry), all in seconds.
+Also the transport reuse counters (@SplitJacobianTransport: points computed from
+scratch, with the T-only properties reused, reused whole) and the solvers' own
+CPU times summed over the run: Jacobian construction, LU factorizations and
+linear solves of the block-tridiagonal NLS and DAE kernels (the DAE ones only
+from the OpenSMOKE++ branch transport-reuse on).
 """
 import csv
 import os
@@ -27,6 +32,21 @@ KEYS = [
     ("split_states", r"^\s*split Jacobian states:\s*(\S+)"),
     ("split_chemistry", r"^\s*split Jacobian chemistry \[s\]:\s*(\S+)"),
     ("cpu_total", r"Time to complete the overall simulation:\s*(\S+)"),
+    ("tr_full", r"^\s*transport points full:\s*(\S+)"),
+    ("tr_temp", r"^\s*transport points T reused:\s*(\S+)"),
+    ("tr_reused", r"^\s*transport points reused:\s*(\S+)"),
+]
+
+# Printed once per NLS or DAE solve: summed over the run
+SUMS = [
+    ("nls_jac", r"^Cumulative CPU for constructing the Jacobian \(full\):\s*(\S+)"),
+    ("nls_lu", r"^Cumulative CPU for factorizing the Jacobian:\s*(\S+)"),
+    ("nls_solve", r"^Cumulative CPU for solving the linear system:\s*(\S+)"),
+    ("dae_cpu", r"^ \* CPU time \(s\):\s*(\S+)"),
+    ("dae_jac", r"^ \* CPU Jacobians \(s\):\s*(\S+)"),
+    ("dae_lu", r"^ \* CPU factorizations \(s\):\s*(\S+)"),
+    ("dae_solve", r"^ \* CPU linear solutions \(s\):\s*(\S+)"),
+    ("dae_factorizations", r"^ \* number of factorizations:\s*(\S+)"),
 ]
 
 
@@ -46,6 +66,10 @@ def parse_run(path):
                 m = re.search(pattern, line)
                 if m:
                     row[key] = float(m.group(1))
+            for key, pattern in SUMS:
+                m = re.search(pattern, line)
+                if m:
+                    row[key] = row.get(key, 0.) + float(m.group(1))
     sol = os.path.join(path, "Output", "Solution.final.out")
     if os.path.exists(sol):
         with open(sol) as f:
@@ -75,9 +99,11 @@ def main():
 
     cols = ["mechanism", "run", "wall", "SL", "grid", "calls", "points", "properties", "thermo",
             "transport", "kinetics", "gpu_host", "gpu_transfer", "gpu_kernel", "split_jacobians",
-            "split_states", "split_chemistry"]
+            "split_states", "split_chemistry", "tr_full", "tr_temp", "tr_reused", "nls_jac",
+            "nls_lu", "nls_solve", "dae_cpu", "dae_jac", "dae_lu", "dae_solve", "dae_factorizations"]
     fmt = {"wall": "{:.1f}", "SL": "{:.6f}", "grid": "{:.0f}", "calls": "{:.0f}",
-           "points": "{:.0f}", "split_jacobians": "{:.0f}", "split_states": "{:.0f}"}
+           "points": "{:.0f}", "split_jacobians": "{:.0f}", "split_states": "{:.0f}",
+           "tr_full": "{:.0f}", "tr_temp": "{:.0f}", "tr_reused": "{:.0f}", "dae_factorizations": "{:.0f}"}
     print(" | ".join(cols))
     for r in rows:
         print(" | ".join(fmt.get(c, "{:.2f}").format(r[c]) if isinstance(r.get(c), float)
