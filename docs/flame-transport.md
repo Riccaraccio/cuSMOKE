@@ -116,6 +116,118 @@ timer is twice split-cpu-tt's for the same counts.
    on the laptop (the NLS adds 1.4–3.5 s). That is about the size of the
    remaining transport.
 
+## GPU transport (`@cuSMOKETransport`)
+
+Written by Claude at the user's request (2026-12-09), kernels included.
+The finite-difference Jacobian is unchanged: same groups, same steps, same
+residual calls. Only the code that computes λ, D_k and θ_k changes.
+
+**What the GPU computes.** Per state (T, P, Y), with X from Y as given, the
+three outputs of `TransportPropertiesMap_CHEMKIN` that the flame takes:
+
+- λ: `ThermalConductivity`, ½(Σ X_k λ_k + 1/Σ X_k/λ_k), λ_k = exp(cubic in ln T);
+- D_k: `MassDiffusionCoefficients`, (MW' − x'_k MW_k) / (MW' Σ_j x'_j/D_kj),
+  with x' = (X + 1e-14)/(1 + 1e-14 Ns), MW' = Σ x' MW and
+  1/D_kj = P_bar / exp(cubic in ln T);
+- θ_l: `ThermalDiffusionRatios` of the light species (MW ≤ 5), Σ_j θ_lj(T) X_l X_j.
+
+The flame keeps deriving the rest from these: soot corrections, D_k*, the
+Soret terms and Taylor-Aris.
+
+**Library** (cuSMOKE, C API version 3): `cusmoke_transport_properties(h, n, y,
+P, lambda, gamma, theta, stats)`, plus `cusmoke_transport_num_light` and
+`cusmoke_transport_light_species`.
+
+- The fits are read from kinetics.xml (`src/opensmoke/TransportFromOpenSMOKE.h`,
+  the `07-12-2023` format) into `TransportTables`. The binary fits are stored as
+  a full symmetric matrix, so kernels read them coalesced.
+- Kernels (`src/Transport.cu`):
+  - a warp-per-state kernel computes X, x', MW', λ and θ;
+  - the D-sums go one of two ways:
+    - states not in a run: one block per state, with 1/D_kj computed on the fly;
+    - runs of consecutive states with bitwise equal (T, P): one 1/D matrix per
+      run, times the run's x' (a 64×64 tiled product, `diffusion_gemm`).
+- **The two paths give the same bits for a state.** They accumulate the same
+  `fma`s in the same j order, and 1/D_kj goes through one function with explicit
+  `__fma_rn`/`__ddiv_rn`. A state's outputs therefore never depend on which batch
+  it came in, as the CPU map's never depend on the previous call.
+
+**Flame** (branch `gpu-transport` of `~/OpenSMOKEppSolvers-transport`;
+`@cuSMOKETransport true`, with `@cuSMOKE true` and best with
+`@SplitJacobian true`):
+
+- **Residual calls:** `Properties()` sends every point in one batch.
+- **Split Jacobians:** `ChemistryJacobianBegin` builds one table per Jacobian.
+  - Per point there are Ns+2 states: the base, the Ns Y columns (which share T,
+    so they form one run) and the T column, each formed as the kernel forms it,
+    x + hJ.
+  - In each group's residual call, a point finds its row by comparison: base, or
+    the single changed unknown with the table's value bit for bit.
+  - A point not found is computed on the CPU and counted as a miss.
+- The base residual f is a residual call. Because a state's result does not
+  depend on its batch, f and the table's perturbed states come from the same
+  function, as on the CPU.
+- Not supported (a message, then CPU): Stefan-Maxwell, multicomponent
+  transport, species bundling, the Kuo Soret correlation.
+- `@SplitJacobianTransport` is ignored when the GPU transport is on.
+- `@cuSMOKECheck N` also checks the transport against the CPU map.
+- Timers: the points served by batches and tables, table misses, and the GPU
+  calls' wall clock, kernels, copies and host time. The GPU calls are counted
+  inside `transport [s]`.
+
+### Checks
+
+- **ctest `transport_<mech>`** (H2/CO, GRI, CRECK 114) against
+  `TransportPropertiesMap_CHEMKIN` on flame-like states (Y not normalized,
+  negative traces):
+  - largest relative errors: λ 6.8e-15, D 1.3e-13 (H2/CO), θ 2.5e-15;
+  - 30 run members per mechanism, repeated as isolated states, come out bit for
+    bit equal.
+- **Flames, laptop** (`split-gpu-gt` against `split-gpu`):
+  - S_L is identical to 10 digits on all three mechanisms, with the same grid;
+  - T within 1e-10 K;
+  - species within 2.1e-6 of their peak (HO2CHO on CRECK 114, the same trace
+    species as in the GPU-versus-CPU comparison above, where it differed by
+    1.2e-5).
+- **Inside the runs:**
+  - 0 table misses on all three mechanisms (CRECK 114: 2,813,586 points from the
+    tables);
+  - `@cuSMOKECheck 50` (`split-gpu-gtc`) gives at most 5.8e-15 (λ), 7.6e-15 (D)
+    and 5.1e-15 (θ, scaled) against the CPU map.
+
+### Timings (laptop)
+
+Laptop, 2026-12-09: GTX 1650 Ti (FP64 at 1/32 of FP32), i7-1065G7, serial CPU,
+Release. Data in `bench/results/flame_gputransport_20261209/` (git-ignored).
+Times in seconds.
+
+| Mechanism | Run | Wall | Transport | Jacobians (NLS + DAE) | DAE LU | GPU transport calls | Tables / batches [s] |
+|---|---|---|---|---|---|---|---|
+| H2/CO | split-gpu | 7.4 | 0.68 | 0.5 | 0.95 | | |
+| | split-gpu-gt | 9.7 | 3.32 | 0.5 | 0.99 | 6177 | 0.11 / 3.13 |
+| GRI | split-gpu | 40.1 | 10.77 | 10.0 | 9.28 | | |
+| | split-gpu-gt | 34.3 | 8.83 | 3.5 | 9.46 | 7491 | 0.71 / 7.68 |
+| CRECK 114 | split-gpu | 290.9 | 115.00 | 112.6 | 74.58 | | |
+| | split-gpu-gt | 183.3 | 29.97 | 22.2 | 77.14 | 7932 | 4.33 / 23.53 |
+
+1. **CRECK 114: transport 115 → 30 s, the Jacobians 113 → 22 s, the run
+   1.59× faster** (one pass, one run at a time; the laptop's noise caveat
+   above applies to the wall times, less to the transport timer).
+   - The 72 Jacobian tables take 4.3 s, 60 ms each, for 29,348 states each.
+   - The rest is the 7,860 residual batches, about 3 ms each for 253 points, on
+     a GPU with slow FP64.
+2. **The tables are cheap; the residual batches now carry most of the GPU time.**
+   - Each residual state computes its Ns² binary coefficients on the fly (both
+     halves of the symmetric matrix).
+   - The A30's FP64 is about 30 times the laptop's, so that should shrink there.
+     To be measured.
+3. **Small mechanisms lose,** as the GPU chemistry did on H2/CO: about 50 points
+   per call, so per-call latency dominates (0.5 ms against 0.68 s of CPU
+   transport for the whole run).
+4. **What is left on CRECK 114:** the DAE LU (77 s) is now the largest part,
+   then transport (30 s), the Jacobians' remaining finite differences (22 s)
+   and the kinetics (20 s).
+
 ## What is left, and next
 
 Inside the Jacobians, after `temperature`:
@@ -133,7 +245,8 @@ Next steps, in order of expected gain:
    state follow from the base sums with one column of the binary matrix. This
    changes rounding, so it is no longer bit for bit; it needs the
    `CUSMOKE_SPLIT_JACOBIAN_CHECK` test.
-3. **GPU transport** for what remains: per point, the base binary matrix
-   against Ns perturbed mole-fraction vectors is a batched matrix product.
-4. **The block-tridiagonal LU**, if the A30's DAE timers show it is the next
-   largest part.
+3. **GPU transport:** done, see above. Next for it: CRECK 621 on the A30
+   (`split-gpu-gt`), and fewer `exp`s in the residual batches (the symmetric
+   half only).
+4. **The block-tridiagonal LU**, which is now the largest part on CRECK 114
+   (laptop), if the A30's DAE timers agree.

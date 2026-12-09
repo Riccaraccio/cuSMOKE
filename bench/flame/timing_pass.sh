@@ -17,6 +17,10 @@
 #                  (@SplitJacobianTransport points)
 #   split-cpu-tt, split-gpu-tt   also the T-only species properties reused at the
 #                  Y columns (@SplitJacobianTransport temperature)
+#   split-gpu-gt   as split-gpu, with the transport on the GPU too
+#                  (@cuSMOKETransport: a batch per residual call, a table per Jacobian)
+#   split-gpu-gtc  as split-gpu-gt, the GPU transport and rates checked against
+#                  the CPU every 50 calls (@cuSMOKECheck 50)
 # Default mechanisms: hydrogen gri30 creck2003_c1c3_ht_114. Serial CPU
 # (OMP_NUM_THREADS=MKL_NUM_THREADS=1), as OpenSMOKE++'s flame is serial.
 set -uo pipefail
@@ -40,6 +44,8 @@ for m in "${mechs[@]}"; do
       split-cpu-tt) extra=("@SplitJacobian true;" "@SplitJacobianTransport temperature;") ;;
       split-gpu-tp) extra=("@SplitJacobian true;" "@cuSMOKE true;" "@SplitJacobianTransport points;") ;;
       split-gpu-tt) extra=("@SplitJacobian true;" "@cuSMOKE true;" "@SplitJacobianTransport temperature;") ;;
+      split-gpu-gt) extra=("@SplitJacobian true;" "@cuSMOKE true;" "@cuSMOKETransport true;") ;;
+      split-gpu-gtc) extra=("@SplitJacobian true;" "@cuSMOKE true;" "@cuSMOKETransport true;" "@cuSMOKECheck 50;") ;;
       *) echo "unknown configuration $r" >&2; exit 2 ;;
     esac
     "$here/run_flame.sh" "$exe" "$here/$m" "$results" "$r" ${extra[@]+"${extra[@]}"}
