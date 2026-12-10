@@ -84,6 +84,37 @@ Laptop, 2026-12-09 (GTX 1650 Ti, i7-1065G7, serial CPU, Release; data in
   runs did: same S_L to 10 digits, 253 points, T within 1e-10 K, species within
   1.2e-5 of their peak (HO2CHO).
 
+### Radiation: the bug the 621 flame found (fixed 2026-12-10)
+
+None of the three laptop cases has radiation; the CRECK 621 soot flame has
+(`@Radiation true`). On the A30, `split-gpu-tp` on it (job 674607) stalled at
+the first DAE step of Step 3 (Y+T+M): the first step moved the mass flow
+column from 45.773 to 0.390, then the time stayed at 1.381e-10 s for 17 h,
+while `split-gpu` (674606) went on normally from the same state. The laptop
+reproduced it digit for digit.
+
+Cause: the radiation section of `Properties()`, after the transport block,
+calls `transportMap_.kPlanckMix`, which reads the map's T and P. A reused point
+skipped `SetTemperature`/`SetPressure`, so its gas Planck coefficient came from
+the T of the last point evaluated. Inside a split Jacobian that is a residual
+change of order one at the unperturbed points, divided by the perturbation:
+large spurious Jacobian entries. Residuals outside Jacobians were right (the
+reuse is off there), so the run stalled instead of converging to a wrong flame.
+Before Step 3 the runs agree: Step 1 (Y) does not solve the energy equation,
+the only one with radiation, and Step 2 (T+M) has no split Jacobian (it is used
+for the Y, YT and YTM systems only).
+
+Fix (flame commit `7b22e7b`): every point sets the map's T and P, reused or
+not. Both calls only flag the species properties for recomputation, so a
+reused point stays cheap. Laptop check: the fixed `split-gpu-tp` on 621 goes
+through Step 3 and six grid refinements (12 → 96 points) as 674606 does, same
+grids and the same printed profiles, last-digit differences in the time
+column and T (2207.390 vs 2207.389) of the size that also separates the laptop
+from the A30 before Step 3. A full laptop run was not completed (stopped when
+the laptop ran low on memory). The GPU transport (`@cuSMOKETransport`) was
+never affected: it turns the reuse off, and its transport block always sets T
+and P.
+
 ## Timings (laptop)
 
 Seconds; transport and solver parts from the run's own timers.
@@ -240,6 +271,10 @@ Next steps, in order of expected gain:
 
 1. **CRECK 621 on the A30**, `split-gpu` against `split-gpu-tp`: the real
    target, with clean timers, and the first measurement of its DAE LU.
+   `split-gpu` (674606, node-c-1): wall 40024 s, transport 28603 s, Jacobians
+   18740 (DAE) + 9069 (NLS) s, DAE LU 9894 s over 2087 factorizations, S_L
+   40.422103 cm/s at 337 points. `split-gpu-tp` (674607) stalled on the
+   radiation bug above and was deleted; it needs a rerun with the fix.
 2. **Mixture rules in O(Ns) per Y column.** Perturbing Y_k rescales every
    x_j through MW_mix and moves x_k. The sums Σ_j x_j/D_kj of the perturbed
    state follow from the base sums with one column of the binary matrix. This
