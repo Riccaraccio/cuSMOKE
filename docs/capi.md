@@ -132,6 +132,20 @@ stays on the device that was current at `cusmoke_init`, or on
 `options.device`, and every call restores the caller's current device. Several
 ranks sharing one GPU (with or without MPS) is M4.5.
 
+### Transport properties (API version 3)
+
+`cusmoke_transport_properties` gives the conductivity, the mixture-averaged
+diffusion coefficients and the thermal diffusion ratios of the light species
+for n states, as OpenSMOKE++'s `TransportPropertiesMap_CHEMKIN`. It was written
+for the premixed flame (Phase 2), and is also a candidate for M4.6.
+
+- The fits are read at `cusmoke_init` from the `Transport` block of
+  kinetics.xml. A mechanism without that block still loads; the call then
+  returns `CUSMOKE_ERROR_MECHANISM`.
+- Consecutive states with equal T and P share their binary diffusion
+  coefficients. The results are the same bits either way.
+- Design, checks and timings: `docs/flame-transport.md`, "GPU transport".
+
 ## Linking next to OpenSMOKE++
 
 A Basilisk program already links `libopensmoke.so`, which contains its own

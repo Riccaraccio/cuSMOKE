@@ -51,7 +51,8 @@ add_library(cusmoke STATIC src/BatchState.cu src/MechanismView.cu src/ThermoView
                            src/Kinetics.cu src/Reactor.cu src/Jacobian.cu
                            src/JacobianPattern.cpp src/LuScheduleView.cu
                            src/LUFactor.cu src/RoswBatch.cu
-                           src/WarpStateTables.cu src/WarpBatch.cu)
+                           src/WarpStateTables.cu src/WarpBatch.cu
+                           src/TransportView.cu src/Transport.cu)
 target_link_libraries(cusmoke PUBLIC cusmoke_flags)
 # Position-independent, so that the shared C API library (cusmoke_c) can link it.
 set_target_properties(cusmoke PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -312,6 +313,12 @@ if(CUSMOKE_WITH_OPENSMOKE)
   target_link_libraries(test_capi_sources PRIVATE cusmoke_c opensmoke)
   target_include_directories(test_capi_sources PRIVATE ${PROJECT_SOURCE_DIR}/src
                                                        ${PROJECT_SOURCE_DIR}/tests)
+  # Phase 2 test_transport  cusmoke_transport_properties (the flame's transport)
+  #      against OpenSMOKE++'s TransportPropertiesMap_CHEMKIN on flame-like
+  #      states, and the matrix path bit for bit against the per-state path
+  add_executable(test_transport tests/test_transport.cpp)
+  target_link_libraries(test_transport PRIVATE cusmoke_c opensmoke)
+  target_include_directories(test_transport PRIVATE ${PROJECT_SOURCE_DIR}/tests)
   add_executable(test_rosw_batch tests/test_rosw_batch.cpp)
   target_link_libraries(test_rosw_batch PRIVATE cusmoke_opensmoke)
   target_include_directories(test_rosw_batch PRIVATE ${PROJECT_SOURCE_DIR}/src
@@ -432,6 +439,7 @@ if(CUSMOKE_WITH_OPENSMOKE)
       add_test(NAME warp_batch_${mech} COMMAND test_warp_batch ${dir})
       add_test(NAME capi_${mech} COMMAND test_capi ${dir})
       add_test(NAME capi_sources_${mech} COMMAND test_capi_sources ${dir})
+      add_test(NAME transport_${mech} COMMAND test_transport ${dir})
       if(CUSMOKE_USE_SUNDIALS AND mech IN_LIST CUSMOKE_REFERENCE_MECHANISMS)
         foreach(batch cold ignition burning mixed)
           set(ref ${CMAKE_BINARY_DIR}/reference/${mech}_${batch}.bin)

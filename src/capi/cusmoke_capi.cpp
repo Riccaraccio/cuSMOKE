@@ -23,12 +23,15 @@
 #include "Reactor.cuh"
 #include "RoswBatch.h"
 #include "ThermoView.cuh"
+#include "Transport.cuh"
+#include "TransportView.cuh"
 #include "WarpBatch.cuh"
 #include "WarpStateTables.cuh"
 #include "cuCommon.cuh"
 #include "opensmoke/MechanismFromOpenSMOKE.h"
 #include "opensmoke/RadiationFromOpenSMOKE.h"
 #include "opensmoke/ThermoFromOpenSMOKE.h"
+#include "opensmoke/TransportFromOpenSMOKE.h"
 
 #include <cuda_runtime.h>
 
@@ -204,6 +207,17 @@ struct cusmoke_s {
   RoswWorkspace ws;
   RoswBatchStats st;
 
+  // cusmoke_transport_properties: the fits read at init (trt.ns == 0 if
+  // kinetics.xml has none this reads: transport_error says why), uploaded on
+  // first use; outputs lambda, gamma, theta of a chunk of states, device and
+  // pinned host.
+  TransportTables trt;
+  std::string transport_error;
+  std::unique_ptr<Transport> transport;
+  TransportWorkspace tws;
+  Buffer<false> tr_d;
+  Buffer<true> tr_h;
+
   int nv() const { return ns + 1; }
 
   void reserve(int n) {
@@ -318,6 +332,12 @@ cusmoke_status cusmoke_init(const char* kinetics_folder, const cusmoke_options* 
         OpenSMOKE::KineticsMap_CHEMKIN kin(thermo, ptree, false);
         const MechanismTables mt = tables_from_opensmoke(kin, ptree);
         h->tt = thermo_tables_from_opensmoke(ptree);
+        try {
+          h->trt = transport_tables_from_opensmoke(ptree);
+        } catch (const std::exception& e) {
+          h->trt = TransportTables();
+          h->transport_error = e.what();
+        }
         h->names = species_names_from_opensmoke(ptree);
         if (o.radiation_T_env > 0.)
           h->ro.radiation = radiation_from_opensmoke(ptree, o.radiation_T_env);
@@ -618,6 +638,125 @@ cusmoke_status cusmoke_source_terms(cusmoke_t h, int n, const double* y, const d
       stats->seconds_solve = 0.;
       stats->device_bytes = h->y_d.bytes() + h->dy_d.bytes() + h->aux_d.bytes()
                             + h->ones_d.bytes() + h->ws.device_bytes();
+      stats->seconds = since(t_call);
+    }
+  });
+}
+
+int cusmoke_transport_num_light(cusmoke_t h) {
+  return (h && h->trt.ns > 0) ? h->trt.nl() : -1;
+}
+
+int cusmoke_transport_light_species(cusmoke_t h, int l) {
+  return (h && h->trt.ns > 0 && l >= 0 && l < h->trt.nl()) ? h->trt.light[l] : -1;
+}
+
+cusmoke_status cusmoke_transport_properties(cusmoke_t h, int n, const double* y, const double* P,
+                                            double* lambda, double* gamma, double* theta,
+                                            cusmoke_stats* stats) {
+  if (stats)
+    std::memset(stats, 0, sizeof(*stats));
+  return guarded("cusmoke_transport_properties", [&] {
+    const auto t_call = Clock::now();
+    if (!h || n < 0 || (n > 0 && (!y || !P || !lambda || !gamma)))
+      throw InvalidArgument("NULL handle or array, or n < 0");
+    if (h->trt.ns != h->ns)
+      throw MechanismError("no transport data: " + h->transport_error);
+    if (n == 0) {
+      if (stats)
+        stats->seconds = since(t_call);
+      return;
+    }
+    DeviceScope scope(h->device);
+    if (!h->transport) {
+      try {
+        h->transport.reset(new Transport(h->trt));
+      } catch (const std::invalid_argument& e) {
+        throw MechanismError(e.what());
+      }
+    }
+    if (!h->ev[0])
+      for (cudaEvent_t& e : h->ev)
+        cuda(cudaEventCreate(&e), "cudaEventCreate");
+
+    const int ns = h->ns, nl = h->trt.nl();
+    const std::size_t nv = h->nv();
+    const std::size_t nout = 1 + ns + (theta ? nl : 0);  // lambda, gamma, theta per state
+    // States per chunk: the per-state device arrays (y, P, outputs, and the
+    // workspace's x', MW') within 512 MiB
+    const std::size_t per_state = sizeof(double) * (nv + 1 + nout + ns + 1);
+    const int chunk = static_cast<int>(
+        std::min<std::size_t>(n, std::max<std::size_t>(1, (std::size_t(512) << 20) / per_state)));
+    h->reserve(chunk);
+    h->tr_d.reserve(chunk * nout);
+    h->tr_h.reserve(chunk * nout);
+
+    double seconds_host = 0.;
+    float ms_in = 0.f, ms_kernel = 0.f, ms_out = 0.f;
+    long long shared = 0;
+    for (int c0 = 0; c0 < n; c0 += chunk) {
+      const int nc = std::min(chunk, n - c0);
+      auto t = Clock::now();
+      double* Ph = h->aux_h.data();
+      for (int i = 0; i < nc; ++i) {
+        const double* yi = y + (std::size_t)(c0 + i) * nv;
+        h->check_cell(yi, P[c0 + i], c0 + i);
+        double inv_mw = 0.;
+        for (int k = 0; k < ns; ++k)
+          inv_mw += yi[k] / h->tt.MW[k];
+        if (!(inv_mw > 0.))
+          throw InvalidArgument("state " + std::to_string(c0 + i) + ": sum_k Y_k/MW_k <= 0");
+        Ph[i] = P[c0 + i];
+      }
+      std::memcpy(h->y_h.data(), y + (std::size_t)c0 * nv, sizeof(double) * nc * nv);
+      seconds_host += since(t);
+
+      double* y_d = h->y_d.data();
+      double* P_d = h->aux_d.data();
+      double* lam_d = h->tr_d.data();
+      double* gam_d = lam_d + nc;
+      double* tet_d = theta ? gam_d + (std::size_t)nc * ns : nullptr;
+      cuda(cudaEventRecord(h->ev[0]), "cudaEventRecord");
+      cuda(cudaMemcpyAsync(y_d, h->y_h.data(), sizeof(double) * nc * nv, cudaMemcpyHostToDevice),
+           "copy y");
+      cuda(cudaMemcpyAsync(P_d, Ph, sizeof(double) * nc, cudaMemcpyHostToDevice), "copy P");
+      cuda(cudaEventRecord(h->ev[1]), "cudaEventRecord");
+      transport_properties(h->transport->view(), nc, y_d, P_d, h->y_h.data(), Ph, lam_d, gam_d,
+                           tet_d, h->tws);
+      cuda(cudaEventRecord(h->ev[2]), "cudaEventRecord");
+      cuda(cudaMemcpyAsync(h->tr_h.data(), lam_d, sizeof(double) * nc * nout,
+                           cudaMemcpyDeviceToHost),
+           "copy transport");
+      cuda(cudaEventRecord(h->ev[3]), "cudaEventRecord");
+      cuda(cudaEventSynchronize(h->ev[3]), "transport");
+      float a = 0.f, b = 0.f, c = 0.f;
+      cuda(cudaEventElapsedTime(&a, h->ev[0], h->ev[1]), "cudaEventElapsedTime");
+      cuda(cudaEventElapsedTime(&b, h->ev[1], h->ev[2]), "cudaEventElapsedTime");
+      cuda(cudaEventElapsedTime(&c, h->ev[2], h->ev[3]), "cudaEventElapsedTime");
+      ms_in += a;
+      ms_kernel += b;
+      shared += h->tws.grouped_states;
+      ms_out += c;
+
+      t = Clock::now();
+      const double* out = h->tr_h.data();
+      std::memcpy(lambda + c0, out, sizeof(double) * nc);
+      std::memcpy(gamma + (std::size_t)c0 * ns, out + nc, sizeof(double) * nc * ns);
+      if (theta)
+        std::memcpy(theta + (std::size_t)c0 * nl, out + nc + (std::size_t)nc * ns,
+                    sizeof(double) * nc * nl);
+      seconds_host += since(t);
+    }
+
+    if (stats) {
+      stats->n = n;
+      stats->seconds_host = seconds_host;
+      stats->seconds_transfer = 1e-3 * (ms_in + ms_out);
+      stats->seconds_transport = 1e-3 * ms_kernel;
+      stats->transport_shared = shared;
+      stats->device_bytes = h->y_d.bytes() + h->dy_d.bytes() + h->aux_d.bytes()
+                            + h->ones_d.bytes() + h->ws.device_bytes() + h->tr_d.bytes()
+                            + h->tws.device_bytes();
       stats->seconds = since(t_call);
     }
   });
