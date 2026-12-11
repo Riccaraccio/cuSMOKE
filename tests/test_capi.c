@@ -17,7 +17,7 @@
  *   - thread-per-state (no atomics), over a shorter dt, in batches of 4 and
  *     8, after cusmoke_reserve, with rho and cp given: bit for bit the batch
  *     of four; and within KERNEL_UNITS of the warp kernel, as 8 lanes per
- *     state is.
+ *     state is (skipped where the device's shared memory refuses 8 lanes).
  * Exits 0 if every check passes. */
 #include "cusmoke/cusmoke.h"
 
@@ -304,13 +304,20 @@ int main(int argc, char** argv) {
   if (s == CUSMOKE_SUCCESS) {
     memcpy(ybig, y0, sizeof(double) * nv * NCELL);
     s = cusmoke_integrate(other, NCELL, DT, ybig, P, NULL, NULL, NULL, NULL, &st);
-    CHECK(s == CUSMOKE_SUCCESS && st.failed == 0, "8 lanes: %s", cusmoke_last_error());
-    u = 0.;
-    for (i = 0; i < NCELL; ++i)
-      u = fmax(u, units(&ybig[i * nv], &y[i * nv], ns));
-    printf("8 lanes against the default, 4 cells: %.2e tolerance units (limit %.0e)\n", u,
-           KERNEL_UNITS);
-    CHECK(u <= KERNEL_UNITS, "8 lanes against the default: %g tolerance units", u);
+    /* The library refuses 8 lanes when a group's shared memory, 4 ns + 1
+     * doubles, leaves no block on this device (621 species on 48 KiB): a
+     * capacity limit queried at run time, not a failure. Any other error is. */
+    if (s == CUSMOKE_ERROR_INVALID_ARGUMENT && strstr(cusmoke_last_error(), "(shared memory)"))
+      printf("8 lanes: skipped, %d species do not fit (%s)\n", ns, cusmoke_last_error());
+    else {
+      CHECK(s == CUSMOKE_SUCCESS && st.failed == 0, "8 lanes: %s", cusmoke_last_error());
+      u = 0.;
+      for (i = 0; i < NCELL; ++i)
+        u = fmax(u, units(&ybig[i * nv], &y[i * nv], ns));
+      printf("8 lanes against the default, 4 cells: %.2e tolerance units (limit %.0e)\n", u,
+             KERNEL_UNITS);
+      CHECK(u <= KERNEL_UNITS, "8 lanes against the default: %g tolerance units", u);
+    }
     cusmoke_free(other);
   }
 
