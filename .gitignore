@@ -31,3 +31,6 @@ tests/kinetics/creck2003_tot_ht_lt_soot_nox_621/kinetics-compiled/
 
 # Benchmark results
 bench/results/
+
+# Python bytecode
+__pycache__/
