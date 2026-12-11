@@ -18,6 +18,15 @@ Amdahl ceiling: the chemistry is down to 2.4% of the run, and transport (54%)
 and the solver's own work (42%) remain on the CPU. GRI: 1.35×, of which the
 GPU gives 1.13× over its baseline. H2/CO: no gain.
 
+**Larger mechanisms (A30, CRECK 368 and 621):** the same flames again. On
+CRECK 621 the run is 1.39× faster than v0.23.0, of which 1.33× is the split
+on the CPU alone; the GPU adds 1.05× against a ceiling of 1.06×. Transport
+grows like Ns² and takes 71% of the run, so chemistry's share, and the GPU's
+ceiling, fall as the mechanism grows. The 621 case (stoichiometric
+n-heptane with soot, OpenSMOKE++'s tutorial 08a) forms no soot, so its soot
+output cannot compare CPU and GPU. The node's load makes the CRECK 368 wall
+times unreliable.
+
 ## Where the code is
 
 | What | Where |
@@ -25,8 +34,8 @@ GPU gives 1.13× over its baseline. H2/CO: no gain.
 | Flame solver with the hook | `~/OpenSMOKEppSolvers-cusmoke`, branch `cusmoke-flame` from tag `v0.23.0` of OpenSMOKEppSolvers |
 | Jacobian hook (M2.4) | `~/OpenSMOKEpp-cusmoke`, branch `cusmoke-flame` from tag `v0.23.0` of OpenSMOKE++ (`source/math/SplitJacobianHook.h`, the two `KernelTridiagonalBlock.hpp`) |
 | C API entry point | `cusmoke_source_terms` (`include/cusmoke/cusmoke.h`, API version 2), ctest `capi_sources_<mech>` |
-| Cases | `bench/flame/<mech>/input.dic`: FlameSpeed, fuel/air, φ = 1, 300 K, 1 atm, cuSMOKE's own preprocessed mechanisms |
-| Tools | `bench/flame/run_flame.sh` (one run), `timing_pass.sh` (CPU, warp, thread in sequence), `compare_flames.py` (S_L and profiles against a reference), `summarize.py` (timers table) |
+| Cases | `bench/flame/<mech>/input.dic`: FlameSpeed, fuel/air, φ = 1, 300 K, 1 atm, cuSMOKE's own preprocessed mechanisms; CRECK 621 is n-heptane at 298 K with radiation and Polimi soot (OpenSMOKE++'s tutorial 08a) |
+| Tools | `bench/flame/run_flame.sh` (one run), `timing_pass.sh` (CPU, warp, thread in sequence), `sge_flame_timing.sh` (the same on the A30), `compare_flames.py` (S_L, profiles and soot against a reference), `summarize.py` (timers table) |
 
 Why v0.23.0: v0.24's flame includes `MOM/MOM.hpp`, a soot method-of-moments
 library that is not public. The flame changes from v0.23 to v0.24 are all
@@ -308,29 +317,151 @@ What the A30 changes from the laptop:
    chemistry calls are already cheap on the GPU. The split is what the *CPU*
    needs.
 
-### Outlook for larger mechanisms
+## Larger mechanisms on the A30 (jobs 671711–671716)
 
-This is a structural argument, not a measurement: no flame larger than
-CRECK 114 has been run.
+Two more cases, run 2026-12-02/03:
 
-After the split, each Jacobian evaluates the rates (Ns+2)·Np times but the
-transport properties 3·(Ns+2)·Np times, in the finite-difference groups.
-That ratio is independent of the mechanism. Measured per point on the laptop:
+- **CRECK 368** (368 species, 14462 reactions): CH4/air, φ = 1, 300 K,
+  1 atm, as the other cases.
+- **CRECK 621** (621 species, 27829 reactions): n-heptane/air, φ = 1, 298 K,
+  1 atm, with radiation and OpenSMOKE++'s Polimi soot post-processing. These
+  are the conditions and soot settings of OpenSMOKE++'s tutorial
+  `08a-soot-with-radiation`, on cuSMOKE's own preprocessed mechanism.
 
-| Mechanism | Kinetics | Transport | Kinetics ÷ transport |
-|---|---|---|---|
-| H2/CO | 2.9 µs | 1.8 µs | 1.6 |
-| GRI | 10.8 µs | 8.1 µs | 1.3 |
-| CRECK 114 | 52 µs | 30 µs | 1.7 |
+`bench/flame/sge_flame_timing.sh` ran one job per configuration (cpu,
+split-cpu) and one job for both GPU configurations (split-gpu, then
+gpu-warp). Each job had 1 slot. The CRECK 368 GPU job ran on node-c-1, the
+other five on node-c-2: A30, EPYC 9684X, Release, serial CPU, the same
+builds as job 671157. Data: `bench/results/flame_a30_67171{1..6}/`
+(git-ignored), compared with `compare_flames.py` against each mechanism's
+`cpu` run.
 
-Kinetics grows with the number of reactions, transport roughly with Ns². The
-chemistry share of a split-cpu run, and so the GPU's ceiling over it, should
-therefore stay near CRECK 114's 1.33× for the larger CRECK mechanisms, not
-grow with them. Two things would raise the ceiling:
+### Same flame
 
-- **Cheaper transport in the Jacobian, on the CPU.** Each finite-difference
-  group recomputes the properties of every point, though it perturbs only a
-  third of them.
+`test_capi_sources` passed at the start of every job, within 2e-13. Every
+configuration converges to the same flame as its mechanism's `cpu` run:
+
+- S_L 37.05029343 cm/s (368) and 40.42210261 cm/s (621) in every run,
+  relative differences at most 2.5e-12;
+- same grid, 255 and 337 points;
+- |T − T_ref| at most 1e-9 K;
+- species: scaled by each species' peak, the largest difference is 5.6e-4
+  (368) and 1.6e-2 (621). Both are traces whose peak mass fraction is 5e-13
+  or less; no species differs by more than 6e-13 in absolute terms. Over the
+  species that peak above 1e-8, the largest is 2.3e-8 (368) and 5.0e-6 (621,
+  C4H71-O). split-cpu differs from cpu as much as the GPU runs do.
+
+### Soot: this flame makes none
+
+The tutorial's flame is stoichiometric, and it forms no soot. The soot mass
+fraction peaks at 5.3e-17, the volume fraction at 2.7e-20, the number
+density at about 5 particles/cm³. In every run the volume fraction peaks
+in the cold, unburnt gas (298–300 K), in two of them at the inlet itself: it
+is noise.
+
+Largest difference from the `cpu` run in `Solution.soot.out`, scaled by the
+`cpu` run's peak:
+
+| Quantity | Peak | split-cpu | gpu-warp | split-gpu |
+|---|---|---|---|---|
+| PAH, 1–2 rings (mass fraction) | 1.2e-5 | 5.5e-10 | 9.9e-10 | 4.5e-10 |
+| PAH, 3–4 rings | 5.1e-12 | 6.3e-6 | 3.3e-6 | 5.2e-6 |
+| PAH, more than 4 rings | 9.5e-15 | 0.12 | 0.24 | 0.22 |
+| Soot (mass fraction) | 5.3e-17 | 0.31 | 0.56 | 0.32 |
+| Soot volume fraction | 2.7e-20 | 0.49 | 0.78 | 0.51 |
+
+The agreement follows the size of the quantity: every mass-fraction column
+differs by 3e-17 to 7e-15 in absolute terms, below the trace species above. The
+CPU's own split run differs from the plain CPU run as much as the GPU runs
+do. The soot of this flame therefore says nothing about the GPU. A CPU
+against GPU comparison of soot needs a flame that soots: a rich one, not
+run yet. `compare_flames.py` compares `Solution.soot.out` and the particle
+size distribution whenever both runs have them.
+
+### Timings
+
+Both nodes ran other users' CPU jobs throughout, at load 169–179 (node-c-2)
+and 187 (node-c-1) out of 192. Unlike job 671157, the load was not steady.
+Transport is the same CPU work in every run of a mechanism, yet it varied
+from 4694 to 7031 s on CRECK 368 (50%) and from 31467 to 34932 s on CRECK 621
+(11%). The wall-time ratios on CRECK 368 are therefore not significant, and
+those on CRECK 621 hold to about 10%. The per-part timers carry the
+conclusions.
+
+Times in seconds; columns as in the tables above.
+
+| Mechanism | Run | Wall | Properties | Transport | Kinetics | of which GPU kernel | Blocks |
+|---|---|---|---|---|---|---|---|
+| CRECK 368 | cpu | 14788 | 11590 | 7031 | 4509 | | |
+| | gpu-warp | 7217 | 5062 | 4778 | 251.0 | 229.7 | |
+| | split-cpu | 7572 | 4959 | 4694 | 230.1 | | 482.6 |
+| | split-gpu | 8848 | 6196 | 6126 | 23.4 | 19.1 | 26.1 |
+| CRECK 621 | cpu | 63148 | 49634 | 34932 | 14540 | | |
+| | gpu-warp | 44966 | 32814 | 31467 | 1208.7 | 993.4 | |
+| | split-cpu | 47447 | 32780 | 32014 | 614.1 | | 2153.5 |
+| | split-gpu | 45276 | 32559 | 32345 | 61.1 | 51.0 | 179.3 |
+
+**Speedups over OpenSMOKE++ v0.23.0 as it is** (`cpu`, wall):
+
+| Mechanism | split-cpu (no GPU) | gpu-warp | split-gpu | split-gpu over split-cpu | Ceiling over split-cpu |
+|---|---|---|---|---|---|
+| CRECK 368 | 1.95× | 2.05× | 1.67× | 0.86× (load) | 1.10× |
+| CRECK 621 | 1.33× | 1.40× | 1.39× | 1.05× | 1.06× |
+
+The ceiling is split-cpu's wall time over the same run without its chemistry
+(kinetics + blocks).
+
+1. **The rates are again nearly free on the GPU.** With one GPU call per
+   residual, the rates of the whole run go from 4509 to 251 s on CRECK 368
+   (18×) and from 14540 to 1209 s on CRECK 621 (12×). With the split, from
+   713 to 49.5 s (14×) and from 2768 to 240 s (11.5×). A CRECK 621 residual
+   call (152 points on average) costs 5.9 ms of kernel and 0.9 ms of copies.
+
+2. **The GPU still reaches its ceiling, but the ceiling is low.** On CRECK
+   621 split-gpu is 1.05× faster than split-cpu, against a ceiling of 1.06×.
+   On CRECK 368 the ceiling is 1.10×. The measured 0.86× there is the load:
+   split-gpu's transport alone took 1432 s more than split-cpu's.
+
+3. **Transport is the run.** Of split-gpu's 45276 s on CRECK 621:
+   - transport: 32345 s (71%), on the CPU;
+   - the rest outside `Properties()`: 12538 s (28%);
+   - all chemistry together: 240 s (0.5%).
+
+4. **Most of the gain over v0.23.0 comes from the split, on the CPU.** On
+   CRECK 621 the split alone gives 1.33× of split-gpu's 1.39×.
+
+### Chemistry's share falls as the mechanism grows
+
+Cost per point of the `cpu` runs on the A30 (the only runs that evaluate
+every point's rates on the CPU), in µs. For CRECK 368 and 621 the transport
+column gives the range over the four runs, because of the load.
+
+| Mechanism | Species / reactions | Kinetics | Transport | Kinetics ÷ transport |
+|---|---|---|---|---|
+| H2/CO | 21 / 62 | 2.4 | 1.8 | 1.4 |
+| GRI | 53 / 325 | 9.3 | 9.6 | 1.0 |
+| CRECK 114 | 114 / 1999 | 66 | 44 | 1.5 |
+| CRECK 368 | 368 / 14462 | 421 | 439–657 | 0.64–0.96 |
+| CRECK 621 | 621 / 27829 | 564 | 1242–1355 | 0.42–0.45 |
+
+Transport per point grows like Ns²: from CRECK 114 by 10–15× at 368 species
+(Ns² gives 10.4×) and by 28–31× at 621 (29.7×). Kinetics grows more slowly
+than the number of reactions: 6.4× for 7.2× the reactions at 368 species,
+8.6× for 13.9× at 621.
+
+The earlier outlook here predicted that chemistry's share of a split-cpu run
+would stay near CRECK 114's, and with it the GPU's ceiling. The measurements
+say otherwise. The share of split-cpu falls from 25% (CRECK 114) to 9.4%
+(368) and 5.8% (621), and the GPU's ceiling over split-cpu falls with it:
+1.33×, 1.10×, 1.06×.
+
+Beyond CRECK 114, then, faster chemistry gains little more in this flame.
+The remaining gain is in transport and, after it, the solver's own work:
+
+- **Cheaper transport in the Jacobian, on the CPU.** After the split, each
+  Jacobian evaluates the rates (Ns+2)·Np times but the transport properties
+  3·(Ns+2)·Np times, in the finite-difference groups. Each group recomputes
+  the properties of every point, though it perturbs only a third of them.
 - **Transport on the GPU** (roadmap, Phase 5).
 
 ## M2.4: split Jacobian

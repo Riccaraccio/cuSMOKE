@@ -1,7 +1,7 @@
 #!/bin/bash
 # SGE job: Phase 2 premixed-flame timing pass on the A30 (docs/premixed-flame.md).
 # Submit from the cuSMOKE repository root (build/ with test_capi_sources and libcusmoke_c.so):
-#   qsub bench/flame/sge_flame_timing.sh <flame-exe> [mechanism ...]
+#   qsub bench/flame/sge_flame_timing.sh <flame-exe> [case ...]
 #   qsub -v RUNS="cpu split-cpu split-gpu" -l h_rt=24:00:00 bench/flame/sge_flame_timing.sh <flame-exe> creck2003_tot_ht_368
 # <flame-exe>: OpenSMOKE++'s PremixedLaminarFlame1D built with OPENSMOKE_USE_CUSMOKE
 # (branch cusmoke-flame), license.dat next to it. RUNS as bench/flame/timing_pass.sh
@@ -44,9 +44,17 @@ node_state() {
 }
 node_state start > "$out/node.txt" 2>&1
 
-# The rates on this GPU first: a wrong GPU result makes the timings meaningless
+# The rates on this GPU first: a wrong GPU result makes the timings meaningless.
+# A case is a folder of bench/flame/; its mechanism is the @KineticsFolder of its
+# input.dic (several cases may share one mechanism).
+kinetics_of() {
+  local dir=bench/flame/$1 kin
+  kin=$(sed -n 's/^\s*@KineticsFolder\s\+\([^;]*\);.*/\1/p' "$dir/input.dic" | head -1)
+  (cd "$dir" && realpath "$kin")
+}
 for m in $(printf "%s\n" hydrogen gri30 creck2003_c1c3_ht_114 "$@" | awk '!seen[$0]++'); do
-  build/test_capi_sources "tests/kinetics/$m/kinetics-compiled" >> "$out/capi_sources.txt" 2>&1 \
+  kin=$(kinetics_of "$m") || { echo "no kinetics folder for case $m" >&2; exit 1; }
+  build/test_capi_sources "$kin" >> "$out/capi_sources.txt" 2>&1 \
     || { echo "capi_sources $m FAILED" | tee -a "$out/capi_sources.txt"; exit 1; }
 done
 

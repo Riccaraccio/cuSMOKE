@@ -1,0 +1,74 @@
+// cuSMOKE Phase 2 sooting flame: ethylene/air, phi = 2.34 (C/O = 0.78), 298 K,
+// 1 atm, freely propagating, with radiation and OpenSMOKE++'s Polimi soot
+// post-processing (the soot settings of OpenSMOKE++'s tutorial
+// 08a-soot-with-radiation), on cuSMOKE's CRECK 621 mechanism.
+// The stoichiometric n-heptane case (creck2003_tot_ht_lt_soot_nox_621) forms
+// no soot (docs/premixed-flame.md); phi = 2.34 is a classic sooting C2H4/air
+// condition, well past the sooting threshold.
+// Kinetics: cuSMOKE's own preprocessed mechanism (same folder the GPU loads).
+
+Dictionary PremixedLaminarFlame1D
+{
+	@Type					FlameSpeed;
+	@KineticsFolder			../../../tests/kinetics/creck2003_tot_ht_lt_soot_nox_621/kinetics-compiled;
+
+	@InletStream			inlet-stream;
+	@OutletStream			outlet-stream;
+	@InletVelocity			10 cm/s;
+
+	@Grid					grid;
+	@Output					Output;
+
+	@UseDaeSolver			true;
+
+	@Radiation				true;
+	@EnvironmentTemperature	300 K;
+	@PolimiSoot				polimi-soot;
+}
+
+Dictionary polimi-soot
+{
+	@SootLabel								BIN;
+	@FractalDimension						1.8;
+	@SootMinimumSectionSphericalParticles	5;
+	@SootMinimumSectionAggregates			13;
+	@Density								10 1500. 20 1700.;
+	@WritePSDF								true;
+	@ThresholdForPSDF						1e-11;
+	@RadiativeHeatTransfer					true;
+	@PlanckCoefficient						Smooke;
+	@PhysicalDiffusion						true;
+	@ThermophoreticEffect					true;
+}
+
+Dictionary inlet-stream
+{
+	@EquivalenceRatio		2.34;
+	@FuelMoles				C2H4 1;
+	@OxidizerMoles			O2 0.21
+							N2 0.79;
+	@Temperature			298 K;
+	@Pressure				1 atm;
+}
+
+// First guess of the burnt gas only (rich products: CO and H2, little H2O)
+Dictionary outlet-stream
+{
+	@Moles					CO 2
+							H2 1.5
+							H2O 0.5
+							N2 4.8;
+	@Temperature			1800 K;
+	@Pressure				1 atm;
+}
+
+Dictionary grid
+{
+	@Length					3 cm;
+	@InitialPoints			12;
+	@Type					database;
+	@MaxPoints				500;
+	@MaxAdaptivePoints		15;
+	@GradientCoefficient	0.05;
+	@CurvatureCoefficient	0.5;
+}
