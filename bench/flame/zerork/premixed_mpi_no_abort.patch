@@ -1,0 +1,18 @@
+diff --git a/applications/premixedSteady/kinsol_functions.cpp b/applications/premixedSteady/kinsol_functions.cpp
+index b8a6ea7..4c50a69 100644
+--- a/applications/premixedSteady/kinsol_functions.cpp
++++ b/applications/premixedSteady/kinsol_functions.cpp
+@@ -1319,10 +1319,9 @@ void ErrorFunction(int error_code,
+ 
+ 
+   printf("Error: %s\n",msg);
+-#ifdef ZERORK_MPI
+-  MPI_Comm comm = params->comm_;
+-  MPI_Abort(comm, error_code);
+-#endif
++  // cuSMOKE: no MPI_Abort, as in counterflowSteady: the caller handles a failed
++  // KINSol (the pseudo-unsteady loop halves its step), as the serial build does.
++  (void)params;
+ }
+ 
+ // Solve approximately factorized Jacobian
