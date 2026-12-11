@@ -6,11 +6,17 @@
 #   qsub bench/zerork/sge_zrk_gpu.sh                      (from $R/tools, see below)
 #   qsub -v MODE=accuracy bench/zerork/sge_zrk_gpu.sh
 #   qsub -v MODE=curve,MECHS="hydrogen:100000",BATCHES=ignition bench/zerork/sge_zrk_gpu.sh
+#   qsub -l h_rt=06:00:00 -v MODE=flames bench/zerork/sge_zrk_gpu.sh
 #
 # MODE=curve (default): every N of the speedup curve at the working rtol,
 #   methods C A Z Zw Zd, and the n_reactors_max sweep at Nmax.
 # MODE=accuracy: error against time, one N per mechanism (ACC_SIZES), rtol
 #   factors 1, 0.1, 0.01 for every method.
+# MODE=flames: the laminar-flame snapshots of docs/flames.md ($G/flames:
+#   cases.txt, datasets/<case>.bin), each at its full size, at the run's
+#   tolerances (as Fatehi), rtol factors FLAME_RTOL_FACTORS (default 1, 0.1,
+#   0.01), the dense group sweep, every state scored against each code's tight
+#   run. FLAME_CASES="h2-amr7 ..." picks cases (default all of cases.txt).
 #
 # Expects (BUILD.md, "GPU, cluster"), with R=/global-scratch/flash_pool/rcaraccio/zerork:
 #   $R/gpu                         Zero-RK with ENABLE_GPU, sm_80 (build_zerork_gpu.sh)
@@ -100,8 +106,52 @@ elif [[ $MODE == accuracy ]]; then
   # The Fatehi halves at their full size (8071 cells for 134065-1).
   [[ -n $FATEHI ]] && "$R/tools/bench/zerork/zerork_gpu_bench.sh" "$B" "$ZB" "${common[@]}" --mechs "" \
     --sizes "" --rtol-factors "1 0.1 0.01" "${fatehi[@]}"
+elif [[ $MODE == flames ]]; then
+  F=$G/flames
+  K=$HOME/OpenSMOKEppInterface/kinetics
+  pools=$out/pools
+  mkdir -p "$pools"
+  # Node check: option C on h2-amr7 took 0.006 s in job 665430 (docs/flames.md).
+  # On 2026-11-27 (jobs 668555, 668756), with every other core of node-c-2
+  # busy, it took 1.0 s, and Zero-RK's solves were slowed too, while option A
+  # was not: abort rather than record such times. CALIB_MAX=0 skips the check.
+  if [[ ${CALIB_MAX:-0.03} != 0 ]]; then
+    cal=()
+    for r in 1 2 3; do
+      cal+=("$("$B/test_rosw_batch" "$K/skeletal/hydrogen-solid/kinetics" "$F/datasets/h2-amr7.bin" --twin 0 \
+                --max 1e300 --rtol 1.1920929e-5 --atol-Y 1e-10 --atol-T 1e-10 < /dev/null 2>&1 |
+              sed -nE 's/.*rosw_batch: ([0-9.eE+-]+) s wall.*/\1/p')")
+    done
+    calb=$(printf '%s\n' "${cal[@]}" | sort -g | head -1)
+    echo "node check: option C on h2-amr7 ${cal[*]} s (job 665430: 0.006 s; limit ${CALIB_MAX:-0.03} s)"
+    if [[ -z $calb ]] || awk -v t="$calb" -v m="${CALIB_MAX:-0.03}" 'BEGIN{exit !(t > m)}'; then
+      echo "ABORT: the node is not in a state to time on (load: $(cut -d' ' -f1-3 /proc/loadavg))"
+      exit 3
+    fi
+  fi
+  # Cases grouped by mechanism, one driver call per mechanism; the pools are
+  # the datasets themselves, linked under the driver's names.
+  mechs=$(command grep -v '^#' "$F/cases.txt" | awk 'NF {print $2}' | sort -u)
+  for mech in $mechs; do
+    label=${mech##*/}
+    names=()
+    while read -r name m _; do
+      [[ $m == "$mech" ]] || continue
+      [[ -n ${FLAME_CASES:-} && " $FLAME_CASES " != *" $name "* ]] && continue
+      [[ -f $F/datasets/$name.bin ]] || { echo "no $F/datasets/$name.bin, skipped"; continue; }
+      ln -sf "$F/datasets/$name.bin" "$pools/${label}_${name}_pool.bin"
+      names+=("$name")
+    done < <(command grep -v '^#' "$F/cases.txt")
+    (( ${#names[@]} )) || continue
+    th=$K/$mech/thermo.TMD
+    [[ -f $th ]] || th=$K/$mech/thermo.CKT
+    "$R/tools/bench/zerork/zerork_gpu_bench.sh" "$B" "$ZB" "${common[@]}" --pools "$pools" --mechs "" --sizes "" \
+      --rtol-factors "${FLAME_RTOL_FACTORS:-1 0.1 0.01}" --group-sweep "$GROUP_SWEEP" --sweep-solvers "$SWEEP_SOLVERS" \
+      --tight-m "$label:100000000" --fatehi-label "$label" --fatehi-pools "${names[*]}" \
+      --fatehi-mech "$K/$mech/kinetics" --fatehi-ck "$K/$mech/kinetics.CKI:$th"
+  done
 else
-  echo "MODE is curve or accuracy" >&2; exit 2
+  echo "MODE is curve, accuracy or flames" >&2; exit 2
 fi
 python3 "$R/tools/bench/zerork/analyze_gpu.py" "$out" > "$out/summary.txt" 2>&1
 echo "summary in $out/summary.txt"

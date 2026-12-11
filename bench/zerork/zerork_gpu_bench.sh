@@ -54,7 +54,9 @@
 #     compare_batch --csv. The two tight
 #     runs against each other go to model.csv: the model difference, once.
 # With --fatehi-pools, the same for the Fatehi replays (Solid-gas-88, the
-# run's tolerances; Zero-RK reads --fatehi-ck's CHEMKIN files).
+# run's tolerances; Zero-RK reads --fatehi-ck's CHEMKIN files), or for any
+# other real dataset at those tolerances: --fatehi-label names its mechanism
+# (the laminar-flame snapshots of docs/flames.md, sge_zrk_gpu.sh MODE=flames).
 #
 # Tolerances: rtol 1e-7, atol_Y 1e-12, atol_T 1e-6 K (synthetic batches) and
 # rtol 1.19e-5, atol 1e-10 (Fatehi), as speedup_bench.sh. Zero-RK has one
@@ -90,8 +92,10 @@
 #                          CRECK 621: the M3.8 run's tight references)
 #   --tight-ranks P        MPI ranks of Zero-RK's tight runs (default 1)
 #   --mpirun CMD           (default "mpirun --bind-to none")
-#   --fatehi-pools "name ..."  pools <pools>/Solid-gas-88_<name>_pool.bin
-#   --fatehi-mech DIR      cuSMOKE's kinetics folder of Solid-gas-88
+#   --fatehi-pools "name ..."  pools <pools>/<label>_<name>_pool.bin
+#   --fatehi-label L       the mechanism label of those pools, in the pool names,
+#                          the CSVs and --tight-m (default Solid-gas-88)
+#   --fatehi-mech DIR      cuSMOKE's kinetics folder of that mechanism
 #   --fatehi-ck "CKI:THERMO"   its CHEMKIN files, for Zero-RK
 #   --gpu-reps R (default 3) --rep-below S (default 20) --zrk-reps R (default 3)
 #   --timeout S            per run (default 7200)
@@ -127,6 +131,7 @@ mpirun_cmd="mpirun --bind-to none"
 fatehi_pools=""
 fatehi_mech=""
 fatehi_ck=""
+fatehi_label=Solid-gas-88
 gpu_reps=3
 rep_below=20
 zrk_reps=3
@@ -155,6 +160,7 @@ while [[ $# -gt 0 ]]; do
     --fatehi-pools) fatehi_pools="$2"; shift 2 ;;
     --fatehi-mech) fatehi_mech="$2"; shift 2 ;;
     --fatehi-ck) fatehi_ck="$2"; shift 2 ;;
+    --fatehi-label) fatehi_label="$2"; shift 2 ;;
     --gpu-reps) gpu_reps="$2"; shift 2 ;;
     --rep-below) rep_below="$2"; shift 2 ;;
     --zrk-reps) zrk_reps="$2"; shift 2 ;;
@@ -390,11 +396,11 @@ for mn in $mechs; do
   echo "MECH_DONE $mech $(date -Iseconds)" | tee -a "$log"
 done
 for name in $fatehi_pools; do
-  pool=$pools/Solid-gas-88_${name}_pool.bin
+  pool=$pools/${fatehi_label}_${name}_pool.bin
   n=$(head -c 100000 "$pool" 2>/dev/null | command grep -aoE "^n [0-9]+" | awk '{print $2}')
   [[ -n "$n" ]] || { echo "cannot read n from $pool" | tee -a "$log"; continue; }
-  bench Solid-gas-88 "$fatehi_mech" "${fatehi_ck%%:*}" "${fatehi_ck#*:}" "$pool" "$n" \
-        "$(lookup "$tight_m" Solid-gas-88 1000)" from "$name" --rtol 1.1920929e-5 --atol 1e-10 -- "${TF[@]}"
+  bench "$fatehi_label" "$fatehi_mech" "${fatehi_ck%%:*}" "${fatehi_ck#*:}" "$pool" "$n" \
+        "$(lookup "$tight_m" "$fatehi_label" 1000)" from "$name" --rtol 1.1920929e-5 --atol 1e-10 -- "${TF[@]}"
   echo "FATEHI_DONE $name $(date -Iseconds)" | tee -a "$log"
 done
 echo "# done $(date -Iseconds)" | tee -a "$log"
