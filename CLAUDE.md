@@ -32,7 +32,7 @@ Run `ctest` after every change. Each test executable returns non-zero on failure
 - `BatchState` (`src/BatchState.cuh`): one device allocation, SoA rows of `ld` doubles `[T | P | Y | wdot | Q]`; callers pass AoS (`Y[s*ns + k]`), repacked on the host. Kernels get a `BatchView` by value. `ld` is `n` rounded up to 32; padding states hold a benign valid state. Compute device indices in `size_t` (`k*ld + s` overflows `int` at CRECK scale).
 - `Mechanism` (`src/MechanismView.cuh`, from `MechanismTables`) and `Thermo` (`src/ThermoView.cuh`, NASA-7) each own one device allocation of 256-byte-aligned tables; kernels get a `MechanismView` / `ThermoView`. Shared packing in `src/DeviceTables.h`. Layout: `docs/layout.md`.
 - `formation_rates` (`src/Kinetics.cu`): `wdot` and `Q`, thread-per-state. Device formulas in `src/KineticsDevice.cuh`; `state_formation_rates` evaluates one state through pointers and strides and is reused by every RHS. Block sizes come from `block_size_for` (`src/LaunchConfig.cuh`, occupancy-based, cached).
-- `CUDA_CHECK` lives in `src/cuCommon.cuh`.
+- `CUDA_CHECK` lives in `src/cuCommon.cuh` and throws `CudaError` (the C API returns it as `CUSMOKE_ERROR_CUDA`); destructors use `cuda_free_noexit`.
 - OpenSMOKE++: `src/opensmoke/MechanismFromOpenSMOKE.h` (`tables_from_opensmoke`) is header-only because OpenSMOKE++ defines non-inline functions in its headers: only one translation unit per executable may include it. Such code is host-only `.cpp`; device code it needs goes in a separate `.cu` (e.g. `tests/test_mechload.cpp` + `tests/table_check.cu`). `src/opensmoke/ThermoFromOpenSMOKE.h` reads NASA data with Boost.PropertyTree only.
 
 ### Batch reactor and integrators

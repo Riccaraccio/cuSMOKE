@@ -115,15 +115,22 @@ diverges. To do the same, keep a copy of `y` before the call.
 ### Errors
 
 `cusmoke_last_error()` returns the message of the last failed call on the
-calling thread. Two kinds of error still end the process instead of
-returning:
+calling thread.
 
-- a CUDA error inside the library's own classes (`CUDA_CHECK` in
-  `src/cuCommon.cuh` exits, as everywhere in cuSMOKE). The C API's own CUDA
-  calls (buffers, copies) return `CUSMOKE_ERROR_CUDA`;
-- a malformed `kinetics.xml`, which OpenSMOKE++'s maps report with
-  `exit()`. A missing file is caught first and returns
-  `CUSMOKE_ERROR_MECHANISM`.
+A CUDA error returns `CUSMOKE_ERROR_CUDA`, also inside the library's own
+classes (`CUDA_CHECK` in `src/cuCommon.cuh` throws `CudaError`). Examples:
+no device, out of device memory, a device that refuses one more process
+(`cudaErrorDevicesUnavailable`: MPS admits at most 48 client processes per
+GPU on the A30, so in a run of 64 ranks on one GPU, 16 of them fail in
+`cusmoke_init`). After the error, free the handle: its device state is not
+known, and an error raised during a kernel (an illegal address) leaves the
+process's CUDA context unusable. Under MPI, stop every rank with
+`MPI_Abort()`: a plain `exit()` on one rank leaves the others waiting in
+their next collective.
+
+One kind of error still ends the process instead of returning: a malformed
+`kinetics.xml`, which OpenSMOKE++'s maps report with `exit()`. A missing file
+is caught first and returns `CUSMOKE_ERROR_MECHANISM`.
 
 ### Threads, ranks and devices
 

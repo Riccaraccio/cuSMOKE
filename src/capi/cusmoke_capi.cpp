@@ -64,9 +64,7 @@ struct InvalidArgument : std::runtime_error {
 struct MechanismError : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
-struct CudaError : std::runtime_error {
-  using std::runtime_error::runtime_error;
-};
+// CudaError (src/cuCommon.cuh) comes also from CUDA_CHECK inside the library.
 
 void cuda(cudaError_t e, const char* what) {
   if (e != cudaSuccess)
