@@ -1,10 +1,11 @@
-# The C API (M4.3, 2026-11-27)
+# The C API
 
 `libcusmoke_c.so` integrates a batch of gas cells over one chemistry step on
-the GPU, with option C (`rosw_batch`, warp-per-state, Jacobian age 20; the
-M3.7 decision, `docs/integrator-choice.md`), from plain C. It is the entry
-point of Phase 4: the sandbox's `chemistry.h` will gather its active gas
-cells, make one call, and scatter the results back (M4.4).
+the GPU, with option C (`rosw_batch`, warp-per-state, Jacobian age 20;
+`docs/integrator-choice.md`), from plain C. A CFD code (Basilisk's
+`chemistry.h`) gathers its active gas cells, makes one call, and scatters the
+results back. The premixed flame uses it too, for source terms, their
+Jacobian and transport properties (`docs/premixed-flame.md`).
 
 - Header: `include/cusmoke/cusmoke.h` (C99, CUDA-free, the reference for every
   function).
@@ -83,7 +84,7 @@ and `cp` frozen over `dt`. You choose where `rho` and `cp` come from:
 
 With `VARPROP` the sandbox recomputes `rho` and `cp` from the current state
 in every RHS evaluation. The option for it is
-`cusmoke_options::variable_properties = 1` (2026-11-30; `rho` and `cp` of
+`cusmoke_options::variable_properties = 1` (`rho` and `cp` of
 `cusmoke_integrate` are then unused, and the sources are unchanged: `MW_k
 wdot_k` and `Q` do not depend on them; `docs/layout.md`, "Variable rho and
 cp"). Checked by `capi_variable_<batch>_<mech>` against the variable-property
@@ -91,7 +92,7 @@ reference batches. The default stays frozen, the sandbox without `VARPROP`.
 
 The optically thin radiation of the sandbox (`radiation.h`,
 `opensmoke_optically_thin`, on in every case built with OpenSMOKE++) is
-`cusmoke_options::radiation_T_env` (2026-11-30): the case's `TG0` [K] turns it
+`cusmoke_options::radiation_T_env`: the case's `TG0` [K] turns it
 on, 0 (the default) leaves it off. It enters `dT/dt` at every RHS evaluation
 and the energy source (`sources[ns]` is `Q + divq_rad`, as the sandbox's
 `sources[NGS] = dy[NGS] rhog cpg`); the Jacobian leaves it out
@@ -137,14 +138,14 @@ is caught first and returns `CUSMOKE_ERROR_MECHANISM`.
 A handle is not thread-safe. Use one per MPI rank, or one per thread. It
 stays on the device that was current at `cusmoke_init`, or on
 `options.device`, and every call restores the caller's current device. Several
-ranks sharing one GPU (with or without MPS) is M4.5.
+ranks can share one GPU, with or without MPS (one handle each).
 
 ### Transport properties (API version 3)
 
 `cusmoke_transport_properties` gives the conductivity, the mixture-averaged
 diffusion coefficients and the thermal diffusion ratios of the light species
 for n states, as OpenSMOKE++'s `TransportPropertiesMap_CHEMKIN`. It was written
-for the premixed flame (Phase 2), and is also a candidate for M4.6.
+for the premixed flame.
 
 - The fits are read at `cusmoke_init` from the `Transport` block of
   kinetics.xml. A mechanism without that block still loads; the call then
@@ -157,7 +158,7 @@ for the premixed flame (Phase 2), and is also a candidate for M4.6.
 
 A Basilisk program already links `libopensmoke.so`, which contains its own
 copy of OpenSMOKE++. OpenSMOKE++ defines non-inline functions in its headers
-(`CLAUDE.md`), so two copies in one link would collide. The C API is
+(`AGENTS.md`), so two copies in one link would collide. The C API is
 therefore a shared library that exports nothing but the API:
 
 - `src/capi/cusmoke_capi.cpp` is the library's only translation unit that
@@ -168,7 +169,7 @@ therefore a shared library that exports nothing but the API:
   everything else local. `std::` and Boost template instantiations keep
   default visibility through their headers' pragmas, so the visibility flags
   alone left 131 dynamic symbols. With the script, `nm -D --defined-only`
-  lists the 12 functions of the header and nothing else.
+  lists the functions of the header and nothing else.
 
 `libcusmoke.a` is built position-independent for this
 (`POSITION_INDEPENDENT_CODE`). The library depends on
@@ -176,7 +177,7 @@ therefore a shared library that exports nothing but the API:
 
 ## Checks
 
-GTX 1650 Ti Max-Q (sm_75), CUDA 12.6, Release, 2026-11-27.
+GTX 1650 Ti Max-Q (sm_75), CUDA 12.6, Release.
 
 **`capi_<mech>`** (`test_capi.c`): plain C99, compiled with `-Wpedantic
 -Werror` so that the header is checked as C, and linked to `libcusmoke_c`
@@ -228,10 +229,3 @@ units.
 Bit-reproducible runs (debugging, regression against the CPU) need
 `warp_per_state = 0`, which is slow: 51 s for 4 CRECK 114 cells over 1 ms,
 against 3.1 s.
-
-## Next
-
-- M4.3's third item: a minimal Basilisk test in the sandbox that links
-  `libcusmoke_c` and integrates a few cells.
-- M4.4: the gather and scatter in `chemistry-cell.h` behind `-DCUSMOKE`,
-  including the species and temperature `sources` for the solid path.

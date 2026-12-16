@@ -1,6 +1,6 @@
 #pragma once
 // Batched fixed-pattern sparse LU of the Newton matrix M = I - gamma J on the
-// GPU (M3.5): host interface. Per-state functions: LUFactorDevice.cuh.
+// GPU: host interface. Per-state functions: LUFactorDevice.cuh.
 // Kernels: LUFactor.cu. Design and checks: docs/jacobian.md.
 //
 // The linear solver of a batch integrator (option A's SUNLinearSolver): setup

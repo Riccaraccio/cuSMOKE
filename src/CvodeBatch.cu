@@ -1,12 +1,11 @@
-// M3.3, option A: one CVODE over the whole batch (CvodeBatch.h).
+// Option A: one CVODE over the whole batch (CvodeBatch.h).
 //
 // The pattern of every SUNDIALS call is in tests/test_sundials.cu (the SPGMR
-// branch); guide ch. 16 for the CVODE glue. M3.5 adds the direct sparse LU
+// branch). The direct sparse LU
 // (CvodeDirectLu): a block-CSR SUNMatrix (as test_sundials.cu's direct
 // branch), batch_jacobian as CVODE's Jacobian function, and the solver of
 // SunLinSolLu.h. With CvodeDirectLu::lanes > 0 (the default) the RHS, J and
-// the LU run on WarpBatch's warp-per-state kernels (WarpBatch.cuh; wired in at
-// the user's request, 2026-11-18).
+// the LU run on WarpBatch's warp-per-state kernels (WarpBatch.cuh).
 #include "CvodeBatch.h"
 #include "Jacobian.cuh"
 #include "JacobianPattern.h"

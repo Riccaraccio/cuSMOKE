@@ -1,8 +1,8 @@
-# Speedup curve and break-even (M3.8, 2026-11-20; equal-cost baseline 2026-11-23)
+# Speedup curve and break-even
 
 How much faster is the GPU than the CPU, as a function of the number of
 states N, for each mechanism size, and how accurate is each? Option C
-(`rosw_batch`, the Phase 4 integrator, `docs/integrator-choice.md`) and
+(`rosw_batch`, the production integrator, `docs/integrator-choice.md`) and
 option A (`cvode_batch`) on an A30 are compared with serial CVODE per state
 on **the cores of an EPYC 9684X that cost as much as the A30: 30 of its
 96**, at launch list prices (EPYC 9684X USD 14,756 for 96 cores, 1KU, AMD;
@@ -14,14 +14,14 @@ the A30 is worth, and the speedup against a socket or the whole node, are
 in "Core- and cost-equivalent speedup". The CPU baseline costs what
 OpenSMOKE++'s own BatchReactor costs per state, within 15%
 (`bench/README.md`, "Is the CPU baseline fair?"). Method: `bench/README.md`,
-"Speedup curve (M3.8)".
+"Speedup curve".
 
 GPU: job 664416, node-c-2, A30 (sm_80, driver 565.57.01, SM clock 1440 MHz
 throughout), Release, tree 31397ff (option C with one-warp blocks capped at
 128 registers, Jacobian age 20, lanes by `auto_lanes`; option A with the
 fused setup and `WarpBatch`, 32 lanes); 583 timed runs (CPU on 16 cores
 included), none failed; data in `bench/results/speedup_664416/`. CPU: job
-665408, 11-23, the same node and build, the same states (the pools of job
+665408, the same node and build, the same states (the pools of job
 664416, every N), 30 threads on 30 cores of one socket reserved whole
 (`bench/sge_equal_cost.sh`, `bench/core_scaling.sh`); 100 runs, none failed;
 data in `bench/results/equalcost_665408/`, charts in its `plots/`
@@ -42,10 +42,10 @@ transfers, the fastest of up to three runs (runs under 20 s).
 N is on a log axis in every figure; above the dashed line the GPU is faster
 than the 30 cores.
 
-![Speedup at equal cost, ignition](figures/m38_speedup_ignition.png)
-![Speedup at equal cost, burning](figures/m38_speedup_burning.png)
-![Speedup at equal cost, mixed](figures/m38_speedup_mixed.png)
-![Speedup at equal cost, Fatehi replays](figures/m38_speedup_fatehi.png)
+![Speedup at equal cost, ignition](figures/speedup_ignition.png)
+![Speedup at equal cost, burning](figures/speedup_burning.png)
+![Speedup at equal cost, mixed](figures/speedup_mixed.png)
+![Speedup at equal cost, Fatehi replays](figures/speedup_fatehi.png)
 
 ## Break-even
 
@@ -96,7 +96,7 @@ speedup at the largest N:
   on CRECK 368 and 621 (the flat start of the solid lines below; the CPU's
   dotted lines grow in proportion to N once N is well above 30).
 
-![Wall time at equal cost, ignition](figures/m38_time_ignition.png)
+![Wall time at equal cost, ignition](figures/time_ignition.png)
 
 - **The mixed batches are the synthetic case where the A30 pays for
   itself.** Option C's time hardly grows with N (the few igniting states,
@@ -108,11 +108,10 @@ speedup at the largest N:
   on H2/CO burning** (1.0 to 1.2× above 17,000 states, where C is at
   0.37×) **and on the hard Fatehi half** (2.4 against 2.0×). At small N,
   where both lose, A is often ahead of C (CRECK 368 mixed at 100 states: 1.7
-  s against 9.0 s). This agrees with the M3.7 decision.
-- **Against 16 cores** (job 664416's own CPU times, the first version of
-  this page) every speedup is about 30/16 times larger: C 3.8 to 7.4× on
-  Fatehi, 1.4 to 1.8× on synthetic ignition and burning from CRECK 114 up.
-  Those charts are in `bench/results/speedup_664416/plots/`.
+  s against 9.0 s). This agrees with `docs/integrator-choice.md`.
+- **Against 16 cores** (job 664416's own CPU times) every speedup is about
+  30/16 times larger: C 3.8 to 7.4× on Fatehi, 1.4 to 1.8× on synthetic
+  ignition and burning from CRECK 114 up.
 
 ## Core- and cost-equivalent speedup
 
@@ -129,7 +128,7 @@ CPU runs on 1 to 192 cores at each workload's largest N, which gives:
 - **The speedup against one socket (96 cores) and the whole node (192).**
 
 Job 664696, node-c-2 (2 × EPYC 9684X, 96 cores each, NPS4, no SMT), the
-whole node, 11-20: the CPU times of `make_reference --from pool` on the
+whole node: the CPU times of `make_reference --from pool` on the
 pools of job 664416 at each workload's largest N, on p = 192, 128, 96, 64,
 48, 32, 24, 16, 8, 4, 2, 1 cores, one thread per core, socket 0 first (p up
 to 96 on one socket). Below 24 cores, runs predicted over 300 s were
@@ -147,9 +146,9 @@ and Fatehi (against 1 to 8 cores); 0.72 to 0.79 at 96 for CRECK 368 and
 621 (against 16 to 24 cores), whose curves bend above 48 cores. The lowest,
 0.62, is H2/CO mixed at 192 cores, 0.06 s in all.
 
-![CPU time against cores, Fatehi](figures/m38_scaling_fatehi.png)
-![CPU time against cores, ignition](figures/m38_scaling_ignition.png)
-![Core-equivalent](figures/m38_core_equivalent.png)
+![CPU time against cores, Fatehi](figures/scaling_fatehi.png)
+![CPU time against cores, ignition](figures/scaling_ignition.png)
+![Core-equivalent](figures/core_equivalent.png)
 
 | Workload | N | C: cores | C at equal cost | C against a socket | C against the node | A: cores | A at equal cost |
 |---|---|---|---|---|---|---|---|
@@ -212,10 +211,10 @@ Y = 0.1 and rtol 1e-7, about 1e-6 absolute. The CPU's and option
 C's errors do not depend on N (each state is integrated on its own); option
 A's do.
 
-![Accuracy, ignition](figures/m38_accuracy_ignition.png)
-![Accuracy, burning](figures/m38_accuracy_burning.png)
-![Accuracy, mixed](figures/m38_accuracy_mixed.png)
-![Accuracy, Fatehi replays](figures/m38_accuracy_fatehi.png)
+![Accuracy, ignition](figures/accuracy_ignition.png)
+![Accuracy, burning](figures/accuracy_burning.png)
+![Accuracy, mixed](figures/accuracy_mixed.png)
+![Accuracy, Fatehi replays](figures/accuracy_fatehi.png)
 
 Median and largest error at the largest N, in tolerance units:
 
@@ -266,8 +265,8 @@ on the laptop (GTX 1650 Ti, 4 CPU threads): the CPU's and option C's worst
 errors match the A30 run's within 1% on all 17 workloads, since each state
 is integrated on its own. Option A's do not, being a batch of M states.
 
-![Worst ignition states, H2/CO](figures/m38_worst_ignition_h2co.png)
-![Worst ignition states, CRECK 368](figures/m38_worst_ignition_creck368.png)
+![Worst ignition states, H2/CO](figures/worst_ignition_h2co.png)
+![Worst ignition states, CRECK 368](figures/worst_ignition_creck368.png)
 
 - **On the CRECK mechanisms and GRI the methods share their worst state.**
   It is a state in the middle of its ignition (T from 1600 to 1730 K up to
@@ -287,8 +286,8 @@ is integrated on its own. Option A's do not, being a batch of M states.
   CPU, which also misses heavier species (C4H6O2, C6H6O3) by 8 to 12 units
   where C stays under 1.
 
-![Worst Fatehi states, 134065-1](figures/m38_worst_fatehi_134065-1.png)
-![Worst Fatehi states, 134065-2](figures/m38_worst_fatehi_134065-2.png)
+![Worst Fatehi states, 134065-1](figures/worst_fatehi_134065-1.png)
+![Worst Fatehi states, 134065-2](figures/worst_fatehi_134065-2.png)
 
 ## 621-species feasibility
 
@@ -296,13 +295,11 @@ Option C ran CRECK 621 at 10,000 states (1.8× on ignition and burning, 3.5×
 on mixed); its memory grows with the number of states in flight, not with N.
 Option A was limited to 3000 states there by design (its `J` and LU factors
 for every state; about 24 GB at 16,000, `docs/integrator-choice.md`). The
-largest GPU memory the job used was 6.4 GB. Block-per-state for CRECK 368
-and 621 (the plan's other M3.8 item) was not built, and was closed as not
-needed on 2026-11-24: the warp kernel fits
-(shared memory `8 (4 ns + 1)` bytes per state, `docs/layout.md`) and is
-already faster than the CPU above 560 to 3300 states on both.
+largest GPU memory the job used was 6.4 GB. A block per state is not needed
+for CRECK 368 and 621: the warp kernel fits (shared memory `8 (4 ns + 1)`
+bytes per state, `docs/layout.md`).
 
-## What this means for Phase 4
+## What this means for a CFD code
 
 - The Fatehi case's chemistry step (8071 cells per half step) is past
   break-even at equal cost by a factor of 10 to 17 in cells; option C is

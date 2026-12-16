@@ -4,7 +4,7 @@
 // kernels (WarpBatch.cuh). Built on the host once per mechanism, pattern of J
 // and LU schedule (WarpStateTables.cu); kernels receive the view
 // warp_state::WarpTables by value. Same pattern as LuSchedule / LuScheduleView.
-// Written at the user's request (2026-11-17); docs/rosenbrock.md,
+// docs/rosenbrock.md,
 // "Warp-per-state", and docs/layout.md.
 
 #include "JacobianPattern.h"

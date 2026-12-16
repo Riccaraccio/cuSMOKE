@@ -1,4 +1,4 @@
-// M3.2: CPU reference dataset for the batch-reactor integrators. Builds a
+// CPU reference dataset for the batch-reactor integrators. Builds a
 // test batch of states, integrates each one over dt with serial CVODE on the
 // CPU (cpu_integrator.h) at tight tolerances, checks element conservation,
 // and writes states in -> states after dt (batch_dataset.h). Method, batches
@@ -16,12 +16,12 @@
 //   mixed     99% cold + 1% ignition, shuffled
 //   sweep     fresh mixture at --phi, T0 evenly spaced from --T-min to
 //             --T-max, P = --P, not shuffled: the states of OpenSMOKE++'s
-//             BatchReactor parametric analysis over temperature (M3.8
-//             calibration, bench/opensmoke_calibration.sh)
+//             BatchReactor parametric analysis over temperature
+//             (bench/opensmoke_calibration.sh)
 // --from re-integrates the initial states of an existing dataset (other
 // tolerances, or a Basilisk snapshot written in the same format); with --n N,
 // only its first N states (the batches are shuffled, so the first N are a
-// random sample: smaller batches of one pool, M3.8).
+// random sample: smaller batches of one pool).
 // --cells takes the initial states from the gas cells of a Basilisk snapshot
 // in the format of the sandbox's export.py (little endian: int64 ncells,
 // int32 nsp, nsp names of 32 bytes, then per cell the doubles x, y, w, T,

@@ -1,4 +1,4 @@
-// cusmoke_batchreactor (M3.9): a parametric sweep of constant-pressure batch
+// cusmoke_batchreactor: a parametric sweep of constant-pressure batch
 // reactors on the GPU, from an OpenSMOKE++ BatchReactor input file, with the
 // ignition delay times and final states written in OpenSMOKE++'s formats.
 // docs/batchreactor.md.

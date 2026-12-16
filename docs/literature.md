@@ -1,13 +1,16 @@
-# Phase 3 literature review: GPU stiff-chemistry integration for cuSMOKE
+# Literature review: GPU stiff-chemistry integration
 
-Written 2026-10-26 from web sources (papers, documentation, repository code).
+Written 2026-10-26, before cuSMOKE's integrators were built, from web sources
+(papers, documentation, repository code). "Measured" below means cuSMOKE's
+first measurements at the time; what was built and measured since is in
+`docs/integrator-choice.md`, `docs/rosenbrock.md` and `docs/cvode_batch.md`.
 Each claim is labelled by where it comes from:
 
 - **[R]**: the cited source reports it. Hardware, baseline and mechanism are given where the source gives them.
 - **[C]**: I read it in a source file of a public repository on 2026-10-26. It may change.
 - **[I]**: my own inference or estimate. Not reported anywhere.
 
-Reference numbers like [12] point to Section 9.
+Reference numbers like [12] point to Section 8.
 
 ---
 
@@ -18,7 +21,7 @@ Reference numbers like [12] point to Section 9.
 1. **Production codes batch cells into one solver instance and accept the shared step.**
    - PelePhysics/PeleLMeX/PeleC run one CVODE per AMReX box on the GPU [1][2][C]. Its 2025 paper says the stiffest cell sets the step for the whole batch. It names grouping cells with similar dynamics as future work [1][R].
    - Zero-RK's GPU path is also one CVODE over a batch [C]. Each batch holds 128–1024 reactors, sorted by the step count of their previous solve, which reduces the cost of the shared step.
-   - Your 31x–1445x state-step overhead for Option A is consistent with this. Nobody I found reports a fix inside a single shared-step instance.
+   - The 31x–1445x state-step overhead measured for option A is consistent with this. Nobody I found reports a fix inside a single shared-step instance.
 2. **Per-state adaptive integration inside a GPU kernel is well documented, but only up to about 150 species.**
    - Thread-per-state Rosenbrock with code-generated sparse LU (KPP to CUDA, 155 species) is used in production in atmospheric chemistry [14][15][R]. So is ROS3 in CMAQ [17][R].
    - Other per-state codes: Radau IIA thread-per-state up to GRI 3.0 [5][R]; block-per-cell (CAMP, about 156 species) [16][R]; team-per-sample TrBDF2 (TChem/TINES) [10][11][R/C]; SEULEX with active-set compaction (GPSODE) [19][R].
@@ -27,11 +30,11 @@ Reference numbers like [12] point to Section 9.
 4. **Linear algebra measurements on the GPU agree with yours.**
    - Pele found batched dense (MAGMA) faster than the batched sparse alternative by 1.5–10x for 21–88 species [1][R].
    - cuSolverSp and cuSolverRf are deprecated in favour of cuDSS [24][R].
-   - At about 100+ species, a sparse factorization that exploits fill-reducing orderings wins [I, from your measured 16–25x FLOP reduction]. Batched SuperLU_DIST reports large gains over batched banded/dense solvers on combustion batches [23][R].
+   - At about 100+ species, a sparse factorization that exploits fill-reducing orderings wins [I, from the measured 16–25x FLOP reduction]. Batched SuperLU_DIST reports large gains over batched banded/dense solvers on combustion batches [23][R].
 5. **Integrator choice.**
    - On GPU, implicit one-step methods beat exponential ones [5][R]. An analytic Jacobian is essential: a finite-difference Jacobian costs 7–241x on the GPU [5][R].
    - L-stable Rosenbrock methods (ROS4/RODAS family) need few steps in non-reacting regions and are non-iterative, so warp divergence is low [6][R].
-   - A Rosenbrock method needs the exact Jacobian to keep its order. Your third-body-dropped Jacobian therefore calls for a **Rosenbrock-W** method (e.g., ROS34PW2/3 [29]) [I].
+   - A Rosenbrock method needs the exact Jacobian to keep its order. A third-body-dropped Jacobian therefore calls for a **Rosenbrock-W** method (e.g., ROS34PW2/3 [29]) [I].
 
 **Recommendation**
 
@@ -53,23 +56,13 @@ Reference numbers like [12] point to Section 9.
   1. a per-species `atol` ("typical values"; 25% faster in PeleC [1][R]);
   2. a per-state max norm (overriding the vector's WRMS operation) to fix the up-to-7.6x over-tolerance of cold states [I];
   3. sorting into groups by cost (= Option B, the Zero-RK recipe [C]);
-  4. a batched linear solver: MAGMA dense through SUNDIALS for at most about 120 species [1][R]; **your own fixed-pattern LU as a custom `SUNLinearSolver`** for larger mechanisms [I].
-- **Write the fixed-pattern LU first.** It serves both A (as the linear solver) and C (inside the integrator). It is a self-contained CUDA learning project, and it can be validated against dense LU.
+  4. a batched linear solver: MAGMA dense through SUNDIALS for at most about 120 species [1][R]; **a fixed-pattern LU of cuSMOKE's own as a custom `SUNLinearSolver`** for larger mechanisms [I].
+- **Write the fixed-pattern LU first.** It serves both A (as the linear solver) and C (inside the integrator), and it can be validated against dense LU.
 - **Open risks for 621 species:**
   - memory per state (0.6–0.85 MB of factors) limits how many states can be in flight;
   - straight-line generated code is too large at this size, so use an op-list ("elimination schedule") kernel;
   - Jacobian evaluation cost with PLOG and falloff;
   - FP64 throughput (the laptop at 1:32 FP64 is for correctness only).
-
-**Suggested order** (Section 8):
-1. CPU reference + test-state sets
-2. Symbolic LU generator + CPU check
-3. GPU LU kernel, used as A's linear solver
-4. Thread-per-state Rosenbrock-W for H2/CO/GRI
-5. Cost sorting / work queue
-6. Warp- and block-per-state for 114/368
-7. 621 feasibility study
-8. Basilisk gather/scatter
 
 ---
 
@@ -146,9 +139,9 @@ Reference numbers like [12] point to Section 9.
   - *Hybrid CPU/GPU*: stiff cells on the CPU implicit solver, the rest explicit on the GPU [22][R].
   - *Cell agglomeration / reference mapping*: integrate one representative for similar cells [32][R]. Cuoci & Frassoldati use agglomeration for 1D flames (conference abstract only, not retrieved).
 
-**How this maps to your measurements [I]**
+**How this maps to the measurements [I]**
 
-- Your 31x→1445x overhead at 1% igniting states grows roughly with batch size. That is consistent with "cost = n × max-steps" versus "Σ steps".
+- The 31x→1445x overhead at 1% igniting states grows roughly with batch size. That is consistent with "cost = n × max-steps" versus "Σ steps".
 - Sorting (B) bounds the waste per group but multiplies the about 1.7 ms per-step launch overhead by the number of groups. On the A30 under native Linux the overhead may be smaller than on WSL2. Measure it.
 - For C, the analogue of A's waste is warp divergence, bounded by 32 lanes rather than by 1e5 cells. Sorting by last-step count before a launch, plus a work queue, should keep D low. Zero-RK's sort key works for both B and C.
 - Cold states over tolerance in A come from the *averaged* WRMS norm.
@@ -164,27 +157,27 @@ Reference numbers like [12] point to Section 9.
 
 | Approach | Used by | Evidence at 100–1000 species |
 |---|---|---|
-| Dense batched LU (MAGMA, cuBLAS getrfBatched) | Pele `magma_direct` [1], Zero-RK dense [C], accelerInt [5], TChem [11] | Best GPU option in Pele up to 88 sp [1]. At 621 sp: 3.1 MB/state and 2.7 ms/state (your numbers). O(n³) dominates |
-| Batched sparse QR (cuSolverSp) | Pele `sparse_direct` [2], SUNDIALS batchQR | Deprecated [24]. Slower than MAGMA in [1]. Your measurement shows A^T A fill from the T row |
+| Dense batched LU (MAGMA, cuBLAS getrfBatched) | Pele `magma_direct` [1], Zero-RK dense [C], accelerInt [5], TChem [11] | Best GPU option in Pele up to 88 sp [1]. At 621 sp: 3.1 MB/state and 2.7 ms/state (measured). O(n³) dominates |
+| Batched sparse QR (cuSolverSp) | Pele `sparse_direct` [2], SUNDIALS batchQR | Deprecated [24]. Slower than MAGMA in [1]. The measurement shows A^T A fill from the T row |
 | Refactorization with a fixed pivot sequence (cuSolverRf batch) | Zero-RK sparse path [C] | Deprecated [24]. The concept (pattern, ordering and pivots fixed, numeric refactor only) is exactly KPP's |
 | **Generated fixed-pattern LU, no pivoting** | KPP `KppDecomp` (in place, non-pivoting, sparse LU, fill-in precomputed, diagonal-Markowitz reordering) [13][C]. Pele's Gauss-Jordan (`sgjsolve`, now a stub) [2][C] | Production in KPP-CUDA (155 sp) [14] and CMAQ. No published combustion result >300 sp that I could find |
 | cuDSS uniform batch | — | `CUDSS_CONFIG_UBATCH_SIZE/INDEX` since v0.6.0 [31][R]. No chemistry benchmark found. Small-matrix efficiency untested |
 | Batched SuperLU_DIST (elimination tree levels, batched dense + scatter) | — (target: combustion and fusion batches) | "Orders of magnitude" faster than batched banded on A100 for medium sizes, <1/10 memory [23][R]. Review says about 10x vs MAGMA batched banded/dense on some combustion cases [R] |
 | Ginkgo batched Krylov (BiCGSTAB, GMRES, Richardson) + batched Jacobi, block-Jacobi, ILU, ISAI | Pele (via SUNDIALS) [1][30][36] | Pele says it is useful mainly for mechanisms larger than those tested [1][R]. BiCGSTAB because the matrices are non-symmetric [36][R] |
 | Adaptive sparse preconditioner + GMRES | Zero-RK CPU [9], Cantera ≥3.0 [35] | Pays off above about 100 species on CPU [34][R]. Zero-RK's preconditioner drops third-body and pressure-dependence terms [34][R] |
-| Matrix-free GMRES, no preconditioner | Pele `GMRES` | Preferred only for DRM21. At least 10x slower than direct in the PeleLMeX regime [1][R]. Your 20k vs 413 iterations agree |
+| Matrix-free GMRES, no preconditioner | Pele `GMRES` | Preferred only for DRM21. At least 10x slower than direct in the PeleLMeX regime [1][R]. The measured 20k vs 413 iterations agree |
 
 ### 4.2 Specific issues
 
 - **Dense T row/column.** Every code that factors keeps T in the system. KPP has no T, which is why its pure-sparse LU is easy.
-  - The row is dense and the column is dense. With a fill-reducing ordering, T should be ordered **last**, so its row and column add O(n) entries and no fill elsewhere [I]. This is consistent with your MMD result of 18–27% fill.
-  - QR cannot do this: A^T A is dense, as you measured.
+  - The row is dense and the column is dense. With a fill-reducing ordering, T should be ordered **last**, so its row and column add O(n) entries and no fill elsewhere [I]. This is consistent with the MMD result of 18–27% fill.
+  - QR cannot do this: A^T A is dense, as measured.
 - **Rank-one mass-fraction term (constant p).**
   - pyJac-v2 avoids it by choosing state variables Φ = {T, V, n_1…n_{Ns−1}} (constant p) or {T, P, n_k} (constant V). Its Jacobian sparsities are reported as 28.6–92.0% [7][R, abstract via search].
   - Cantera's `IdealGasMoleReactor` *drops* mole-fraction derivatives that "would make the Jacobian fully dense". It uses that matrix only as a preconditioner [35][R].
   - Zero-RK's preconditioner approximations reportedly work at constant volume only (Niemeyer's comment in [34]) [R].
-  - For a direct solve you can keep the exact matrix as sparse + rank-one and use **Sherman–Morrison**: one extra triangular solve per factorization [I]. Or integrate in concentration/mole variables, as your kernel already does.
-- **Third-body density.** Cantera exposes `skip-third-bodies` and `skip-falloff` derivative settings (default false) [35][R]. Zero-RK drops them in the preconditioner [34][R]. Your 25%→15% fill reduction at 621 species is the same trade.
+  - For a direct solve you can keep the exact matrix as sparse + rank-one and use **Sherman–Morrison**: one extra triangular solve per factorization [I]. Or integrate in concentration/mole variables, as the rates kernel already does.
+- **Third-body density.** Cantera exposes `skip-third-bodies` and `skip-falloff` derivative settings (default false) [35][R]. Zero-RK drops them in the preconditioner [34][R]. The measured 25%→15% fill reduction at 621 species is the same trade.
   - With **Newton-based** methods (BDF, Radau) an approximate Jacobian only slows convergence.
   - With **classical Rosenbrock** it lowers the order and invalidates the error estimate. Use a **W-method** (order conditions hold for any matrix) [29][I, standard theory, Hairer–Wanner [37]].
 - **Pivoting.**
@@ -192,7 +185,7 @@ Reference numbers like [12] point to Section 9.
   - The iteration matrix I − hγJ is not diagonally dominant in general at large h. The practical guard is: detect a tiny or non-finite pivot, reject the step, and shrink h [I]. KPP's Rosenbrock integrators handle a singular matrix by retrying with a smaller step, though I did not verify the exact rule in the current docs.
   - Static ordering with T last and the diagonal preferred is the standard choice.
 - **Approximate or lagged Jacobians.** CVODE reuses J across steps (Pele cannot use DVODE's per-cell reuse trick [2]). Rosenbrock evaluates J every step. W-methods allow J reuse across steps. That matters when J evaluation (27,829 reactions, PLOG) costs more than the LU [I].
-- **Code generation vs schedule tables at 621 species [I].** At 18–27% fill on a 622×622 matrix there are about 70–105k factor entries and roughly a few million multiply-adds per LU (your 16–25x below dense, which is about 1.6e8 flops).
+- **Code generation vs schedule tables at 621 species [I].** At 18–27% fill on a 622×622 matrix there are about 70–105k factor entries and roughly a few million multiply-adds per LU (16–25x below dense, which is about 1.6e8 flops).
   - Straight-line generated code (KPP style) is fine at 21–114 species but will produce huge kernels and long compile times at 621.
   - Generate a compact **elimination schedule** (arrays of (target, pivot-row, multiplier) indices grouped by dependency level). A generic kernel then walks it. Levels give block-level parallelism.
 
@@ -230,15 +223,15 @@ The anchors:
 
 - KinetiX: register spills already at GRI, memory-bound at 129 species for the RHS alone [12].
 - KPP-CUDA: about 50 KB of stack per cell at 155 species [14].
-- Your own kernel: limited by local memory.
+- cuSMOKE's thread-per-state kernel: limited by local memory.
 
 | Mechanism | n+1 | Factor storage (exact) | Mapping | Notes |
 |---|---|---|---|---|
 | H2/CO 21/62 | 22 | ≤ 4 KB | Thread per state, SoA/interleaved layout (coalesced across the warp) | Matches the Curtis and KPP-CUDA designs. Sort by cost to reduce D |
-| GRI 53/325 | 54 | 88% full ≈ 23 KB | Warp per state (lanes split reactions and LU row updates) or thread per state with interleaved global layout | Divergence per warp disappears with warp-per-state. Compare both, it is a good learning experiment |
+| GRI 53/325 | 54 | 88% full ≈ 23 KB | Warp per state (lanes split reactions and LU row updates) or thread per state with interleaved global layout | Divergence per warp disappears with warp-per-state. Compare both |
 | CRECK 114/1999 | 115 | Probably tens of KB (measure) | Warp or block per state, factors in shared memory if they fit | A30 offers up to about 164 KB shared memory per SM (GA100-class, check `cudaDevAttrMaxSharedMemoryPerBlockOptin`) |
 | CRECK 368/14462 | 369 | Hundreds of KB | Block per state, factors in global memory (L2-resident if few states in flight) | Schedule-table LU with level parallelism |
-| CRECK 621/27829 | 622 | 568–844 KB (your MMD numbers) + J + about 6 stage vectors | Block per state, **fixed pool of in-flight states** (persistent kernel + work queue) | 24 GB / about 1 MB gives about 2×10⁴ states resident at most, so 1e5–1e6 cells must stream through |
+| CRECK 621/27829 | 622 | 568–844 KB (MMD, measured) + J + about 6 stage vectors | Block per state, **fixed pool of in-flight states** (persistent kernel + work queue) | 24 GB / about 1 MB gives about 2×10⁴ states resident at most, so 1e5–1e6 cells must stream through |
 
 ---
 
@@ -255,7 +248,7 @@ The anchors:
   - GPSODE: chemistry 18.4x, overall 10.1x vs 32 cores [19][R].
   - Carreon et al.: chemistry up to 6x, overall 2–4.6x [18b][R].
   - Ghioldi & Piscaglia: up to 10x overall [28][R].
-  - Expect transport and the gather/scatter to become the bottleneck after chemistry is accelerated [I]. Your "host repack is the e2e bottleneck" already shows this.
+  - Expect transport and the gather/scatter to become the bottleneck after chemistry is accelerated [I]. The measured "host repack is the end-to-end bottleneck" already shows this.
 - **Basilisk.**
   - Basilisk's GPU grid supports only Cartesian and multigrid grids, no quadtrees or octrees. GPU loops cannot call external CPU libraries. Memory must be static. Single precision is the default [39][R].
   - So for adaptive octree runs the chemistry coupling must be **CPU gather → device → CPU scatter**: a `foreach()` packs the leaf cells into a pinned contiguous buffer, then copy, integrate, copy back and unpack [I].
@@ -272,7 +265,7 @@ The anchors:
 
 1. **600+ species per state in one kernel.** No verified precedent.
    - Risks: factor and Jacobian memory (≈1 MB/state) limits how many states can be in flight; RHS and Jacobian evaluation over 27,829 reactions with PLOG/falloff per step; block-level synchronization cost in the LU schedule; FP64 throughput.
-   - Mitigations to test: a W-method with Jacobian reuse; dropped third-body terms in the iteration matrix only; level-scheduled LU; and, if needed, a hybrid where the 621 case uses A with your LU as the linear solver.
+   - Mitigations to test: a W-method with Jacobian reuse; dropped third-body terms in the iteration matrix only; level-scheduled LU; and, if needed, a hybrid where the 621 case uses A with the fixed-pattern LU as the linear solver.
 2. **Non-pivoting LU robustness** for combustion iteration matrices at large hγ. KPP's evidence is atmospheric. Combustion matrices have larger dynamic range. Build in pivot-magnitude monitoring and step rejection, and test on igniting states with the largest steps.
 3. **Choice of state variables.** Concentration vs (T, V, n_k) vs mass fractions, and the constant-p rank-one term (Sherman–Morrison vs reformulation). This determines both sparsity and the conservation error of the splitting.
 4. **Error norm and tolerances.** Per-state WRMS with per-species `atol`. How tolerances in C compare with OpenSMOKE's per-cell CPU solve, so the comparison is fair.
@@ -283,26 +276,7 @@ The anchors:
 
 ---
 
-## 8. Suggested milestone order
-
-Each step produces something the next one needs. The user writes the kernels; the plumbing and harness can be shared.
-
-1. **M3.a Reference and test sets.**
-   - CPU per-state reference integrator (OpenSMOKE, or CVODE per state, tight tolerances).
-   - State sets dumped from a real Basilisk/OpenSMOKE run: cold, burning and igniting mixed in realistic proportions.
-   - Metrics: per-state error, steps, wall time.
-   - A stays as the GPU baseline (add per-species `atol` and the per-state max norm).
-2. **M3.b Symbolic factorization at mechanism load.** Ordering (MMD/AMD on A+Aᵀ, T last; compare with diagonal Markowitz as in KPP), fill pattern, elimination schedule (straight-line code for ≤ about 120 species, tables above that). Validate on the CPU against dense LU, on real I − hγJ matrices.
-3. **M3.c GPU fixed-pattern LU kernel**: thread per state, then warp per state. Wrap it as a batched custom `SUNLinearSolver` for A and compare with MAGMA dense (rebuild SUNDIALS with MAGMA) and, if possible, cuDSS uniform batch. This is the first payoff: a better A for 114–621 species.
-4. **M3.d Per-state Rosenbrock-W kernel**, thread per state, H2/CO then GRI. Per-state step control and WRMS. Validate against M3.a. Measure divergence D as in Curtis et al. [5].
-5. **M3.e Divergence control.** Sort by previous step count; persistent kernel + atomic work queue; optionally bulk→sparse active list. Compare with B (grouped CVODE) at equal accuracy.
-6. **M3.f Warp/block per state for CRECK 114 and 368.** RHS reactions across lanes (reuse the Phase 1–2 kernels' reaction loop), LU levels across lanes, shared-memory factors where they fit.
-7. **M3.g 621 feasibility.** Block per state with a pool of in-flight states, Jacobian reuse (W-method), third-body-dropped iteration matrix. Decision point: C, or A with your LU at 621.
-8. **M4 Basilisk coupling.** Gather/scatter with pinned chunked pipelining, a cost field for sorting, MPI ranks + MPS, end-to-end timing against OpenSMOKE CPU.
-
----
-
-## 9. References
+## 8. References
 
 All checked on 2026-10-26 against the page given. "Unverified" marks what I could not check.
 

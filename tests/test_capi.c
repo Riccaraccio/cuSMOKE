@@ -1,4 +1,4 @@
-/* M4.3: the C API (include/cusmoke/cusmoke.h) from plain C99, linked to
+/* The C API (include/cusmoke/cusmoke.h) from plain C99, linked to
  * libcusmoke_c only (docs/capi.md).
  *
  *   test_capi <kinetics-folder>

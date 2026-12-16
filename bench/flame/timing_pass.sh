@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One timing pass of the Phase 2 flames: for each mechanism, the hooked flame in
+# One timing pass of the premixed flames: for each mechanism, the hooked flame in
 # each configuration of RUNS, one run at a time (no other load: the timings are
 # wall clock).
 #
@@ -9,7 +9,7 @@
 #   cpu            CPU kinetics, plain finite-difference Jacobians (OpenSMOKE++ as is)
 #   gpu-warp       residual rates on the GPU, warp per point
 #   gpu-thread     residual rates on the GPU, thread per point
-#   split-cpu      split Jacobians (M2.4), chemistry blocks on the CPU, CPU residual
+#   split-cpu      split Jacobians, chemistry blocks on the CPU, CPU residual
 #   split-gpu      split Jacobians, blocks and residual rates on the GPU (warp)
 #   split-gpujac   split Jacobians, blocks on the GPU (warp), residual rates on the CPU
 #   split-cpu-tp, split-gpu-tp   as split-cpu, split-gpu, with the transport of the

@@ -1,10 +1,10 @@
-// M3.6 plumbing: option C on the GPU (rosw_batch, src/RoswBatch.h; the kernel
-// is the user's) on a reference batch (M3.2, batch_dataset.h). The end states
+// Option C on the GPU (rosw_batch, src/RoswBatch.h) on a reference batch
+// (batch_dataset.h). The end states
 // are compared with the reference in tolerance units, and each state's work
-// (accepted steps, rejected attempts, Jacobians) with the CPU twin: the
-// user's rosw_integrate on the same state at the same tolerances
-// (rosw_twin.h, FixedMW Jacobian by finite differences). The M3.6
-// deliverable: end states within tolerance, per-state step counts close to
+// (accepted steps, rejected attempts, Jacobians) with the CPU twin:
+// rosw_integrate on the same state at the same tolerances
+// (rosw_twin.h, FixedMW Jacobian by finite differences). The
+// target: end states within tolerance, per-state step counts close to
 // the CPU's. docs/rosenbrock.md, "GPU test".
 //
 //   test_rosw_batch <kinetics-folder> <reference> [options]

@@ -1,7 +1,7 @@
 #pragma once
 // CPU reference for the fixed-pattern LU of JacobianPattern.h: assemble
 // I - gamma J into lu order, factor by the elimination schedule, solve. The
-// tests check the schedule with it; M3.5's device LU is checked against it.
+// tests check the schedule with it; the device LU is checked against it.
 // No CUDA, no OpenSMOKE++.
 #include "JacobianPattern.h"
 #include <algorithm>

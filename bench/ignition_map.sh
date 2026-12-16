@@ -1,5 +1,5 @@
 #!/bin/bash
-# M3.9 deliverable: an ignition-delay map on the GPU (cusmoke_batchreactor,
+# An ignition-delay map on the GPU (cusmoke_batchreactor,
 # option C) against OpenSMOKE++'s BatchReactor on the same reactors:
 # fuel/air at constant pressure, T0 evenly spaced, at each pressure and
 # equivalence ratio. cuSMOKE runs the whole map in one input (@Pressures,

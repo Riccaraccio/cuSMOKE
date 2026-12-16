@@ -1,6 +1,6 @@
 # Building Zero-RK
 
-## CPU, laptop (2026-11-20)
+## CPU, laptop
 
 Zero-RK `master` at `672186f548886f4a364cbab414bf65608ae454ec` (2026-10-20),
 cloned to `~/src/zero-rk`, built in `~/src/zero-rk-build-cpu`, installed to
@@ -76,7 +76,7 @@ ctest --test-dir ~/src/zero-rk-build-cpu -j2  # 145/145 passed
   `cvode_num_retries 3` (with a 0.1 atol adjustment per retry): set them all
   explicitly in the benchmark.
 
-## CPU, cluster (bovisa3, 2026-11-20)
+## CPU, cluster (bovisa3)
 
 `bench/zerork/build_zerork_cluster.sh`, copied to and run from
 `/global-scratch/flash_pool/rcaraccio/zerork/` on the login node (the home
@@ -116,14 +116,14 @@ configure downloads SuperLU, SuperLU_DIST and SUNDIALS 5 itself.
   libconfig++ 1.7.3; `-DBLAS_DIR=$MKLROOT` is needed, or `mkl.h` is not found).
   Its MKL is the OpenMP-threaded one (`mkl_gnu_thread`): run it with
   `OMP_NUM_THREADS=1 MKL_NUM_THREADS=1` next to other processes. It needs a
-  `license.dat` next to the binary: a symbolic link to the user's existing
+  `license.dat` next to the binary: a symbolic link to an existing
   one (`bulk_pool/rcaraccio/fiber-1D/solver-build/OpenSMOKEppSolvers/build/`).
-- The cluster job: `sge_osm_vs_zrk.sh` (RESULTS.md), states generated on the
+- The cluster job: `sge_osm_vs_zrk.sh` (README.md), states generated on the
   laptop (`make_reference ... sweep --dt 1e-12`, only `y0` is used) and copied
   to `zerork/states/`.
 - Not built there: the parity build (parity was settled on the laptop).
 
-## Two more CPU builds, for the parity check (2026-11-20)
+## Two more CPU builds, for the parity check
 
 Same source commit, same configure line as above plus `-DZERORK_EXP_LIBC=ON`:
 
@@ -180,7 +180,7 @@ installed prefix has two plugins, `libzerork_cfd_plugin.so` (CPU only: it
 ignores `gpu`) and `libzerork_cfd_plugin_gpu.so`; `bench/zerork/CMakeLists.txt`
 links the GPU one when it is there and prints which.
 
-### Laptop (sm_75, 2026-11-23)
+### Laptop (sm_75)
 
 `~/src/zero-rk-build-gpu`, installed to `~/opt/zerork-gpu`. Configure, with
 MAGMA and SUNDIALS 5.8 built inside it, 63 min at `-j2`; Zero-RK itself 7 min.
@@ -272,7 +272,7 @@ $CMAKE --build tools/build-gpu
 - `zerork_batch --gpu 1` (options above), per-state steps in the output
   dataset, the plugin's timing log summarized after the run.
 - `zerork_gpu_bench.sh <cusmoke-build> <zerork_batch> --pools DIR`: C, A and
-  Zero-RK (Z cold, Zw warm, Zd MAGMA dense) on the first N states of the M3.8
+  Zero-RK (Z cold, Zw warm, Zd MAGMA dense) on the first N states of the speedup-curve
   pools (`dataset_head.py` cuts them, nothing integrated), the
   `n_reactors_max` sweep, `--rtol-factors` for error against time, accuracy
   of each code against a tight run of its own model, the two tight runs
@@ -280,7 +280,7 @@ $CMAKE --build tools/build-gpu
 - `sge_zrk_gpu.sh`: the A30 job, `MODE=curve` (speedup-curve sizes) or
   `MODE=accuracy` (one N per mechanism, rtol factors 1, 0.1, 0.01).
 
-Laptop smoke test of the plumbing (2026-11-23, CPU-only Zero-RK, so Z on the
+Laptop smoke test of the tools (2026-11-23, CPU-only Zero-RK, so Z on the
 CPU and flagged by the driver's warning; H2/CO ignition, N = 100 and 300):
 every method, the sweep, both tight runs and the summary run end to end.
 Two things it showed, which shape the comparison:
@@ -293,4 +293,4 @@ Two things it showed, which shape the comparison:
 - The two models differ a lot on ignition states: end T median 66 K, largest
   261 K over 100 H2/CO ignition states (`dt` 1e-5 s), from the frozen `rho` and
   `cp` over `dt` of cuSMOKE's chemistry step and Zero-RK's three constants
-  (RESULTS.md). So each code is measured against its own tight run.
+  (README.md). So each code is measured against its own tight run.

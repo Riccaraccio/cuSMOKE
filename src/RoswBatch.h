@@ -1,11 +1,11 @@
 #pragma once
-// Option C (M3.6): every state of a batch of constant-pressure reactors
+// Option C: every state of a batch of constant-pressure reactors
 // integrated over dt on the GPU with its own step size and error norm, by a
 // Rosenbrock-W method on the fixed-pattern sparse LU. The GPU counterpart of
 // rosw_integrate (tests/rosw_method.h), state by state. The kernel is the
 // user's, in RoswBatch.cu; this header fixes only what tests/test_rosw_batch.cpp
 // calls. Change it together with that test. docs/rosenbrock.md, "GPU test".
-// rosw_batch_device and RoswWorkspace serve the C API (M4.3, docs/capi.md).
+// rosw_batch_device and RoswWorkspace serve the C API (docs/capi.md).
 #include "Radiation.h"
 #include <cstddef>
 #include <memory>
@@ -51,10 +51,10 @@ inline const char* rosw_batch_status_name(int s) {
 struct RoswBatchOptions {
   double rtol = 1e-7, atol_Y = 1e-12, atol_T = 1e-6;
   int max_steps = 100000;  // per state, accepted + rejected
-  // Accepted steps one J may serve; 1: a fresh J every step. 20 since
-  // 2026-11-19 (M3.7, docs/integrator-choice.md): 22% faster on the Fatehi
-  // replays, neutral on CRECK 368/621, but 2.4x slower on H2/CO ignition at
-  // 16,000 states (bench/README.md, job 652698).
+  // Accepted steps one J may serve; 1: a fresh J every step. 20
+  // (docs/integrator-choice.md, "Jacobian age 20"): 22% faster on the
+  // Fatehi replays, neutral on CRECK 368/621, but 2.4x slower on H2/CO
+  // ignition at 16,000 states.
   int jacobian_age = 20;
   // Thread-per-state with jacobian_age > 1: when one state of a warp
   // evaluates its J, the others refresh theirs too (the warp waits for that
@@ -112,7 +112,7 @@ RoswBatchStats rosw_batch(const MechanismView& m, const ThermoView& th,
                           const RoswBatchOptions& opt, const double* dt_per_state = nullptr);
 
 // The device scratch of rosw_batch_device, kept from one call to the next
-// (M4.3: no allocation per chemistry step once the workspace has served the
+// (no allocation per chemistry step once the workspace has served the
 // largest batch): the pattern of J, the per-state stats, J, the LU factors and
 // the stages, the warp kernel's tables (WarpStateTables). Buffers only grow,
 // by 25% beyond what a call needs. One workspace serves one mechanism: the

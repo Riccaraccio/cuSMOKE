@@ -1,5 +1,5 @@
 #pragma once
-// Host-side species thermodynamic tables (M1.3): the input to Thermo
+// Host-side species thermodynamic tables: the input to Thermo
 // (ThermoView.cuh). No CUDA and no OpenSMOKE++ here, so host-only code
 // (adapters, a C API) can build them. Layout: docs/layout.md.
 //

@@ -1,4 +1,4 @@
-// cuSMOKE Phase 2 reference flame: H2/air, phi = 1, 300 K, 1 atm.
+// cuSMOKE reference flame: H2/air, phi = 1, 300 K, 1 atm.
 // Kinetics: cuSMOKE's own preprocessed mechanism (same folder the GPU loads).
 
 Dictionary PremixedLaminarFlame1D

@@ -1,5 +1,5 @@
 #pragma once
-// Read-only mechanism data on the GPU (M1.2). Layout: docs/layout.md.
+// Read-only mechanism data on the GPU. Layout: docs/layout.md.
 //
 // MechanismTables (host std::vectors) --Mechanism(tables)--> one device
 // allocation --view()--> MechanismView, passed by value to kernels.

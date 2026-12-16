@@ -1,4 +1,4 @@
-// cuSMOKE Phase 2 sooting flame: ethylene/air, phi = 2.34 (C/O = 0.78), 298 K,
+// cuSMOKE sooting flame: ethylene/air, phi = 2.34 (C/O = 0.78), 298 K,
 // 1 atm, freely propagating, with radiation and OpenSMOKE++'s Polimi soot
 // post-processing (the soot settings of OpenSMOKE++'s tutorial
 // 08a-soot-with-radiation), on cuSMOKE's CRECK 621 mechanism.

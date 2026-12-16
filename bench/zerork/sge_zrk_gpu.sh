@@ -1,7 +1,7 @@
 #!/bin/bash
-# SGE job: pair 3 of bench/zerork/PLAN.md on the A30. Zero-RK's GPU path
+# SGE job: pair 3 of bench/zerork/README.md on the A30. Zero-RK's GPU path
 # against cuSMOKE's options C and A (zerork_gpu_bench.sh), on the pools of the
-# M3.8 speedup curve (job 664416), so the states are those of docs/speedup.md.
+# speedup curve, so the states are those of docs/speedup.md.
 #
 #   qsub bench/zerork/sge_zrk_gpu.sh                      (from $R/tools, see below)
 #   qsub -v MODE=accuracy bench/zerork/sge_zrk_gpu.sh

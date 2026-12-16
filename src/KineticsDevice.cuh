@@ -1,5 +1,5 @@
 #pragma once
-// Device evaluation of reaction rate constants (M1.4).
+// Device evaluation of reaction rate constants.
 //
 // Layer 1: pure formulas, numbers in, one number out, no tables.
 // __host__ __device__, so they can be checked on the CPU.
@@ -87,7 +87,7 @@ __host__ __device__ inline double sri_F(const double Pr, const TemperatureTerms&
   const double x = 1.0 / (1.0 + lp * lp);
   double F = par[3] * exp(x * log(X));  // X^x, X > 0
   if (par[4] != 0.0)
-    F *= exp(par[4] * tt.lnT);  // T^e without pow (guide ch. 5)
+    F *= exp(par[4] * tt.lnT);  // T^e without pow
   return F;
 }
 
@@ -129,7 +129,7 @@ __device__ inline double efficiency_sum(const int* ptr, const int* idx, const do
 // (prod_*) the reverse one. Orders 1, 2, 3 and 1/2 by multiplication or sqrt,
 // as OpenSMOKE++, pow otherwise. The branch reads nu from the table, so it is
 // warp-uniform in thread-per-state. An empty row gives 1. A negative c gives
-// NaN for sqrt/non-integer pow, as in OpenSMOKE++ (clip Y before, Phase 3).
+// NaN for sqrt/non-integer pow, as in OpenSMOKE++ (clip Y before).
 __device__ inline double conc_product(const int* ptr, const int* idx, const double* nu, const int r,
                                       const double* c) {
   double prod = 1.;
@@ -190,7 +190,7 @@ __device__ inline double plog_level_k(const MechanismView& m, const int l,
 //   lnP >= lnP_last   ->  k of the last level
 //   otherwise         ->  plog_interp between levels l and l+1, lnP_l <= lnP < lnP_l+1
 // The interval search counts the interior levels at or below lnP instead of
-// breaking out of a loop: every lane runs the same trip count (guide ch. 9).
+// breaking out of a loop: every lane runs the same trip count.
 // Only the end-of-table tests depend on the state.
 __device__ inline double plog_k(const MechanismView& m, const int i, const TemperatureTerms& tt,
                                 const double lnP) {
@@ -227,8 +227,8 @@ __device__ inline double inv_mw_mix(const double* Y, const std::size_t y_stride,
 // species and, as the return value, the heat release Q [W/m^3] (positive when
 // exothermic), from T [K], P [Pa] and Y. The caller owns the layout: Y[k*y_stride],
 // wdot[k*w_stride] and, if q is not null, q[r*q_stride] (rate of progress of
-// reaction r, for validation). The caller also owns any clipping of Y and T
-// (M3.1), and must ensure m.ns <= MaxNs, which sizes the per-thread arrays.
+// reaction r, for validation). The caller also owns any clipping of Y and T,
+// and must ensure m.ns <= MaxNs, which sizes the per-thread arrays.
 template <int MaxNs>
 __device__ double state_formation_rates(double T, double P, const double* Y, std::size_t y_stride,
                                         const MechanismView& m, const ThermoView& th, double* wdot,

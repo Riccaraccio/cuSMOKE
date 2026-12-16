@@ -1,10 +1,10 @@
 #!/bin/bash
-# SGE job for bench/speedup_bench.sh (M3.8 speedup curve) on an A30 node.
+# SGE job for bench/speedup_bench.sh (speedup curve) on an A30 node.
 # Needs a build with SUNDIALS and the preprocessed mechanisms (the two large
 # CRECK outputs are git-ignored: regenerate them on the cluster). Submit from
 # the repository root:
 #   qsub bench/sge_speedup.sh [speedup_bench.sh options...]
-# Without options, the M3.8 run (bench/README.md, "Speedup curve (M3.8)"):
+# Without options, the run of docs/speedup.md:
 # H2/CO and GRI 3.0 to 100,000 states, CRECK 114 to 30,000, CRECK 368 and 621
 # to 10,000 (option A on CRECK 621 to 3000: its J and LU for every state),
 # ignition, burning and mixed; and the Fatehi halves 134065-1 and 134065-2.

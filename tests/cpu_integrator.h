@@ -1,5 +1,5 @@
 #pragma once
-// CPU reference integration of one batch reactor (M3.2): serial CVODE (BDF,
+// CPU reference integration of one batch reactor: serial CVODE (BDF,
 // dense direct solve, CVODE's difference-quotient Jacobian) on reactor_rhs
 // (opensmoke_reference.h), the CPU twin of the GPU RHS. One state at a time,
 // rho and cp frozen over the interval, as the GPU integrators do, or with
@@ -10,8 +10,8 @@
 // (CVodeSetConstraints), as the exact solution does. Without it, BDF
 // overshoots a fast-decaying species below 0 and the clamp of the RHS then
 // removes its consumption, so the negative value persists and grows, paid by
-// other species of the same element (docs/reference.md, "Negative mass
-// fractions").
+// other species of the same element (docs/reference.md, "The reference
+// integration").
 //
 // Includes OpenSMOKE++ through opensmoke_reference.h: include it from exactly
 // one host-only .cpp per executable (CLAUDE.md). Not thread-safe: one

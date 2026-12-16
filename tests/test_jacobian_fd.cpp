@@ -1,4 +1,4 @@
-// M3.4 plumbing on a real mechanism (folder as argv[1]): the Jacobian pattern
+// On a real mechanism (folder as argv[1]): the Jacobian pattern
 // against a finite-difference Jacobian from OpenSMOKE++, the fill and FLOPs of
 // the LU in natural and minimum-degree order, and the fixed-pattern LU of
 // I - gamma J without pivoting against Eigen's partial-pivoting LU.

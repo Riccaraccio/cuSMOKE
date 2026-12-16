@@ -1,5 +1,5 @@
 #pragma once
-// Optically thin radiation in the batch-reactor RHS (M3.1): which species
+// Optically thin radiation in the batch-reactor RHS: which species
 // absorb, and the temperature of the surroundings. Values only, no device
 // memory: kernels take a Radiation by value, so the indices sit in the
 // kernel's parameter bank and all lanes of a warp read the same one. No CUDA

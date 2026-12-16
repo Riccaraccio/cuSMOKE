@@ -1,4 +1,4 @@
-// cuSMOKE Phase 2 soot flame: n-heptane/air, phi = 1, 298 K, 1 atm, with
+// cuSMOKE soot flame: n-heptane/air, phi = 1, 298 K, 1 atm, with
 // radiation and OpenSMOKE++'s Polimi soot post-processing: the conditions and
 // soot settings of OpenSMOKE++'s tutorial 08a-soot-with-radiation, on
 // cuSMOKE's CRECK 621 mechanism (84 BIN sections, 1-25).

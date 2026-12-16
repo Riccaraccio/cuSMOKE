@@ -1,11 +1,10 @@
 #pragma once
-// M3.6: Rosenbrock-W integration of one state on the CPU, the twin of the
+// Rosenbrock-W integration of one state on the CPU, the twin of the
 // option C kernel. docs/rosenbrock.md.
 //
-// The method (ROS34PW2 in the transformed form, the stages, the error
-// estimate, step-size control) was written by the user. The workspace, the
-// reuse of f and J after a rejection, the starting step and the Jacobian reuse
-// across steps were added at the user's request (2026-11-09).
+// The method: ROS34PW2 in the transformed form, the stages, the error
+// estimate, step-size control, a workspace, the reuse of f and J after a
+// rejection, the starting step and the Jacobian reuse across steps.
 //
 // The harness around it is plumbing: rosw_problem.h (what a step may call),
 // test_rosw_order (order of the step on a problem with an exact solution),

@@ -1,5 +1,5 @@
 #pragma once
-// Transport fits on the GPU (Phase 2, GPU transport for the premixed flame).
+// Transport fits on the GPU (GPU transport for the premixed flame).
 //
 // TransportTables (host std::vectors) --Transport(tables)--> one device
 // allocation --view()--> TransportView, passed by value to kernels. Fit

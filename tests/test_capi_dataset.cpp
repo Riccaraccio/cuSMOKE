@@ -1,4 +1,4 @@
-// M4.3: the C API on a reference dataset (docs/capi.md). Links libcusmoke_c
+// The C API on a reference dataset (docs/capi.md). Links libcusmoke_c
 // only, through the public header: what a CFD code sees.
 //
 //   test_capi_dataset <kinetics-folder> <dataset> [--max E] [--rtol R]

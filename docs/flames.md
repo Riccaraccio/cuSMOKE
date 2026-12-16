@@ -7,7 +7,6 @@ species), one grid. The laminar-flame runs of the binning study (sandbox
 and their Basilisk dumps hold every cell's state. Exported as cuSMOKE
 datasets, they give real batches from 2000 to 65000 cells on two mechanisms
 of different size, for the speed of the CPU, option C and option A.
-Exported and measured 2026-11-23.
 
 ## Sources
 
@@ -53,7 +52,7 @@ second half is not in these batches.
 The grids give two kinds of batch. AMR puts its finest cells around the
 flame: a median of 500 to 975 K, 13 to 32% of the cells above 1500 K. A
 uniform grid is mostly cold co-flow and far field: about 90% of the cells
-below 400 K, like the synthetic "mixed" batch of M3.2.
+below 400 K, like the synthetic "mixed" batch (`docs/reference.md`).
 
 ## How the datasets are made
 
@@ -94,9 +93,9 @@ option C), and the cost is in the tail of cells in the flame front.
 
 ## A30
 
-Job 665430 (2026-11-23, node-c-2): A30 against 16 cores of the EPYC 9684X
-(`make_reference --threads 16`, OpenMP pinned), cluster Release build of
-2026-11-20 (31397ff), three runs per GPU side, the fastest kept. GPU times
+Job 665430 (node-c-2): A30 against 16 cores of the EPYC 9684X
+(`make_reference --threads 16`, OpenMP pinned), cluster Release build
+(31397ff), three runs per GPU side, the fastest kept. GPU times
 are the wall time of the whole call, with allocation and transfers
 (`replay_665430.{out,csv}`). The IC4 cases were also run in job 665418 an
 hour earlier, on the same node: every time within 4% of these.
@@ -117,7 +116,7 @@ hour earlier, on the same node: every time within 4% of these.
 ## Laptop
 
 GTX 1650 Ti Max-Q, i7-1065G7 on 4 threads (the laptop's limit while it is in
-use), the Release build in `~/cuSMOKE/build` (2026-11-20), two runs per GPU
+use), the Release build in `~/cuSMOKE/build`, two runs per GPU
 side, the faster kept (`replay_laptop.csv` for IC4, `replay_laptop_h2.csv`
 for H2).
 
@@ -145,8 +144,8 @@ bound. The A30 table is the measurement.
    A on the A30. Over a half step of 4 to 21 µs the median cell takes one
    Rosenbrock step, and option C pays for each cell's own steps; option A
    takes 11 to 65 batch steps for every cell, set by the stiffest cell of
-   the batch. On the Fatehi hard half the two tie (`docs/snapshot.md`); here
-   the M3.7 choice (`docs/integrator-choice.md`) holds with a margin.
+   the batch. On the Fatehi hard half the two are close; here the choice of
+   option C (`docs/integrator-choice.md`) holds with a margin.
 2. **On IC4 (55 species) option C is 10 to 13 times the 16 cores** from 8000
    cells up. The 2410 cells of ic4-amr7 give 2.3×: too few cells to fill
    the A30, and the longest tail of steps (74).

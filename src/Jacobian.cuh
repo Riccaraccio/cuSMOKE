@@ -1,6 +1,6 @@
 #pragma once
-// Analytic Jacobian of the constant-pressure batch-reactor RHS on the GPU
-// (M3.4): host interface. Formulas: JacobianDevice.cuh. Kernel: Jacobian.cu.
+// Analytic Jacobian of the constant-pressure batch-reactor RHS on the GPU:
+// host interface. Formulas: JacobianDevice.cuh. Kernel: Jacobian.cu.
 // Design and checks: docs/jacobian.md, "Device Jacobian".
 #include "MechanismView.cuh"
 #include "ThermoView.cuh"

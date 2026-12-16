@@ -1,4 +1,4 @@
-# cuSMOKE — GPU batch chemistry for OpenSMOKE++ (Phase 1: standalone library)
+# cuSMOKE — GPU batch chemistry for OpenSMOKE++ (standalone library)
 #
 # Configure (always point CMake at the toolkit explicitly; it cannot see shell aliases):
 #   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
@@ -7,7 +7,7 @@
 #   ctest --test-dir build --output-on-failure
 #
 # Other GPUs: override the architecture list, e.g.
-#   -DCMAKE_CUDA_ARCHITECTURES="75;80-real;86-real;89-real;90"   (guide ch. 13)
+#   -DCMAKE_CUDA_ARCHITECTURES="75;80-real;86-real;89-real;90"
 cmake_minimum_required(VERSION 3.24)
 project(cuSMOKE LANGUAGES C CXX)  # C: the C API test (tests/test_capi.c)
 
@@ -19,8 +19,8 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-# --- CUDA: enable *before* any target is created (guide ch. 12 §2.2) ---------
-# Phase 1 is a standalone GPU library, so CUDA is required here. The optional
+# --- CUDA: enable *before* any target is created ----------------------------
+# cuSMOKE is a standalone GPU library, so CUDA is required here. The optional
 # backend switch (OPENSMOKE_USE_CUDA) belongs in the flame solver's build.
 if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)       # a -D on the command line wins
   set(CMAKE_CUDA_ARCHITECTURES 75)             # reference machine: GTX 1650 Ti
@@ -35,7 +35,7 @@ set(CMAKE_CUDA_RUNTIME_LIBRARY Static)         # depend on the driver only
 set(CMAKE_CUDA_STANDARD 17)
 set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 
-# Catch the silent fallback to Ubuntu's /usr/bin/nvcc (guide ch. 12 §2.3).
+# Catch the silent fallback to Ubuntu's /usr/bin/nvcc.
 message(STATUS "cuSMOKE: nvcc ${CMAKE_CUDA_COMPILER_VERSION} at ${CMAKE_CUDA_COMPILER}")
 message(STATUS "cuSMOKE: CUDA architectures ${CMAKE_CUDA_ARCHITECTURES}")
 
@@ -114,7 +114,7 @@ if(CUSMOKE_WITH_OPENSMOKE)
   add_library(cusmoke_opensmoke INTERFACE)
   target_link_libraries(cusmoke_opensmoke INTERFACE cusmoke opensmoke)
 
-  # M4.3 C API (include/cusmoke/cusmoke.h, docs/capi.md): libcusmoke_c.so, for
+  # C API (include/cusmoke/cusmoke.h, docs/capi.md): libcusmoke_c.so, for
   # Basilisk (qcc) and any C or C++ program. Shared, and exporting only the
   # cusmoke_* functions: its OpenSMOKE++ (one translation unit), Boost, cuSMOKE
   # and static CUDA runtime stay hidden, so it loads next to the OpenSMOKE++
@@ -133,15 +133,15 @@ else()
   message(STATUS "cuSMOKE: OpenSMOKE++ adapter and reference tests disabled")
 endif()
 
-# --- SUNDIALS (optional, Phase 3) ---------------------------------------------
+# --- SUNDIALS (optional) ------------------------------------------------------
 # CVODE with NVECTOR_CUDA for the batched integrator. Needs SUNDIALS >= 7 built
 # with CUDA, 32-bit indices (SUNMatrix_cuSparse requires them) and static
 # libraries, so that every executable links one static CUDA runtime, the one
 # cusmoke_flags already brings. Recipe: docs/sundials.md. Point -DSUNDIALS_ROOT
 # (or the environment variable of that name) at the install prefix.
-option(CUSMOKE_USE_SUNDIALS "Build the SUNDIALS CVODE integration (Phase 3)" OFF)
+option(CUSMOKE_USE_SUNDIALS "Build the SUNDIALS CVODE integration" OFF)
 if(CUSMOKE_USE_SUNDIALS)
-  # nvecserial, sunmatrixdense, sunlinsoldense: the CPU reference (M3.2).
+  # nvecserial, sunmatrixdense, sunlinsoldense: the CPU reference.
   set(sundials_components cvode nveccuda sunlinsolspgmr sunmatrixcusparse sunlinsolcusolversp
                           nvecserial sunmatrixdense sunlinsoldense)
   find_package(SUNDIALS 7 CONFIG REQUIRED COMPONENTS ${sundials_components})
@@ -156,7 +156,7 @@ if(CUSMOKE_USE_SUNDIALS)
   target_link_libraries(cusmoke_sundials INTERFACE cusmoke_flags)
   message(STATUS "cuSMOKE: SUNDIALS ${SUNDIALS_VERSION} from ${SUNDIALS_DIR}")
 
-  # M3.3 option A: one CVODE over the whole batch on the GPU (src/CvodeBatch.h).
+  # Option A: one CVODE over the whole batch on the GPU (src/CvodeBatch.h).
   add_library(cusmoke_cvode STATIC src/CvodeBatch.cu src/SunLinSolLu.cu)
   target_link_libraries(cusmoke_cvode PUBLIC cusmoke cusmoke_sundials)
   target_include_directories(cusmoke_cvode PRIVATE ${PROJECT_SOURCE_DIR}/src)
@@ -171,7 +171,7 @@ add_executable(test_smoke tests/test_smoke.cu)
 target_link_libraries(test_smoke PRIVATE cusmoke_flags)
 add_test(NAME smoke COMMAND test_smoke)
 
-# M1.1: host -> device -> kernel -> host round trip through BatchState/BatchView.
+# Host -> device -> kernel -> host round trip through BatchState/BatchView.
 # Tests the internal classes directly, so it also sees src/.
 add_executable(test_roundtrip tests/test_roundtrip.cu)
 target_link_libraries(test_roundtrip PRIVATE cusmoke)
@@ -186,7 +186,7 @@ target_link_libraries(test_launch_config PRIVATE cusmoke_flags Threads::Threads)
 target_include_directories(test_launch_config PRIVATE ${PROJECT_SOURCE_DIR}/src)
 add_test(NAME launch_config COMMAND test_launch_config)
 
-# M3.0: CVODE + NVECTOR_CUDA on a stiff linear batch with an exact solution,
+# CVODE + NVECTOR_CUDA on a stiff linear batch with an exact solution,
 # matrix-free (SPGMR) and with cuSolverSp batched QR. Tests the toolchain only.
 if(CUSMOKE_USE_SUNDIALS)
   add_executable(test_sundials tests/test_sundials.cu)
@@ -207,12 +207,12 @@ target_link_libraries(cusmoke_testutil PUBLIC cusmoke_flags PRIVATE cusmoke)
 target_include_directories(cusmoke_testutil PUBLIC ${PROJECT_SOURCE_DIR}/src
                                                    ${PROJECT_SOURCE_DIR}/tests)
 
-# M3.2: compare the end states of two batch datasets (tests/batch_dataset.h,
+# Compare the end states of two batch datasets (tests/batch_dataset.h,
 # docs/reference.md). Needs neither OpenSMOKE++ nor SUNDIALS.
 add_executable(compare_batch tests/compare_batch.cpp)
 target_link_libraries(compare_batch PRIVATE cusmoke_flags)
 
-# M3.4 plumbing: Jacobian pattern, minimum-degree ordering, symbolic LU and
+# Jacobian pattern, minimum-degree ordering, symbolic LU and
 # elimination schedule (src/JacobianPattern.h), on a hand-written mechanism
 # and on random matrices against dense LU. Needs neither OpenSMOKE++ nor a GPU.
 add_executable(test_jacobian_pattern tests/test_jacobian_pattern.cpp)
@@ -221,7 +221,7 @@ target_include_directories(test_jacobian_pattern PRIVATE ${PROJECT_SOURCE_DIR}/s
                                                          ${PROJECT_SOURCE_DIR}/tests)
 add_test(NAME jacobian_pattern COMMAND test_jacobian_pattern)
 
-# M3.6 plumbing: the order of the user's CPU Rosenbrock-W step
+# The order of the CPU Rosenbrock-W step
 # (tests/rosw_method.h) on the Kaps problem, with exact, perturbed, frozen and
 # zero Jacobians, and one adaptive run (docs/rosenbrock.md). Needs neither
 # OpenSMOKE++ nor a GPU. Exit 77 (skipped) if rosw_method.h is not implemented.
@@ -232,50 +232,50 @@ target_include_directories(test_rosw_order PRIVATE ${PROJECT_SOURCE_DIR}/src
 add_test(NAME rosw_order COMMAND test_rosw_order)
 set_tests_properties(rosw_order PROPERTIES SKIP_RETURN_CODE 77)
 
-# M1.2: Mechanism on a hand-written mechanism: round trip and every validation rule.
+# Mechanism on a hand-written mechanism: round trip and every validation rule.
 add_executable(test_mechanism tests/test_mechanism.cpp)
 target_link_libraries(test_mechanism PRIVATE cusmoke cusmoke_testutil)
 add_test(NAME mechanism COMMAND test_mechanism)
 
-# M1.3: Thermo on hand-written tables: round trip and every validation rule.
+# Thermo on hand-written tables: round trip and every validation rule.
 add_executable(test_thermo tests/test_thermo.cpp)
 target_link_libraries(test_thermo PRIVATE cusmoke cusmoke_testutil)
 add_test(NAME thermo COMMAND test_thermo)
 
 # Tests on real mechanisms through the OpenSMOKE++ adapter. Each takes a
 # preprocessed mechanism folder (tests/kinetics/<mech>/kinetics-compiled) as argv[1]:
-#   M1.2 test_mechload      mechanism tables, against OpenSMOKE++'s interface
-#   M1.3 test_thermoload    species thermo, against the ThermodynamicsMap
-#   M1.4-M1.5 test_kineticsload  GPU q, wdot and Q against OpenSMOKE++ on
+#   test_mechload      mechanism tables, against OpenSMOKE++'s interface
+#   test_thermoload    species thermo, against the ThermodynamicsMap
+#   test_kineticsload  GPU q, wdot and Q against OpenSMOKE++ on
 #        randomized states (optional argv[2]: number of states, default 1000)
-#   M3.1 test_reactor_rhs  GPU reactor RHS against a CPU reference on
+#   test_reactor_rhs  GPU reactor RHS against a CPU reference on
 #        OpenSMOKE++, states with T and Y outside the clamp (optional argv[2])
 # With SUNDIALS also (docs/reference.md):
-#   M3.2 make_reference    CPU reference datasets (serial CVODE per state); as
+#   make_reference    CPU reference datasets (serial CVODE per state); as
 #        tests, small batches of CUSMOKE_REFERENCE_MECHANISMS into
 #        build/reference/, with an element-conservation check
-#   M3.3 test_cvode_batch  option A (one CVODE over the batch, GPU) against them
-#   M3.6 test_rosw_cpu     the user's CPU Rosenbrock-W (tests/rosw_method.h)
+#   test_cvode_batch  option A (one CVODE over the batch, GPU) against them
+#   test_rosw_cpu     the CPU Rosenbrock-W (tests/rosw_method.h)
 #        against them, step counts against serial CVODE (docs/rosenbrock.md)
-#   M3.6 test_rosw_batch   option C on the GPU against them and the CPU twin
+#   test_rosw_batch   option C on the GPU against them and the CPU twin
 if(CUSMOKE_WITH_OPENSMOKE)
   find_package(OpenMP COMPONENTS CXX)
   foreach(t mechload thermoload kineticsload)
     add_executable(test_${t} tests/test_${t}.cpp)
     target_link_libraries(test_${t} PRIVATE cusmoke_opensmoke cusmoke_testutil)
   endforeach()
-  # M3.4 test_jacobian_fd   Jacobian pattern against a finite-difference
+  # test_jacobian_fd   Jacobian pattern against a finite-difference
   #      Jacobian, LU fill and FLOPs, the fixed-pattern LU without pivoting
   #      against Eigen (optional --states N, --mtx DIR for check_lu_fill.py)
   add_executable(test_jacobian_fd tests/test_jacobian_fd.cpp)
   target_link_libraries(test_jacobian_fd PRIVATE cusmoke_opensmoke)
   target_include_directories(test_jacobian_fd PRIVATE ${PROJECT_SOURCE_DIR}/src
                                                       ${PROJECT_SOURCE_DIR}/tests)
-  # M3.4 test_jacobian      device Jacobian against the finite-difference one
+  # test_jacobian      device Jacobian against the finite-difference one
   #      (optional --states N, --dataset FILE, --tol X)
   add_executable(test_jacobian tests/test_jacobian.cpp tests/jacobian_eval.cu)
   target_link_libraries(test_jacobian PRIVATE cusmoke_opensmoke cusmoke_testutil)
-  # M3.5 test_lu            device LU of I - gamma J against the CPU LU by the
+  # test_lu            device LU of I - gamma J against the CPU LU by the
   #      same schedule and a dense solve (optional --states N, --dataset FILE, --tol X,
   #      --check-the-check: CPU variants in place of the device, no GPU LU needed)
   add_executable(test_lu tests/test_lu.cpp tests/lu_eval.cu)
@@ -288,11 +288,11 @@ if(CUSMOKE_WITH_OPENSMOKE)
   target_link_libraries(test_warp_batch PRIVATE cusmoke_opensmoke cusmoke_testutil)
   add_executable(test_reactor_rhs tests/test_reactor_rhs.cpp tests/rhs_eval.cu)
   target_link_libraries(test_reactor_rhs PRIVATE cusmoke_opensmoke cusmoke_testutil)
-  # M3.6 test_rosw_batch    option C on the GPU (rosw_batch, src/RoswBatch.h,
-  #      the user's kernel) against a reference dataset and, state by state,
+  # test_rosw_batch    option C on the GPU (rosw_batch, src/RoswBatch.h)
+  #      against a reference dataset and, state by state,
   #      against the CPU twin (tests/rosw_twin.h). Needs no SUNDIALS itself;
   #      its ctests need the reference datasets (docs/rosenbrock.md, "GPU test")
-  # M4.3 test_capi          the C API from plain C99 (pedantic, -Werror: the
+  # test_capi          the C API from plain C99 (pedantic, -Werror: the
   #      header is C and CUDA-free): errors, species, mass and energy balance,
   #      workspace growth, bit-identical cells, NULL rho/cp
   add_executable(test_capi tests/test_capi.c)
@@ -300,20 +300,20 @@ if(CUSMOKE_WITH_OPENSMOKE)
   set_target_properties(test_capi PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON
                                              C_EXTENSIONS OFF)
   target_compile_options(test_capi PRIVATE -Wall -Wextra -Wpedantic -Werror)
-  # M4.3 test_capi_dataset  the C API on a reference dataset (end states in
+  # test_capi_dataset  the C API on a reference dataset (end states in
   #      tolerance units, as test_rosw_batch; --same FILE: bit for bit against
   #      another run, e.g. test_rosw_batch --out). Links cusmoke_c only
   add_executable(test_capi_dataset tests/test_capi_dataset.cpp)
   target_link_libraries(test_capi_dataset PRIVATE cusmoke_c)
   target_include_directories(test_capi_dataset PRIVATE ${PROJECT_SOURCE_DIR}/tests)
-  # Phase 2 test_capi_sources  cusmoke_source_terms (the flame's chemistry)
+  # test_capi_sources  cusmoke_source_terms (the flame's chemistry)
   #      against OpenSMOKE++ on flame-like states, warp and thread kernels.
   #      Links libcusmoke_c.so next to its own OpenSMOKE++, as the flame does
   add_executable(test_capi_sources tests/test_capi_sources.cpp)
   target_link_libraries(test_capi_sources PRIVATE cusmoke_c opensmoke)
   target_include_directories(test_capi_sources PRIVATE ${PROJECT_SOURCE_DIR}/src
                                                        ${PROJECT_SOURCE_DIR}/tests)
-  # Phase 2 test_transport  cusmoke_transport_properties (the flame's transport)
+  # test_transport  cusmoke_transport_properties (the flame's transport)
   #      against OpenSMOKE++'s TransportPropertiesMap_CHEMKIN on flame-like
   #      states, and the matrix path bit for bit against the per-state path
   add_executable(test_transport tests/test_transport.cpp)
@@ -326,7 +326,7 @@ if(CUSMOKE_WITH_OPENSMOKE)
   if(OpenMP_CXX_FOUND)
     target_link_libraries(test_rosw_batch PRIVATE OpenMP::OpenMP_CXX)
   endif()
-  # M3.9 cusmoke_batchreactor: a parametric sweep of batch reactors (T0, P,
+  # cusmoke_batchreactor: a parametric sweep of batch reactors (T0, P,
   #      phi) on the GPU with option C, from an OpenSMOKE++ BatchReactor input,
   #      ignition delays and final states in OpenSMOKE++'s formats
   #      (apps/batchreactor.cpp, docs/batchreactor.md). Needs no SUNDIALS
@@ -447,7 +447,7 @@ if(CUSMOKE_WITH_OPENSMOKE)
                    COMMAND make_reference ${dir} ${batch} ${ref} --n 200)
           set_tests_properties(reference_${batch}_${mech} PROPERTIES
                                FIXTURES_SETUP reference_${batch}_${mech})
-          # Option A with its default solver, the direct sparse LU (M3.5),
+          # Option A with its default solver, the direct sparse LU,
           # without the Y >= 0 constraint. SPGMR (--solver spgmr) has no
           # ctest: slower on every batch with chemistry and, since the RHS
           # lost its lower bound on Y, over the limit on H2/CO burning
@@ -464,20 +464,20 @@ if(CUSMOKE_WITH_OPENSMOKE)
             set_tests_properties(cvode_batch_thread_${batch}_${mech} PROPERTIES
                                  FIXTURES_REQUIRED reference_${batch}_${mech})
           endif()
-          # M3.6 CPU twin of option C, FixedMW Jacobian (the GPU kernel's).
+          # CPU twin of option C, FixedMW Jacobian (the GPU kernel's).
           add_test(NAME rosw_cpu_${batch}_${mech}
                    COMMAND test_rosw_cpu ${dir} ${ref} --max ${rosw_max_${batch}})
           set_tests_properties(rosw_cpu_${batch}_${mech} PROPERTIES
                                FIXTURES_REQUIRED reference_${batch}_${mech}
                                SKIP_RETURN_CODE 77)
-          # M3.6 option C on the GPU against the reference and the CPU twin.
+          # Option C on the GPU against the reference and the CPU twin.
           # Exits 77 (skipped) if rosw_batch reports rosw_not_implemented.
           add_test(NAME rosw_batch_${batch}_${mech}
                    COMMAND test_rosw_batch ${dir} ${ref} --max ${rosw_max_${batch}})
           set_tests_properties(rosw_batch_${batch}_${mech} PROPERTIES
                                FIXTURES_REQUIRED reference_${batch}_${mech}
                                SKIP_RETURN_CODE 77)
-          # M4.3 the C API on the same batch, at the same limits.
+          # The C API on the same batch, at the same limits.
           add_test(NAME capi_${batch}_${mech}
                    COMMAND test_capi_dataset ${dir} ${ref} --max ${rosw_max_${batch}})
           set_tests_properties(capi_${batch}_${mech} PROPERTIES

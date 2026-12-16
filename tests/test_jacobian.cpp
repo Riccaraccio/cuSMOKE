@@ -1,11 +1,11 @@
-// M3.4: the device Jacobian of the batch-reactor RHS against a finite-difference
+// The device Jacobian of the batch-reactor RHS against a finite-difference
 // Jacobian on the CPU (fd_jacobian.h, FixedMW formulation), entry by entry in
 // the pattern of jacobian_pattern(Exact).
 //
 //   test_jacobian <kinetics-folder> [--states N] [--dataset FILE] [--tol X]
 //
 // States: N physical states (default 8, physical_states in fd_jacobian.h), or
-// the initial states y0 of a reference dataset (make_reference, M3.2) with its
+// the initial states y0 of a reference dataset (make_reference) with its
 // rho and cp. Host-only translation unit: OpenSMOKE++ may be included in only
 // one per executable; the GPU side lives in jacobian_eval.cu.
 //

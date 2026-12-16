@@ -1,4 +1,4 @@
-// cusmoke_transport_properties (C API, Phase 2: the premixed flame's
+// cusmoke_transport_properties (C API: the premixed flame's
 // transport, docs/flame-transport.md) against OpenSMOKE++'s
 // TransportPropertiesMap_CHEMKIN, on flame-like states of a real mechanism
 // (folder as argv[1], from CMake):

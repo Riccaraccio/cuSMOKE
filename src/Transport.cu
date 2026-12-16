@@ -1,4 +1,4 @@
-// GPU transport properties (Phase 2). Interface and outputs: Transport.cuh.
+// GPU transport properties. Interface and outputs: Transport.cuh.
 // Formulas: TransportTables.h; device functions: TransportDevice.cuh.
 //
 // Kernels, in launch order:

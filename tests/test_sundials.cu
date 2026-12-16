@@ -1,16 +1,16 @@
-// M3.0: SUNDIALS CVODE with NVECTOR_CUDA, linked the way cuSMOKE links it.
+// SUNDIALS CVODE with NVECTOR_CUDA, linked the way cuSMOKE links it.
 // Integrates n independent linear chains A -> B -> C,
 //   dA/dt = -a A,   dB/dt = a A - b_s B,   A(0) = 1, B(0) = 0,
 // with stiffness b_s/a from 10 to 1e5 across the batch, and compares the end
 // state with the exact solution. Twice: matrix-free (SPGMR, Jacobian-vector
-// products by finite differences, as in M3.3), and with the block-diagonal
-// Jacobian in SUNMatrix_cuSparse block-CSR solved by cuSolverSp batched QR (as
-// in M3.5). It tests the toolchain, not cuSMOKE: it fails if SUNDIALS was built
+// products by finite differences, as option A's SPGMR), and with the
+// block-diagonal Jacobian in SUNMatrix_cuSparse block-CSR solved by cuSolverSp
+// batched QR. It tests the toolchain, not cuSMOKE: it fails if SUNDIALS was built
 // without CUDA or with 64-bit indices, or if a solver module does not link.
 //
 // The vector is state-major (A_s, B_s at 2s, 2s+1) because block-CSR needs each
-// state's unknowns contiguous. The batch reactor's layout is an M3.1 decision;
-// this test does not make it.
+// state's unknowns contiguous. The batch reactor's layout is
+// not decided here.
 //
 // Usage: test_sundials [n states, default 1000]
 #include "cuCommon.cuh"
@@ -116,7 +116,7 @@ Result integrate(SUNContext ctx, const Problem& p, const std::vector<double>& b_
   // CVODE's default limit of 500 steps per call is too low for SPGMR without a
   // preconditioner: one Krylov space must resolve every state's eigenvalues at
   // once, so its step count grows with the batch (laptop, 2026-10-26: 296 steps
-  // for 2 states, 3569 for 1000; batched QR 295 and 496). M3.3 will see this.
+  // for 2 states, 3569 for 1000; batched QR 295 and 496).
   SUN_CHECK(CVodeSetMaxNumSteps(cv, 100000));
 
   SUNMatrix J = nullptr;

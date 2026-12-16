@@ -1,7 +1,7 @@
 #!/bin/bash
-# Pair 3 of bench/zerork/PLAN.md: Zero-RK's GPU path against cuSMOKE's options
+# Pair 3 of bench/zerork/README.md: Zero-RK's GPU path against cuSMOKE's options
 # C (rosw_batch) and A (cvode_batch), constant pressure, on the states of the
-# M3.8 speedup curve (bench/speedup_bench.sh), with the accuracy of every run.
+# speedup curve (bench/speedup_bench.sh), with the accuracy of every run.
 #
 #   bench/zerork/zerork_gpu_bench.sh <cusmoke-build> <zerork_batch> [options]
 #
@@ -34,7 +34,7 @@
 #     times each factor (method <M>_x<f>; atol unchanged): at the same nominal
 #     rtol the codes are not equally accurate (Zero-RK's SPGMR with a
 #     dropped-term preconditioner is less so than C and A; laptop smoke test,
-#     H2/CO ignition), so the comparison is error against time (PLAN.md,
+#     H2/CO ignition), so the comparison is error against time (README.md,
 #     common ground 3).
 #  2. --group-sweep "G ...": at N = Nmax and the base rtol, Zero-RK with n_reactors_max G,
 #     unsorted and sorted, warm, for each of --sweep-solvers (default
@@ -44,12 +44,12 @@
 #     own example too (BUILD.md, "GPU"): Z, Zw and Zg then fail and are
 #     logged as FAILED; Zd and Zdg do not use it.
 #  3. Accuracy, first M = min(N, --tight-m) states, each code against a tight
-#     run of its own model (PLAN.md, common ground 4):
+#     run of its own model (README.md, common ground 4):
 #       C, A     <pools>/<mech>_<batch>_tight<M>.bin, else make_reference at
-#                its M3.2 defaults (rtol 1e-12), frozen rho and cp over dt
+#                its defaults (rtol 1e-12), frozen rho and cp over dt
 #       Z*       zerork_batch on the CPU, sparse, rtol 1e-12, atol 1e-16
 #                (--tight-ranks P: mpirun -np P), rho and cp following the
-#                state, and Zero-RK's constants (RESULTS.md)
+#                state, and Zero-RK's constants (README.md)
 #     in units of the base working tolerances (whatever the run's rtol),
 #     compare_batch --csv. The two tight
 #     runs against each other go to model.csv: the model difference, once.
@@ -76,7 +76,7 @@
 #   --methods "M ..."      (default "C A Z Zw Zd")
 #   --rtol-factors "f ..." (default "1")
 #   --a-max "m:N ..."      largest N for A per mechanism (default: Nmax, but
-#                          3000 on CRECK 621, as the M3.8 run)
+#                          3000 on CRECK 621, as the speedup run)
 #   --zd-max "m:N ..."     largest N for Zd per mechanism (default: Nmax)
 #   --group-max G          Zero-RK's n_reactors_max for Z, Zw (default 2048,
 #                          its options-file default)
@@ -89,7 +89,7 @@
 #   --threshold X          Zero-RK's preconditioner_threshold (default: the
 #                          driver's, 6.4e-5)
 #   --tight-m "m:M ..."    (default 1000, but 500 on CRECK 368 and 200 on
-#                          CRECK 621: the M3.8 run's tight references)
+#                          CRECK 621: the speedup run's tight references)
 #   --tight-ranks P        MPI ranks of Zero-RK's tight runs (default 1)
 #   --mpirun CMD           (default "mpirun --bind-to none")
 #   --fatehi-pools "name ..."  pools <pools>/<label>_<name>_pool.bin

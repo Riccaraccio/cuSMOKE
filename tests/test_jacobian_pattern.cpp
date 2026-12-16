@@ -1,4 +1,4 @@
-// M3.4 plumbing: jacobian_pattern, minimum_degree_order and symbolic_lu
+// jacobian_pattern, minimum_degree_order and symbolic_lu
 // (src/JacobianPattern.h) without OpenSMOKE++ or a GPU.
 //   1. The pattern of a hand-written mechanism, third body exact and dropped,
 //      against the entries derived by hand.

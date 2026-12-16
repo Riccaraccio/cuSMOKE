@@ -1,5 +1,5 @@
 #pragma once
-// Batched thermochemical states on the GPU (M1.1). Layout: docs/layout.md.
+// Batched thermochemical states on the GPU. Layout: docs/layout.md.
 //
 // One device allocation holds every per-state array in SoA order. Each block
 // below is a "row" of ld doubles (one value per state), so state s of species k

@@ -1,5 +1,5 @@
 #pragma once
-// Host-side mechanism tables (M1.2): the input to Mechanism (MechanismView.cuh).
+// Host-side mechanism tables: the input to Mechanism (MechanismView.cuh).
 // No CUDA and no OpenSMOKE++ here, so host-only code (adapters, a C API) can
 // build them. Layout and kernel conventions: docs/layout.md.
 //

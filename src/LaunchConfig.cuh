@@ -105,7 +105,7 @@ int block_size_uncached(Kernel kernel, std::size_t n) {
 }  // namespace launch_detail
 
 // Block size for n states of one kernel instance, from the occupancy API and
-// the SM count, never a hard-coded value (guide ch. 9).
+// the SM count, never a hard-coded value.
 //
 // The occupancy API alone returns the block b0 with the most resident threads
 // per SM, but ignores how the grid spreads over the SMs. For the 621-species

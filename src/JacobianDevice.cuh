@@ -1,6 +1,6 @@
 #pragma once
 // Analytic Jacobian J = df/dy of the constant-pressure batch-reactor RHS
-// (ReactorDevice.cuh) for one state, on the device (M3.4). Host interface:
+// (ReactorDevice.cuh) for one state, on the device. Host interface:
 // Jacobian.cuh. Formulation and derivation: docs/jacobian.md, "Device
 // Jacobian".
 //

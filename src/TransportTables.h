@@ -1,5 +1,5 @@
 #pragma once
-// Host-side transport tables (Phase 2, GPU transport for the premixed flame):
+// Host-side transport tables (GPU transport for the premixed flame):
 // the input to Transport (TransportView.cuh). No CUDA and no OpenSMOKE++ here.
 // The fits are OpenSMOKE++'s (TransportPropertiesMap_CHEMKIN, from the
 // preprocessor's kinetics.xml), rearranged so that kernels read them coalesced.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""M3.9: the ignition-delay map of bench/ignition_map.sh, cuSMOKE (GPU) against
+"""The ignition-delay map of bench/ignition_map.sh, cuSMOKE (GPU) against
 OpenSMOKE++'s BatchReactor.
 
     bench/plot_ignition_map.py <out-dir> [--criterion "T(delta)"]

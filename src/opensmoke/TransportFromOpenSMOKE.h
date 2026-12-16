@@ -1,5 +1,5 @@
 #pragma once
-// OpenSMOKE++ kinetics.xml -> TransportTables (GPU transport, Phase 2). Reads
+// OpenSMOKE++ kinetics.xml -> TransportTables (GPU transport). Reads
 // the opensmoke.Transport block in the order of
 // TransportPropertiesMap_CHEMKIN::ImportCoefficientsFromASCIIFile (format
 // "07-12-2023", the one the OpenSMOKE++ v0.23 preprocessor writes), so the

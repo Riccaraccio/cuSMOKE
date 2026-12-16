@@ -1,4 +1,4 @@
-// M1.2: Mechanism on a hand-written mechanism, without OpenSMOKE++.
+// Mechanism on a hand-written mechanism, without OpenSMOKE++.
 //   1. A valid 4-reaction mechanism with one reaction in each family uploads,
 //      and every table survives the round trip through a kernel.
 //   2. Each validation rule fires on a table that breaks it, with a message

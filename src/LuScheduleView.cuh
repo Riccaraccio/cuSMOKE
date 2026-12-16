@@ -1,5 +1,5 @@
 #pragma once
-// The fixed-pattern sparse LU schedule on the GPU (M3.5 plumbing).
+// The fixed-pattern sparse LU schedule on the GPU.
 //
 // LuSymbolic (JacobianPattern.h, host, once per mechanism) --LuSchedule(sym)-->
 // one device allocation --view()--> LuScheduleView, passed by value to

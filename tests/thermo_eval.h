@@ -1,5 +1,5 @@
 #pragma once
-// Species thermo evaluated on the GPU at a list of temperatures (M1.3 test).
+// Species thermo evaluated on the GPU at a list of temperatures (for the tests).
 // No device code here, so host-only tests (.cpp, e.g. the translation unit
 // that includes OpenSMOKE++) can call it; implemented in thermo_eval.cu.
 

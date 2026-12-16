@@ -1,9 +1,9 @@
 #!/bin/bash
-# M3.8 speedup curve: GPU options C (rosw_batch) and A (cvode_batch) against
+# Speedup curve: GPU options C (rosw_batch) and A (cvode_batch) against
 # serial CVODE per state on the CPU (make_reference, OpenMP over states),
 # against the number of states N, per mechanism and batch, with the accuracy
-# of every run against a tight reference. Method: bench/README.md, "Speedup
-# curve (M3.8)".
+# of every run against a tight reference. Method and results:
+# docs/speedup.md.
 #
 #   bench/speedup_bench.sh <build-dir> [options]
 #
@@ -17,7 +17,7 @@
 #      (test_cvode_batch, up to --a-max). A GPU run shorter than --rep-below
 #      seconds is repeated until --gpu-reps runs (rows rep 1, 2, ...).
 #   3. The tight reference of the pool's first M states (make_reference --from
-#      pool --n M at its M3.2 defaults, rtol 1e-12; docs/reference.md), and
+#      pool --n M at its defaults, rtol 1e-12; docs/reference.md), and
 #      every run's first min(M, N) states against it, in units of the working
 #      tolerances (compare_batch --states --csv).
 # With --fatehi, the same for Basilisk replay datasets (Solid-gas-88, the

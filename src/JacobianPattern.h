@@ -1,5 +1,5 @@
 #pragma once
-// Host, once per mechanism (M3.4 plumbing): the sparsity pattern of the
+// Host, once per mechanism: the sparsity pattern of the
 // batch-reactor Jacobian J = df/dy, a fill-reducing ordering, the symbolic LU
 // factorization of P (I - gamma J) P^T and its elimination schedule. CUDA-free,
 // so a C API or a host-only test can use it. Design and measured fill:

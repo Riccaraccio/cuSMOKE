@@ -1,7 +1,7 @@
 #pragma once
-// M3.6 plumbing: what a Rosenbrock-W step may ask of the problem, for one
+// What a Rosenbrock-W step may ask of the problem, for one
 // state on the CPU. The method itself (tableau, stages, error estimate, step
-// control) is the user's, in tests/rosw_method.h. No CUDA, no OpenSMOKE++.
+// control) is in tests/rosw_method.h. No CUDA, no OpenSMOKE++.
 // docs/rosenbrock.md.
 //
 // The problem is y' = f(t, y), y of size n. The stepper sees it only through

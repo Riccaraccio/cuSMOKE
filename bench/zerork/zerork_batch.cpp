@@ -1,7 +1,7 @@
 // zerork_batch: integrates the y0 states of a cuSMOKE dataset (tests/batch_dataset.h)
 // over its dt with Zero-RK's CFD plugin (CPU or GPU), and writes them as the y1 of a new
 // dataset, so compare_batch and the bench scripts read Zero-RK's results like any
-// other integrator's. Plumbing for the Zero-RK comparison (bench/zerork/PLAN.md).
+// other integrator's. Plumbing for the Zero-RK comparison (bench/zerork/README.md).
 //
 //   zerork_batch <in.bin> <mech.CKI> <thermo.TMD> <out.bin> [options]
 //
@@ -23,7 +23,7 @@
 //                      made by make_reference with a tiny dt, to skip its work)
 //   --log-dir D        where the options file and Zero-RK's logs go (default .)
 //
-// GPU (a Zero-RK built with ENABLE_GPU; pair 3 of PLAN.md):
+// GPU (a Zero-RK built with ENABLE_GPU; pair 3 of README.md):
 //   --gpu 0|1          solve on the GPU (default 0): one CVODE per group of
 //                      reactors, groups of --group-min to --group-max reactors
 //   --group-min M      n_reactors_min (default 1). The plugin solves a group

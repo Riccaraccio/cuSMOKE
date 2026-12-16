@@ -1,6 +1,6 @@
 #pragma once
 // Fixed-pattern sparse LU of the Newton matrix M = I - gamma J for one state,
-// on the device (M3.5): assemble, factor, solve, by the schedule of
+// on the device: assemble, factor, solve, by the schedule of
 // LuSymbolic (JacobianPattern.h) uploaded as a LuScheduleView. The same
 // arithmetic as tests/lu_reference.h, which test_lu checks it against.
 // Design: docs/jacobian.md, "Elimination schedule" and "Checking the device LU".

@@ -85,7 +85,7 @@ inline double heat_release_scale(const std::vector<double>& wscale, const Refere
   return s * PhysicalConstants::R_J_kmol * T;
 }
 
-// --- Batch reactor on the CPU (M3.1 reference, M3.2 integration) -------------
+// --- Batch reactor on the CPU: reference RHS and integration -----------------
 // The reactor of ReactorDevice.cuh written out with OpenSMOKE++'s rates:
 //   T <- clamp(T, T_min, T_max), Y_k <- min(Y_k, 1)
 //   wdot_k, Q from OpenSMOKE++ at the clamped (T, P, Y)

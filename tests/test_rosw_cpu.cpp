@@ -1,9 +1,9 @@
-// M3.6 plumbing: the user's CPU Rosenbrock-W (tests/rosw_method.h) on a
-// reference batch (M3.2, batch_dataset.h). Every state is integrated over dt
+// The CPU Rosenbrock-W (tests/rosw_method.h) on a
+// reference batch (batch_dataset.h). Every state is integrated over dt
 // with rosw_integrate on a ReactorProblem (rosw_reactor.h); end states are
 // compared with the reference in tolerance units, and per-state counters
-// with serial CVODE at the same tolerances (the M3.6 deliverable: per-state
-// step counts close to the CPU's). docs/rosenbrock.md, "Reactor test".
+// with serial CVODE at the same tolerances (the target: per-state step
+// counts close to the CPU's). docs/rosenbrock.md, "Reactor test".
 //
 //   test_rosw_cpu <kinetics-folder> <reference> [options]
 //

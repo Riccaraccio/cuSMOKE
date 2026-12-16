@@ -1,5 +1,5 @@
 #pragma once
-// Species thermodynamic data on the GPU (M1.3). Layout: docs/layout.md.
+// Species thermodynamic data on the GPU. Layout: docs/layout.md.
 //
 // ThermoTables (host std::vectors) --Thermo(tables)--> one device allocation
 // --view()--> ThermoView, passed by value to kernels. Coefficient layout and

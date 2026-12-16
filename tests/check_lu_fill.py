@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fill-in and factorization FLOPs of the M3.4 symbolic LU against SciPy's SuperLU.
+"""Fill-in and factorization FLOPs of the symbolic LU against SciPy's SuperLU.
 
     test_jacobian_fd <kinetics-folder> --mtx DIR      # writes DIR/<mech>.mtx, DIR/<mech>.order
     python3 tests/check_lu_fill.py DIR/<mech>.mtx [...]

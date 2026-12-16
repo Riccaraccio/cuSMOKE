@@ -1,6 +1,7 @@
-# CLAUDE.md
+# AGENTS.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Guidance for coding agents working in this repository. Claude Code reads it through a local,
+git-ignored `CLAUDE.md` that contains `@AGENTS.md`; personal notes go in `CLAUDE.local.md`.
 
 cuSMOKE is a standalone CUDA library for batched chemistry: species formation rates and heat
 release for many states `(T, P, Y[Ns])`, and batched stiff integration of many constant-pressure
@@ -57,7 +58,7 @@ Run `ctest` after every change. Each test executable returns non-zero on failure
 
 ### Benchmarks (`bench/`)
 
-- `run_bench.sh` (rates), `run_ode_bench.sh` (integrators vs CPU CVODE, `CUDA_MODULE_LOADING=EAGER`), `speedup_bench.sh` (`docs/speedup.md`), `flames/` (laminar-flame snapshots, `docs/flames.md`), `flame/` (1D flame), `zerork/` (Zero-RK comparison: `PLAN.md`, `RESULTS.md`, `BUILD.md`). `sge_*.sh` run them on the cluster's A30. Raw data goes to `bench/results/` (git-ignored); findings go in `docs/` (Nsight: `docs/profiling.md`).
+- `run_bench.sh` (rates), `run_ode_bench.sh` (integrators vs CPU CVODE, `CUDA_MODULE_LOADING=EAGER`), `speedup_bench.sh` (`docs/speedup.md`), `flames/` (laminar-flame snapshots, `docs/flames.md`), `flame/` (1D flame), `zerork/` (Zero-RK comparison: `README.md`, `BUILD.md`). `sge_*.sh` run them on the cluster's A30. Raw data goes to `bench/results/` (git-ignored); findings go in `docs/` (Nsight: `docs/profiling.md`).
 
 ## Rules
 
@@ -69,4 +70,5 @@ Run `ctest` after every change. Each test executable returns non-zero on failure
 - Code must run on GPUs other than `sm_75`. Don't hardcode architecture limits (shared memory, registers, threads per SM); query them at runtime.
 - The memory layout is defined in `docs/layout.md`. Follow it, and update the doc when the layout changes.
 - Never invent performance numbers. Report only measured ones, with the GPU and build type.
-- Keep this file a map of the code. Results, job numbers and history belong in `docs/`.
+- Keep this file a map of the code. Results belong in `docs/`, kept current: replace superseded
+  measurements instead of appending dated sections (history is in git).

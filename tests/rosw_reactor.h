@@ -1,5 +1,5 @@
 #pragma once
-// M3.6 plumbing: one constant-pressure batch reactor as a RoswProblem
+// One constant-pressure batch reactor as a RoswProblem
 // (rosw_problem.h), on the CPU twin of the GPU RHS (reactor_rhs,
 // opensmoke_reference.h), with rho and cp frozen over the interval as
 // batch_rhs, or those of the state at each call (set_properties, the

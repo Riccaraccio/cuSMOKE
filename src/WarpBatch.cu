@@ -1,6 +1,5 @@
-// Option A's batch kernels, warp-per-state (WarpBatch.cuh). Written at the
-// user's request, 2026-11-17. A kernel per operation, templated on the lanes
-// per state G; group w of the grid takes states w, w + groups, ... (the work
+// Option A's batch kernels, warp-per-state (WarpBatch.cuh). A kernel per
+// operation, templated on the lanes per state G; group w of the grid takes states w, w + groups, ... (the work
 // per state is the same for every state of one call, so no queue).
 #include "WarpBatch.cuh"
 #include "WarpStateDevice.cuh"

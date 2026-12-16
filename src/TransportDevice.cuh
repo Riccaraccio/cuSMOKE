@@ -1,5 +1,5 @@
 #pragma once
-// Device formulas of the GPU transport (Phase 2). Included by Transport.cu
+// Device formulas of the GPU transport. Included by Transport.cu
 // only. docs/flame-transport.md, "GPU transport".
 //
 // Every path that computes 1/D_kj (the per-state kernel, the per-group matrix)

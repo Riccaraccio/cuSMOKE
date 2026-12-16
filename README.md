@@ -3,36 +3,30 @@
 </h1>
 
 GPU batch chemistry for the OpenSMOKE++ suite. Given many states `(T, P, Y[Ns])`,
-cuSMOKE computes species formation rates and heat release on the GPU (Phase 1).
-It then integrates many stiff batch reactors over a time step (Phase 3): with
-one SUNDIALS CVODE over the batch, and with a Rosenbrock-W integrator per
-state. Results are validated against OpenSMOKE++ and benchmarked against the
-CPU OpenMP sweep.
+cuSMOKE computes species formation rates, heat release and transport properties
+on the GPU, and integrates many stiff constant-pressure batch reactors over a
+time step. Results are validated against OpenSMOKE++ (about 1e-10 relative on
+the rates) and benchmarked against CPU CVODE with OpenMP.
 
-Consumers, in planned order:
-- the premixed laminar flame 1D, with GPU chemistry in its RHS (Phase 2) and later its Jacobian;
-- a GPU batch reactor (`cuSMOKE_BatchReactor`, Phase 3);
-- the chemistry step of the OpenSMOKE cases in Basilisk, through a C API (Phase 4).
+## What it provides
 
-The roadmap is `~/CUDA_SUMMER_PROJECT_PLAN.md`.
+- **Rates and heat release** for batches of states, thread-per-state, on
+  mechanisms from H2/CO to CRECK 621 species (`src/Kinetics.cu`).
+- **Batch-reactor integration**, two integrators:
+  - option C, the production one: Rosenbrock-W ROS34PW2 per state,
+    warp-per-state, with an analytic sparse Jacobian, a fixed-pattern sparse LU
+    and adaptive Jacobian reuse (`src/RoswBatch.h`, `docs/rosenbrock.md`);
+  - option A, baseline and fallback: one SUNDIALS CVODE over the whole batch
+    with the same sparse LU (`src/CvodeBatch.h`, `docs/cvode_batch.md`).
+  Optically thin radiation and variable `rho`/`cp` are supported by option C.
+- **A C API** (`include/cusmoke/cusmoke.h`, `libcusmoke_c.so`, `docs/capi.md`)
+  for CFD codes, used by the Basilisk chemistry step and by OpenSMOKE++'s
+  premixed laminar flame 1D (`docs/premixed-flame.md`).
+- **`cusmoke_batchreactor`**, ignition-delay maps on the GPU from an OpenSMOKE++
+  BatchReactor input (`docs/batchreactor.md`).
 
-Status (2026-11-13): Phase 3, milestone M3.6.
-
-- Phase 1 (M1.1-M1.7) is done: formation rates and heat release, validated on
-  five mechanisms (H2/CO, GRI-Mech 3.0, CRECK 114, 368 and 621 species).
-- Phase 3, M3.0-M3.5 are done: the batch-reactor RHS, the CPU reference
-  datasets, one CVODE over the batch (option A), the analytic Jacobian and the
-  fixed-pattern sparse LU. Option A is behind CPU CVODE on most batches with
-  chemistry, because the whole batch takes the steps of its stiffest state
-  (`bench/README.md`).
-- M3.6, the per-state Rosenbrock-W integrator (option C): the CPU method is
-  written and tested (`docs/rosenbrock.md`), and the thread-per-state GPU
-  kernel (`src/RoswBatch.cu`) matches it step for step on the H2/CO and GRI
-  batches. Next: states that finish early, then the comparison of options.
-- Phases 2 (flame) and 4 (Basilisk) have not started.
-- Phase 4, M4.3 (2026-11-27): the C API, `libcusmoke_c.so` with
-  `include/cusmoke/cusmoke.h`, integrates a batch of cells with option C on
-  persistent GPU buffers (`docs/capi.md`).
+Why option C, and how the GPU compares with the CPU: `docs/integrator-choice.md`
+and `docs/speedup.md`.
 
 ## Build
 
@@ -48,8 +42,8 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-Phase 3 also needs SUNDIALS built with CUDA (`docs/sundials.md`): add
-`-DCUSMOKE_USE_SUNDIALS=ON -DSUNDIALS_ROOT=<prefix>`.
+Option A, the CPU reference datasets and their tests need SUNDIALS built with
+CUDA (`docs/sundials.md`): add `-DCUSMOKE_USE_SUNDIALS=ON -DSUNDIALS_ROOT=<prefix>`.
 
 Check the `cuSMOKE: nvcc ...` line in the configure output to confirm the
 toolkit that was picked up. The default architecture is `75` (Turing). For other
@@ -59,10 +53,29 @@ GPUs, pass a list, for example
 ## Layout
 
 ```
-include/cusmoke/   public headers: cusmoke.h, the C API (docs/capi.md)
+include/cusmoke/   public header: cusmoke.h, the C API (docs/capi.md)
 src/               library sources (.cu / .cpp) and internal headers
+apps/              cusmoke_batchreactor
 tests/             CTest executables, CPU references, test mechanisms
-bench/             benchmarks against the CPU, results and plots (README.md)
-docs/              design notes (layout.md: data layout and kernel conventions)
+bench/             benchmark scripts and plots (README.md)
+docs/              design notes and results
 assets/            logo and banner (SVG; banner.png is the GitHub social preview)
 ```
+
+## Documentation
+
+| Topic | Document |
+|---|---|
+| Memory layout of every device buffer | `docs/layout.md` |
+| Jacobian, sparse LU | `docs/jacobian.md` |
+| Option C (Rosenbrock-W) | `docs/rosenbrock.md` |
+| Option A (CVODE over the batch) | `docs/cvode_batch.md`, `docs/sundials.md` |
+| Choice of integrator | `docs/integrator-choice.md` |
+| CPU reference datasets, analytic test | `docs/reference.md`, `docs/analytic.md` |
+| Speedup against the CPU | `docs/speedup.md`, `docs/flames.md`, `docs/snapshot.md` |
+| Profiling | `docs/profiling.md` |
+| C API | `docs/capi.md` |
+| Batch-reactor sweeps | `docs/batchreactor.md` |
+| Premixed flame 1D | `docs/premixed-flame.md`, `docs/flame-transport.md` |
+| Literature | `docs/literature.md` |
+| Zero-RK comparison | `bench/zerork/README.md` |

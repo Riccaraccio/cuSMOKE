@@ -1,6 +1,6 @@
 #pragma once
-// Batch-reactor datasets (M3.2): states in, states after dt, read and written
-// by make_reference (CPU reference), the integrator tests (M3.3, M3.6) and
+// Batch-reactor datasets: states in, states after dt, read and written
+// by make_reference (CPU reference), the integrator tests and
 // compare_batch. No CUDA, OpenSMOKE++ or SUNDIALS here. Format and use:
 // docs/reference.md.
 //

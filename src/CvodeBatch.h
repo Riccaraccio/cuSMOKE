@@ -1,11 +1,11 @@
 #pragma once
-// Option A (M3.3): one CVODE instance over a whole batch of constant-pressure
+// Option A: one CVODE instance over a whole batch of constant-pressure
 // reactors on the GPU. NVECTOR_CUDA holds the state in the layout of
 // batch_rhs (docs/layout.md, "Batch reactor state"), batch_rhs is f, and the
-// Newton systems are solved directly with the fixed-pattern sparse LU (M3.5,
-// CvodeDirectLu), or matrix-free with SPGMR (M3.3, the low-memory option). The harness, baseline
-// and fallback of Phase 3 (CUDA_SUMMER_PROJECT_PLAN.md). Implemented in CvodeBatch.cu; checked
-// against the M3.2 CPU reference by tests/test_cvode_batch.cpp.
+// Newton systems are solved directly with the fixed-pattern sparse LU
+// (CvodeDirectLu), or matrix-free with SPGMR (the low-memory option). The
+// baseline and fallback integrator (docs/integrator-choice.md). Implemented in
+// CvodeBatch.cu; checked against the CPU reference by tests/test_cvode_batch.cpp.
 
 struct MechanismView;
 struct ThermoView;
@@ -14,7 +14,7 @@ struct LuScheduleView;
 
 // CVODE tolerances: rtol |y_i| + atol_i per component, atol_Y for every Y_k,
 // atol_T [K] for T. nonnegative: CVODE keeps every Y_k >= 0
-// (CVodeSetConstraints), as the M3.2 reference does. Off by default: the RHS
+// (CVodeSetConstraints), as the reference does. Off by default: the RHS
 // has no lower bound on Y_k (ReactorDevice.cuh), so a species left slightly
 // below 0 decays back, and the direct LU is more accurate without the
 // constraint, which also stalled it on some batches (docs/cvode_batch.md).
@@ -49,7 +49,7 @@ struct CvodeStats {
   long constraint_corrections = 0;  // CVodeGetNumConstraintCorrections
 };
 
-// Direct sparse LU for the Newton systems instead of SPGMR (M3.5): J into a
+// Direct sparse LU for the Newton systems instead of SPGMR: J into a
 // block-diagonal SUNMatrix_cuSparse with this pattern, M = I - gamma J formed
 // by CVODE, factored and solved by SUNLinSol_cuSmokeLU (SunLinSolLu.h).
 // lanes: the kernels of the RHS, J and the LU. 8, 16 or 32 (default): the
@@ -74,8 +74,8 @@ struct CvodeDirectLu {
 //   y          host, [n * (ns+1)], state-major, T last: the initial states in,
 //              the states at dt out
 //   P, rho, cp host, [n]: Pa, kg/m^3, J/(kg K); rho and cp frozen over dt
-//   direct     the direct sparse LU (the solver to use, M3.5), or nullptr for
-//              matrix-free SPGMR without preconditioner (M3.3: slower on every
+//   direct     the direct sparse LU (the solver to use), or nullptr for
+//              matrix-free SPGMR without preconditioner (slower on every
 //              test batch with chemistry, kept as the low-memory option for
 //              large mechanisms; docs/cvode_batch.md). SPGMR always uses the
 //              thread-per-state batch_rhs.

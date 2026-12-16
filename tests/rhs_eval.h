@@ -1,5 +1,5 @@
 #pragma once
-// Reactor RHS on the GPU from host arrays (M3.1 test): uploads the states,
+// Reactor RHS on the GPU from host arrays (for the tests): uploads the states,
 // runs batch_rhs (src/Reactor.cuh) and downloads dy. No CUDA types here, so
 // host-only tests (.cpp, e.g. the translation unit that includes OpenSMOKE++)
 // can call it; implemented in rhs_eval.cu.

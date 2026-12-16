@@ -1,6 +1,6 @@
 #!/bin/bash
 # SGE job for bench/run_ode_bench.sh (GPU options A and C against CPU CVODE) on part
-# of a shared GPU node. Needs a build with SUNDIALS (docs/sundials.md, "A30")
+# of a shared GPU node. Needs a build with SUNDIALS (docs/sundials.md, "Building it")
 # and the preprocessed mechanisms. Submit from the repository root:
 #   mkdir -p bench/results && qsub bench/sge_ode_bench.sh [run_ode_bench.sh options...]
 #   qsub -v CUSMOKE_NCU=1 bench/sge_ode_bench.sh ...   # also the Nsight Compute budget

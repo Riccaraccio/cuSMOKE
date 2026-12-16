@@ -63,9 +63,9 @@ cuSMOKE: design, algorithms and memory layout\\[2pt]
 \begin{abstract}
 cuSMOKE is a standalone CUDA library for batched gas-phase chemistry. Given
 many thermochemical states $(T, P, \vec Y)$, it computes species formation
-rates and heat release on the GPU (Phase~1). It then integrates many
+rates and heat release on the GPU. It then integrates many
 independent constant-pressure batch reactors over a time interval $\Delta t$,
-the chemistry substep of an operator-split CFD solver (Phase~3).
+the chemistry substep of an operator-split CFD solver.
 This document collects the main design choices behind the code: how the
 mechanism and the states are laid out in GPU memory, how the right-hand side,
 its Jacobian and a fixed-pattern sparse LU are evaluated, the two stiff
@@ -96,13 +96,12 @@ each, with $\ns$ between 21 (H$_2$/CO) and 621 (CRECK 2003 with soot and
 NO$_x$). cuSMOKE solves that batch on the GPU, with the physics and the
 numbers of the CPU code OpenSMOKE++, against which it is validated.
 
-The project is organised in phases, each with one consumer in mind:
-\begin{enumerate}
-  \item \textbf{Phase 1}: batched formation rates $\dot\omega_k$ and heat release $Q$ (kinetics only).
-  \item \textbf{Phase 2}: the premixed 1D flame as consumer (not covered here).
-  \item \textbf{Phase 3}: batched stiff integration of~\eqref{eq:ivp}. Two integrators are built and compared.
-  \item \textbf{Phase 4}: the Basilisk chemistry step, through a CUDA-free C API (\file{include/cusmoke/}, still empty).
-\end{enumerate}
+The library has two layers and three consumers:
+\begin{itemize}
+  \item batched formation rates $\dot\omega_k$ and heat release $Q$ (kinetics only);
+  \item batched stiff integration of~\eqref{eq:ivp}; two integrators are built and compared;
+  \item consumers: the Basilisk chemistry step and OpenSMOKE++'s premixed 1D flame, through a CUDA-free C API (\file{include/cusmoke/cusmoke.h}, \file{docs/capi.md}), and a GPU batch-reactor tool (\file{docs/batchreactor.md}). The flame is not covered here (\file{docs/premixed-flame.md}).
+\end{itemize}
 
 \subsection{Map of the code}
 
@@ -166,7 +165,7 @@ lives in \file{src/} and builds the static library \code{cusmoke} (plus
   \draw[arr] (kern.south) |- (cons.west);
 \end{tikzpicture}
 \caption{Layers of cuSMOKE. Blue: host side, built once per mechanism.
-Green: device data and code. Orange: the two integrators of Phase~3. Dashed:
+Green: device data and code. Orange: the two integrators. Dashed:
 outside the library.}
 \label{fig:architecture}
 \end{figure}
@@ -175,22 +174,23 @@ outside the library.}
 
 \begin{table}[h]
 \centering\small
-\begin{tabularx}{\textwidth}{@{}l X l@{}}
+\begin{tabularx}{\textwidth}{@{}l X@{}}
 \toprule
-Component & Files & Milestone \\
+Component & Files \\
 \midrule
-Batch of states (SoA) & \file{BatchState.cuh/.cu} & M1.1 \\
-Mechanism tables & \file{MechanismTables.h}, \file{MechanismView.cuh/.cu}, \file{DeviceTables.h} & M1.2 \\
-Thermodynamics & \file{ThermoTables.h}, \file{ThermoView.cuh/.cu}, \file{ThermoDevice.cuh} & M1.3 \\
-Formation rates & \file{Kinetics.cuh/.cu}, \file{KineticsDevice.cuh} & M1.4--1.5 \\
-Launch configuration & \file{LaunchConfig.cuh} (\code{block_size_for}) & M1.7 \\
-Reactor RHS & \file{Reactor.cuh/.cu}, \file{ReactorDevice.cuh}, \file{Radiation.h/.cuh} & M3.1 \\
-Pattern, ordering, symbolic LU & \file{JacobianPattern.h/.cpp} (CUDA-free) & M3.4 \\
-Device Jacobian & \file{Jacobian.cuh/.cu}, \file{JacobianDevice.cuh} & M3.4 \\
-Device LU & \file{LuScheduleView.cuh/.cu}, \file{LUFactor.cuh/.cu}, \file{LUFactorDevice.cuh} & M3.5 \\
-Option A & \file{CvodeBatch.h/.cu}, \file{SunLinSolLu.h/.cu} & M3.3, M3.5 \\
-Option C & \file{RoswBatch.h/.cu} & M3.6 \\
-Warp-per-state & \file{WarpStateDevice.cuh}, \file{WarpStateTables.cuh/.cu}, \file{WarpBatch.cuh/.cu} & M3.6 \\
+Batch of states (SoA) & \file{BatchState.cuh/.cu} \\
+Mechanism tables & \file{MechanismTables.h}, \file{MechanismView.cuh/.cu}, \file{DeviceTables.h} \\
+Thermodynamics & \file{ThermoTables.h}, \file{ThermoView.cuh/.cu}, \file{ThermoDevice.cuh} \\
+Formation rates & \file{Kinetics.cuh/.cu}, \file{KineticsDevice.cuh} \\
+Launch configuration & \file{LaunchConfig.cuh} (\code{block_size_for}) \\
+Reactor RHS & \file{Reactor.cuh/.cu}, \file{ReactorDevice.cuh}, \file{Radiation.h/.cuh} \\
+Pattern, ordering, symbolic LU & \file{JacobianPattern.h/.cpp} (CUDA-free) \\
+Device Jacobian & \file{Jacobian.cuh/.cu}, \file{JacobianDevice.cuh} \\
+Device LU & \file{LuScheduleView.cuh/.cu}, \file{LUFactor.cuh/.cu}, \file{LUFactorDevice.cuh} \\
+Option A & \file{CvodeBatch.h/.cu}, \file{SunLinSolLu.h/.cu} \\
+Option C & \file{RoswBatch.h/.cu} \\
+Warp-per-state & \file{WarpStateDevice.cuh}, \file{WarpStateTables.cuh/.cu}, \file{WarpBatch.cuh/.cu} \\
+C API & \file{capi/cusmoke_capi.cpp}, \file{capi/cusmoke_c.map} \\
 \bottomrule
 \end{tabularx}
 \caption{Where things are (all in \file{src/}).}
@@ -269,7 +269,7 @@ each. They are local arrays sized by a template parameter \code{MaxNs}
 \subsection{The batch-reactor right-hand side}
 \label{sec:rhs}
 
-Phase~3 integrates constant-pressure reactors, with $\rho$ and $c_p$ frozen
+The integrators advance constant-pressure reactors, with $\rho$ and $c_p$ frozen
 over the interval as in Basilisk's chemistry step (\code{batch_rhs},
 \file{ReactorDevice.cuh}):
 \begin{equation}
@@ -353,7 +353,7 @@ kernels want state-major arrays, which is also CVODE's layout.}
 \label{fig:layouts}
 \end{figure}
 
-\subsection{Phase 1: the batch of states}
+\subsection{Formation rates: the batch of states}
 
 \code{BatchState} holds \emph{all} per-state arrays in one allocation of
 $\mathit{ld}(3+2\ns)$ doubles, as species-major rows of $\mathit{ld}$:
@@ -372,7 +372,7 @@ once a state's row spans many cache lines.
     host through staging buffers allocated once.
 \end{itemize}
 
-\subsection{Phase 3: the ODE vector}
+\subsection{Integrators: the ODE vector}
 
 The integrators work on the vector of~\eqref{eq:ivp}, laid out
 \textbf{state-major}, $y[s(\ns+1)+k]$ with $T$ last, exactly $n$ states and
@@ -551,7 +551,7 @@ indices). Batched kernels run them one thread per state. The warp versions
 Each chemistry call integrates every state of~\eqref{eq:ivp} from $0$ to
 $\Delta t$. The states are independent, but their stiffness can differ by
 orders of magnitude: a cold cell needs one step, an igniting one a thousand.
-Three designs were considered (\file{docs/literature-phase3.md}):
+Three designs were considered (\file{docs/literature.md}):
 \begin{description}
   \item[Option A] one ODE integrator over the whole batch, treated as a
     single system of $n(\ns+1)$ unknowns (what PelePhysics and Zero-RK do on
@@ -588,7 +588,7 @@ fixed-pattern LU of \cref{sec:jacobian}:
     Newton iteration;
   \item a flagged pivot is returned as a recoverable failure, and CVODE retries with
     a smaller step;
-  \item \textbf{fused setup} (default since 2026-11-19): \code{cvode_batch}
+  \item \textbf{fused setup} (default): \code{cvode_batch}
     provides its own linear-system function, keeps $J$ in CVODE's matrix and
     assembles $I-\gamma J$ inside the factor kernel. This removes SUNDIALS'
     \code{SUNMatScaleAddI} (13 to 16\% of option A's GPU time on the A30 trace) and
@@ -820,7 +820,7 @@ measured on the laptop.
 loads (Nsight Compute, laptop), so more resident warps hide more of the wait. Uncapped, it needs 186 to
 202 registers per thread, which limits an SM to 8 warps: the register file is
 split into four quarters, one per scheduler, so only 2 warps fit per quarter. The
-default since 2026-11-20 is \emph{one-warp blocks} with
+default is \emph{one-warp blocks} with
 \code{__launch_bounds__(32, 16)}: 16 blocks per SM, which caps the kernel
 at $65\,536/(16\cdot 32) = 128$ registers at the cost of 120\,B of stack
 (\code{ROSW_WARPS_PER_BLOCK}, \code{ROSW_MIN_BLOCKS_PER_SM} in
@@ -1047,7 +1047,7 @@ Fatehi half & Option C (1 warp, 128 regs, age 20) & Option A (fused setup) \\
 Sum & \textbf{2.43 s} & 2.91 s \\
 \bottomrule
 \end{tabular}
-\caption{Fatehi replays with the 2026-11-20 defaults (A30, job 662801, fastest of three runs).}
+\caption{Fatehi replays with the default settings (A30, job 662801, fastest of three runs).}
 \label{tab:fatehi2}
 \end{table}
 
@@ -1059,9 +1059,9 @@ mechanisms: CRECK 114 ignition went from 55.0 to 3.43\,s on 200 states. The
 A30's FP64 does not bind; the length of one state's serial chain does, and
 the warp shortens it.
 
-\subsection{Decision (M3.7): option C for Phase 4}
+\subsection{Decision: option C}
 
-Phase 4 uses option C (ROS34PW2, warp-per-state, \code{auto_lanes}, Jacobian
+The C API and the batch-reactor tool use option C (ROS34PW2, warp-per-state, \code{auto_lanes}, Jacobian
 age 20, one-warp blocks capped at 128 registers). Option A stays as baseline
 and fallback. Option B is not built. The decision was made on jobs 652698 and
 652729, before either option's last optimization; the numbers below come
@@ -1093,7 +1093,7 @@ against 4.3\,s at 16\,000 states): there, pass age 1.
 \subsection{Open items}
 
 \begin{itemize}
-  \item An ignition or devolatilization snapshot from Basilisk (M4.2). That is
+  \item An ignition or devolatilization snapshot from Basilisk. That is
     A's bad case, but it has not been measured.
   \item Option C's launch shape by mechanism: the 128-register default loses
     2 to 3\% on CRECK 368 and 621 and up to 11\% on mixed batches
@@ -1104,9 +1104,9 @@ against 4.3\,s at 16\,000 states): there, pass age 1.
     the latency-bound warp kernel waits on.
   \item Level scheduling of the LU rows, so that independent rows run on
     different lanes. The LU factor is now the largest part of the warp kernel.
-  \item Reaching the run's physics: $\rho$ and $c_p$ are frozen over a call, and
-    radiation is now available in the RHS but not yet in the Jacobian.
-  \item The C API (\file{include/cusmoke/}) with persistent device buffers.
+  \item The Jacobian keeps the frozen-property formulas and has no radiation
+    term when variable $\rho$, $c_p$ and radiation are on (option C only; a
+    W-method tolerates it, \file{docs/jacobian.md}).
 \end{itemize}
 
 %======================================================================
@@ -1115,7 +1115,7 @@ against 4.3\,s at 16\,000 states): there, pass age 1.
 
 \begin{verbatim}
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
-      -DCUSMOKE_USE_SUNDIALS=ON -DSUNDIALS_ROOT=<prefix>   # Phase 3
+      -DCUSMOKE_USE_SUNDIALS=ON -DSUNDIALS_ROOT=<prefix>   # option A
 cmake --build build -j
 ctest --test-dir build --output-on-failure
 ctest --test-dir build -R _gri30 --output-on-failure      # one mechanism
@@ -1141,10 +1141,12 @@ ctest --test-dir build -R _gri30 --output-on-failure      # one mechanism
 \file{docs/cvode_batch.md} & option A: counters, direct LU, warp kernels, fused setup \\
 \file{docs/rosenbrock.md} & option C: CPU method, tests, warp-per-state, Jacobian reuse, lanes \\
 \file{docs/reference.md} & reference datasets, error metric, achievable accuracy \\
-\file{docs/snapshot.md} & real Basilisk cells, replay on laptop and A30 \\
-\file{docs/integrator-choice.md} & the M3.7 decision and its measurements \\
+\file{docs/snapshot.md} & real Basilisk cells and their replay \\
+\file{docs/integrator-choice.md} & the choice of integrator and its measurements \\
+\file{docs/speedup.md} & speedup curve against the CPU, accuracy \\
+\file{docs/capi.md} & the C API \\
 \file{docs/profiling.md} & Nsight findings and before/after numbers \\
-\file{docs/literature-phase3.md} & literature review behind options A, B, C \\
+\file{docs/literature.md} & literature review behind options A, B, C \\
 \file{docs/sundials.md} & SUNDIALS build and toolchain test \\
 \end{tabularx}
 

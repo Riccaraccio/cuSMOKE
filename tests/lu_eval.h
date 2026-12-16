@@ -1,5 +1,5 @@
 #pragma once
-// Batch-reactor Newton matrix on the GPU from host arrays (M3.5 test): uploads
+// Batch-reactor Newton matrix on the GPU from host arrays (for the tests): uploads
 // the states, computes J on the device (batch_jacobian), then runs the device
 // LU: assemble M = I - gamma J, factor by the schedule, solve M x = b. No CUDA
 // types here, so the host-only test that includes OpenSMOKE++ can call it;

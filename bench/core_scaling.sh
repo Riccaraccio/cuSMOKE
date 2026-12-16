@@ -1,5 +1,5 @@
 #!/bin/bash
-# CPU strong scaling of the M3.8 baseline: serial CVODE per state
+# CPU strong scaling of the baseline: serial CVODE per state
 # (make_reference --from, OpenMP over states, schedule(dynamic, 1)) on the
 # same states with p = 1 ... all cores, for the core-equivalent and
 # cost-equivalent speedups of the GPU (bench/plot_core_scaling.py,

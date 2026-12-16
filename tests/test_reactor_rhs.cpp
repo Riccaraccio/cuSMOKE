@@ -1,11 +1,11 @@
-// M3.1: GPU batch-reactor RHS (batch_rhs, src/Reactor.cuh) against a CPU
+// GPU batch-reactor RHS (batch_rhs, src/Reactor.cuh) against a CPU
 // reference built on OpenSMOKE++, on randomized states of a real mechanism
 // (folder given as argv[1] by CMake; optional argv[2]: number of states).
 // Host-only translation unit: OpenSMOKE++ may be included in only one per
 // executable; the GPU side lives in rhs_eval.cu.
 //
 // The reference is reactor_rhs (opensmoke_reference.h), the reactor of
-// ReactorDevice.cuh written out on the CPU, which make_reference (M3.2) also
+// ReactorDevice.cuh written out on the CPU, which make_reference also
 // integrates:
 //   T <- clamp(T, 200 K, 5000 K), Y_k <- min(Y_k, 1) (no lower bound)
 //   wdot_k, Q from OpenSMOKE++ at the bounded (T, P, Y)

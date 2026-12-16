@@ -1,5 +1,5 @@
 #pragma once
-// GPU transport properties (Phase 2): what OpenSMOKE++'s
+// GPU transport properties: what OpenSMOKE++'s
 // TransportPropertiesMap_CHEMKIN gives the premixed flame, for a batch of
 // states. docs/flame-transport.md, "GPU transport".
 //

@@ -1,5 +1,5 @@
 #pragma once
-// Batched kinetics on the GPU from host arrays (M1.4-M1.5 tests): uploads the
+// Batched kinetics on the GPU from host arrays (for the tests): uploads the
 // states into a BatchState, runs formation_rates with a q_out buffer and
 // downloads everything. No CUDA types here, so host-only tests (.cpp, e.g. the
 // translation unit that includes OpenSMOKE++) can call it; implemented in

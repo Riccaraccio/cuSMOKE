@@ -1,5 +1,5 @@
 #!/bin/bash
-# SGE job: Phase 2 premixed-flame timing pass on the A30 (docs/premixed-flame.md).
+# SGE job: premixed-flame timing pass on the A30 (docs/premixed-flame.md).
 # Submit from the cuSMOKE repository root (build/ with test_capi_sources and libcusmoke_c.so):
 #   qsub bench/flame/sge_flame_timing.sh <flame-exe> [case ...]
 #   qsub -v RUNS="cpu split-cpu split-gpu" -l h_rt=24:00:00 bench/flame/sge_flame_timing.sh <flame-exe> creck2003_tot_ht_368

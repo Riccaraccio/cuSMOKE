@@ -1,4 +1,4 @@
-// M1.3: Thermo on hand-written tables, without OpenSMOKE++.
+// Thermo on hand-written tables, without OpenSMOKE++.
 //   1. Valid tables upload, and every table survives the round trip through a kernel.
 //   2. Each validation rule fires on a table that breaks it, with a message
 //      naming the problem, before anything is allocated.

@@ -1,6 +1,6 @@
 #pragma once
-// M3.6 plumbing: the CPU twin of option C over a whole dataset. Every state
-// is integrated over dt with the user's rosw_integrate (rosw_method.h) on a
+// The CPU twin of option C over a whole dataset. Every state
+// is integrated over dt with rosw_integrate (rosw_method.h) on a
 // ReactorProblem (rosw_reactor.h), OpenMP over states. Shared by
 // test_rosw_cpu (the twin against the reference and serial CVODE) and
 // test_rosw_batch (the GPU kernel against the twin). docs/rosenbrock.md.

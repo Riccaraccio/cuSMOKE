@@ -1,5 +1,5 @@
 #pragma once
-// Device evaluation of species thermodynamics from NASA-7 polynomials (M1.3).
+// Device evaluation of species thermodynamics from NASA-7 polynomials.
 // Design notes: docs/layout.md, "Device evaluation".
 //
 // Header-only by project rule (no separable compilation): include it from the

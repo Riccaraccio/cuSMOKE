@@ -1,4 +1,4 @@
-// M1.3: species thermo tables from a real mechanism (folder given as argv[1] by
+// Species thermo tables from a real mechanism (folder given as argv[1] by
 // CMake) through the adapter, uploaded through Thermo, and checked:
 //   1. every table survives the round trip, read through the view's pointers;
 //   2. the adapter agrees bit for bit with OpenSMOKE++'s ThermodynamicsMap

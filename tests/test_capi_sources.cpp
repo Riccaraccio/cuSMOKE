@@ -1,4 +1,4 @@
-// cusmoke_source_terms (C API, Phase 2) against OpenSMOKE++, on flame-like
+// cusmoke_source_terms (C API) against OpenSMOKE++, on flame-like
 // states of a real mechanism (folder as argv[1], from CMake):
 //   sources[k]  = MW_k wdot_k   [kg/(m^3 s)], what the premixed flame calls omega_
 //   sources[ns] = Q             [W/m^3],      the flame's Q_

@@ -20,7 +20,8 @@ a.out
 .idea/
 *.swp
 
-# Personal Claude Code notes
+# Personal Claude Code notes (CLAUDE.md only imports AGENTS.md)
+CLAUDE.md
 CLAUDE.local.md
 .claude/worktrees/
 

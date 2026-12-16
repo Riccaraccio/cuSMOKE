@@ -1,28 +1,29 @@
-# SUNDIALS with CUDA (M3.0)
+# SUNDIALS with CUDA
 
-Phase 3 integrates batches of reactors with CVODE (SUNDIALS) on the GPU:
-`NVECTOR_CUDA` holds the state, `SUNLinSol_SPGMR` gives the matrix-free solve
-(M3.3), and `SUNMatrix_cuSparse` + `SUNLinSol_cuSolverSp_batchQR` give the
-block-diagonal direct solve (M3.4–M3.5). cuSMOKE finds it with
-`-DCUSMOKE_USE_SUNDIALS=ON`.
+Option A (`cvode_batch`, `docs/cvode_batch.md`), `make_reference` and the
+CPU reference integrator use CVODE: `NVECTOR_CUDA` holds the GPU state,
+`SUNMatrix_cuSparse` the block-CSR Jacobian that cuSMOKE's own LU
+(`SUNLinSol_cuSmokeLU`) factors, and `SUNLinSol_SPGMR` gives the matrix-free
+fallback. cuSMOKE finds it with `-DCUSMOKE_USE_SUNDIALS=ON
+-DSUNDIALS_ROOT=<prefix>`.
 
 ## Build choices, and why
 
 | Option | Value | Why |
 |---|---|---|
-| Version | 7.9.0 (2026-09-03) | Latest release when M3.0 was done |
+| Version | 7.9.0 | |
 | `SUNDIALS_ENABLE_CUDA` | `ON` | `NVECTOR_CUDA`, `SUNMATRIX_CUSPARSE`, `SUNLINSOL_CUSOLVERSP` |
 | `SUNDIALS_INDEX_SIZE` | `32` | `SUNMATRIX_CUSPARSE` and `SUNLINSOL_CUSOLVERSP` are built only with 32-bit indices. Caps vector length and matrix nonzeros at 2^31 ≈ 2.1e9 (see below) |
 | `BUILD_SHARED_LIBS` / `BUILD_STATIC_LIBS` | `OFF` / `ON` | cuSMOKE links the CUDA runtime statically. Static SUNDIALS (also `CMAKE_CUDA_RUNTIME_LIBRARY=Static`) keeps one runtime per executable, with no `libcudart.so` next to a static copy |
-| `CMAKE_POSITION_INDEPENDENT_CODE` | `ON` | Allows linking into a shared library later (the Phase 4 C API for Basilisk) |
-| Packages | CVODE only | ARKODE, CVODES, IDA(S), KINSOL off. Rebuild if a later phase needs one |
+| `CMAKE_POSITION_INDEPENDENT_CODE` | `ON` | Allows linking into a shared library |
+| Packages | CVODE only | ARKODE, CVODES, IDA(S), KINSOL off |
 | `CMAKE_CUDA_ARCHITECTURES` | `75` laptop, `80` A30 | Same rule as cuSMOKE: build for the GPU that runs it, or list both |
 
 The 2^31 limit: the block-diagonal Jacobian of a batch has `n × nnz_per_state`
-nonzeros. At 621 species that could pass 2^31 for large batches. M3.7 has to
-check this. The plan already expects sparse or matrix-free solvers at that size.
+nonzeros: 58,350 per state at 621 species, so 2^31 is reached at about 37,000
+states. Option A's memory runs out well before that (`docs/integrator-choice.md`).
 
-## Laptop (done 2026-10-26)
+## Building it
 
 Installed in `~/opt/sundials-7.9.0-cuda`. Recipe (any download folder works;
 the source is the release tarball from GitHub):
@@ -63,13 +64,10 @@ cmake --build build -j
 ctest --test-dir build -R sundials --output-on-failure
 ```
 
-## A30 (to do)
-
-The same recipe, with the cluster fixes from `bench/README.md`
-(`set-gcc-13.2`, CMake >= 3.24 from conda or pip, `unset NVCC_PREPEND_FLAGS`),
-the cluster's `nvcc`, and `-DCMAKE_CUDA_ARCHITECTURES=80`. Build on a GPU node,
-or anywhere `nvcc` is available, since compiling does not need a GPU. Run the
-three examples and `test_sundials` on the A30 node.
+On the cluster: the same recipe, with the fixes in `bench/README.md`,
+"Running on the cluster (A30)" (`set-gcc-13.2`, CMake >= 3.24,
+`unset NVCC_PREPEND_FLAGS`), the cluster's `nvcc`, and
+`-DCMAKE_CUDA_ARCHITECTURES=80`. Compiling does not need a GPU.
 
 ## test_sundials
 
@@ -79,7 +77,7 @@ the exact solution, once matrix-free (SPGMR) and once with cuSolverSp batched
 QR. It tests the toolchain, not cuSMOKE. `ctest` runs it with 8 states; run
 `build/test_sundials [n]` by hand for other sizes (default 1000).
 
-Laptop, 2026-10-26, rtol 1e-8, atol 1e-14, to t = 1 s:
+Laptop (GTX 1650 Ti, WSL2), rtol 1e-8, atol 1e-14, to t = 1 s:
 
 | states | SPGMR steps | SPGMR linear iterations | batch QR steps | wall time (both) |
 |---|---|---|---|---|
@@ -88,7 +86,7 @@ Laptop, 2026-10-26, rtol 1e-8, atol 1e-14, to t = 1 s:
 | 32 | 1480 | 8707 | 502 | 17 s |
 | 1000 | 3569 | 20421 | 496 | 40 s |
 
-What this shows for M3.3–M3.6:
+What this shows:
 - **Unpreconditioned GMRES degrades with the batch.** CVODE sees the batch as
   one system, so one Krylov space must resolve every state's eigenvalues at
   once. Linear failures shrink the shared step. The direct block solve doesn't
@@ -96,7 +94,7 @@ What this shows for M3.3–M3.6:
   per call was too low for SPGMR here (`CVodeSetMaxNumSteps`).
 - **The step count grows with the batch even for the direct solve** (295 →
   ~500), because every state shares one step size and the error norm covers all
-  of them. That is the M3.6 question, on a toy problem.
+  of them: the step inflation of option A, on a toy problem.
 - **The cost per iteration is fixed overhead.** About 1.4 ms per GMRES iteration
   whatever the batch size: each iteration is a chain of small kernels and
   reductions that synchronize with the host. On WSL2 that dominates. For small

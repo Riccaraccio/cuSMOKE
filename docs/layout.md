@@ -1,9 +1,13 @@
-# Batch state layout (M1.1)
+# Memory layout
+
+The layout of every device buffer, and the reasons for it. Update this file
+when a layout changes.
+
+# Batch state
 
 Implemented in `src/BatchState.cuh` / `src/BatchState.cu`; checked by
 `tests/test_roundtrip.cu`. Measurements: GTX 1650 Ti Max-Q (sm_75), CUDA 12.6,
-`-O3`, `guide/examples/ch06_layout.cu` (memory-bound toy kernel, one read of
-each state's `Y`).
+`-O3`, a memory-bound toy kernel that reads each state's `Y` once.
 
 ## Layout
 
@@ -30,8 +34,9 @@ one aligned run per species row, and every row starts 256-byte aligned
 **Thread-per-state.** With SoA, lane `s` of a warp reads `Y[k*ld + s]`, so
 each species access is coalesced. Warp-per-state over SoA is the slow
 combination (45 GB/s at NS = 621, 10 GB/s at NS = 10), and a toy kinetics loop
-on the real CRECK connectivity favoured thread-per-state at large batches
-(guide ch. 9).
+on the real CRECK connectivity favoured thread-per-state at large batches.
+(The integrators' per-state work is a different case: option C and
+`WarpBatch` run a group of lanes per state, below.)
 
 ## Buffer contents and offsets
 
@@ -63,14 +68,10 @@ states; `download` discards them.
 The caller passes **AoS** (`Y_aos[s*ns + k]`, the natural per-state CPU
 layout); the device holds SoA. Packing happens on the host, in `upload` and
 `download`, into staging buffers allocated once in the constructor and reused
-on every call. The GPU transpose kernel (ch. 6 option 2) is deferred until
-profiling shows packing matters.
+on every call. A GPU transpose kernel would replace the host packing if
+profiling ever shows it matters.
 
-Phase 2 changes: the flame solver stores one vector per grid point, so
-`upload` will need a per-state-pointer variant, and the staging buffers become
-pinned (`cudaMallocHost`) for `cudaMemcpyAsync` on a stream (guide ch. 14).
-
-# Mechanism tables (M1.2)
+# Mechanism tables
 
 Host input `src/MechanismTables.h`; device side `src/MechanismView.cuh` /
 `src/MechanismView.cu`; filled from OpenSMOKE++ by the header-only adapter
@@ -140,7 +141,7 @@ reverse parameters (`REV`), `FORD`/`RORD`, negative `A`, CABR, Chebyshev,
 extended PLOG/falloff, and falloff with a single named third body `(+X)`. The
 CRECK 2003 soot mechanism and the H2/CO test mechanism use none of these.
 
-# Thermo tables (M1.3)
+# Thermo tables
 
 Host input `src/ThermoTables.h`; device side `src/ThermoView.cuh` /
 `src/ThermoView.cu`; filled from `kinetics.xml` by
@@ -199,7 +200,7 @@ also compiled by the host compiler, which does not know `__device__`.
   `*_must_be_recalculated_` flags because its map is a stateful object
   (`SetTemperature`, then several getters). The device functions keep no state:
   a kernel computes what it needs once per state and reuses it (for example
-  `g_k/RT` for all species before the reaction loop in M1.4). Caching across
+  `g_k/RT` for all species before the reaction loop). Caching across
   launches would cost `ns` doubles of global memory traffic per state per
   quantity, and `T` changes on every RHS call anyway.
 - **Two layers.** The raw layer takes coefficients (`cp_over_R(a, T)`, ...) and
@@ -214,7 +215,7 @@ also compiled by the host compiler, which does not know `__device__`.
   cancel. Taking the wrong range at `T_mid` (`>=` instead of `>`) gives ~5e-9
   on H2, so the test catches it.
 
-# Kinetics evaluation (M1.4–M1.5)
+# Kinetics evaluation
 
 Kernel `formation_rates` (`src/Kinetics.cu`, declared in `src/Kinetics.cuh`);
 device formulas in `src/KineticsDevice.cuh`. Reads `T`, `P`, `Y` of a
@@ -285,12 +286,11 @@ Injected bugs (Lindemann skipped, Δg from `c`, PLOG not interpolated, Troe
 `T**` term dropped) each fail on H2/CO with errors of 0.2 or more in the
 affected family.
 
-# Batch reactor state (M3.1)
+# Batch reactor state
 
 Function `batch_rhs` (`src/Reactor.cu`, declared in `src/Reactor.cuh`);
 device formulas in `src/ReactorDevice.cuh`. Computes `f(t, y)` of a batch of
-constant-pressure reactors, the right-hand side every Phase 3 integrator
-calls. Checked by `tests/test_reactor_rhs.cpp` against a CPU reference on
+constant-pressure reactors, the right-hand side every integrator calls. Checked by `tests/test_reactor_rhs.cpp` against a CPU reference on
 OpenSMOKE++.
 
 **Layout: state-major.** `y` and `dy` are flat device arrays of `n × (ns+1)`
@@ -306,9 +306,9 @@ P[s], rho[s], cp[s] per state: Pa, kg/m^3, J/(kg K)
 Exactly `n` states, no padding and no leading dimension: this is the layout
 of a CVODE vector, which has no room for padding states. `y` is only read.
 
-Why state-major, for now: it is the host layout the callers already use
+Why state-major: it is the host layout the callers already use
 (`Y[s*ns + k]`, see "Host interface" above), and one state is contiguous,
-which is what a per-state integrator (option C, M3.6) works on. The cost is
+which is what a per-state integrator (option C) works on. The cost is
 coalescing: at a given `k`, neighbouring threads read addresses `ns+1`
 doubles apart, where the species-major `BatchView` rows give consecutive
 addresses. `device_batch_reactor_rhs` takes the strides as arguments
@@ -319,7 +319,7 @@ integrator, not of the RHS alone.
 **Mapping.** Thread-per-state, as `formation_rates`: thread `s` handles state
 `s` and returns if `s >= n`. Block size from `block_size_for`
 (`src/LaunchConfig.cuh`); launched on the caller's stream (CVODE's, in
-M3.3), without synchronizing.
+option A), without synchronizing.
 
 **Physics** (as Basilisk's `gas_batch_nonisothermal_constantpressure`, with
 the differences listed in `ReactorDevice.cuh`):
@@ -335,7 +335,7 @@ dT/dt   = Q / (rho cp)
 `rho` and `cp` are inputs, frozen over the step, or evaluated from the state
 (the variable mode, below). Concentrations inside
 `state_formation_rates` come from the bounded `Y` (`c_k = c_tot x_k`), which
-need not sum to 1. There is no lower bound on `Y_k` (since 2026-11-04): with
+need not sum to 1. There is no lower bound on `Y_k`: with
 signed concentrations a species an integrator leaves slightly below 0 keeps
 its consumption terms and decays back towards 0. Clipping at 0, as Basilisk
 does, made such a value permanent and stalled CVODE with the direct LU
@@ -346,7 +346,7 @@ rate-determining side. A state whose `Y_k` are all `<= 0` has no mixture
 
 ## Variable rho and cp
 
-The sandbox's reactor with `VARPROP` does not freeze `rho` and `cp`: it
+Basilisk's reactor with `VARPROP` does not freeze `rho` and `cp`: it
 evaluates them from the state at every RHS call (basilisk-sandbox
 `src/reactors.h`, `gas_batch_nonisothermal_constantpressure`). That is the
 exact constant-pressure reactor; freezing them is a first-order splitting of
@@ -363,7 +363,7 @@ cp       = sum_k Y_k cp_k(T) / sum_k Y_k           [J/(kg K)], cp_k = R cp_over_
 (`cpMolar_Mixture_From_MoleFractions(x) / MolecularWeight_From_MoleFractions(x)`
 with `x` from unnormalized `Y`). The `rho` and `cp` inputs are then unused.
 
-Status (2026-11-30):
+Where it is implemented:
 
 - CPU: `reactor_rhs(..., variable)` (`tests/opensmoke_reference.h`, the
   sandbox's own OpenSMOKE++ calls), the FixedMW twin in `tests/fd_jacobian.h`,
@@ -371,7 +371,7 @@ Status (2026-11-30):
   set_properties`), `make_reference --properties variable`, datasets
   (`properties` header key, `docs/reference.md`), `cusmoke_batchreactor
   --engine twin --properties variable`.
-- Device (written at the user's request, 2026-11-30): a trailing `variable`
+- Device: a trailing `variable`
   flag on `device_batch_reactor_rhs` (`variable_rho_cp`, one more pass over
   the species) and on `warp_reactor_rhs` (`rho` is the setup's `C`, `cp` from
   `warp_variable_cp`, two more lane sums); `batch_rhs` with `rho = cp =
@@ -413,11 +413,11 @@ Measured max errors (GTX 1650 Ti, CUDA 12.6, Release, target 1e-10):
 
 Batches of 1, 33 and 4097 states also pass.
 
-# LU factors of option A (M3.5)
+# LU factors of option A
 
 `SUNLinSol_cuSmokeLU` (`src/SunLinSolLu.cu`) keeps the factors of
 `M = I - gamma J` of every state in one device array `a` of `n × nnz(L+U)`
-doubles, **entry-major** since 2026-11-05:
+doubles, **entry-major**:
 
 ```
 a[p*n + s]   = position p (lu order, LuSymbolic) of state s
@@ -432,7 +432,7 @@ layouts: `M` and CVODE's saved `J` live in a block-diagonal
 Why entry-major: thread-per-state, the 32 lanes of a warp then read the same
 position of 32 neighbouring states, 256 contiguous bytes, instead of 32
 sectors 12 KB apart (GRI) whose reuse depended on how many threads share an
-SM's L1. Measured with Nsight Compute on `test_lu` (2026-11-05): GRI at
+SM's L1. Measured with Nsight Compute on `test_lu`: GRI at
 16,000 states, `lu_factor_kernel` 47.3 → 3.6 µs and
 `lu_solve_kernel` 0.92 → 0.26 µs per state (GTX 1650 Ti, base clocks).
 `tests/lu_eval.cu` (`test_lu`) uses the same strides for `a`.
@@ -441,13 +441,12 @@ The Jacobian takes the same route: `cvode_batch`'s `jac` runs
 `batch_jacobian` into a scratch array `J_entry[e*n + s]` (`n × nnz(J)`
 doubles, allocated with the direct LU) and `entry_to_state_major` copies it
 into CVODE's state-major matrix (`J[s*nnz(J) + e]`) through 32 × 32
-shared-memory tiles, coalesced on both sides. Since 2026-11-05; GRI at
-16,000 states, 25.0 → 3.8 µs per state for the kernel, 0.24 µs for the copy.
+shared-memory tiles, coalesced on both sides. GRI at 16,000 states, 25.0 → 3.8 µs per state for the kernel, 0.24 µs for the copy.
 
-# Per-state work of option C (M3.6)
+# Per-state work of option C
 
 `rosw_batch` (`src/RoswBatch.cu`) has two kernels: warp-per-state (the
-default since 2026-11-17, `RoswBatchOptions::warp_per_state`) and
+default, `RoswBatchOptions::warp_per_state`) and
 thread-per-state. Both integrate each state over the whole `dt` and leave `y`
 in the `batch_rhs` layout, so the host copies it in and out unchanged.
 
@@ -460,7 +459,7 @@ One thread per state. The kernel's work splits by size:
 | `y`, `P`, `rho`, `cp` | `ns+1`, 1, 1, 1 | global | the `batch_rhs` layout (`y[s*(ns+1) + k]`, state-major) |
 | `J` | `nnz(J)` | global, `n × nnz(J)` doubles | **entry-major**: `J[e*n + s]` |
 | `a` (factors of `I - gamma h J`) | `nnz(L+U)` | global, `n × nnz(L+U)` doubles | **entry-major**: `a[p*n + s]` |
-| `u` (four stages) | `4(ns+1)` | global, `4n(ns+1)` doubles (since 2026-11-17; local before) | **entry-major**: `u_k[j]` at `(k(ns+1) + j)*n + s` |
+| `u` (four stages) | `4(ns+1)` | global, `4n(ns+1)` doubles | **entry-major**: `u_k[j]` at `(k(ns+1) + j)*n + s` |
 | `f0`, `rhs`, `y_new`, `err`, `z` | `ns+1` each | local arrays of the thread, `MaxNs+1` | the compiler's (interleaved by lane) |
 | status, steps, rejected, Jacobians | 4 ints | global, `RoswBatchDeviceStats[n]`, written once at the end | array of structs |
 
@@ -480,7 +479,7 @@ step's solution only after the four stages), and `rhs` as the RHS of stages
 2–4. `f0` is read-only inside a step: it survives a rejection, as in the CPU
 method.
 
-Per-thread footprint, cuobjdump, sm_75, Release (2026-11-17, `u` global):
+Per-thread footprint, cuobjdump, sm_75, Release:
 
 | `MaxNs` | Registers | Stack frame |
 |---|---|---|
@@ -490,17 +489,15 @@ Per-thread footprint, cuobjdump, sm_75, Release (2026-11-17, `u` global):
 | 256 | 136 | 18,480 B |
 | 640 | 136 | 46,128 B |
 
-With `u` local (2026-11-13 kernel, plus the Jacobian reuse of
-`docs/rosenbrock.md`) the MaxNs=128 instance had 163 registers and 13,408 B.
-Moving `u` out made no measurable difference in time (`docs/rosenbrock.md`,
-"What did not pay"). The stack frame includes the local arrays of the RHS and
+With `u` in local memory the MaxNs=128 instance had 163 registers and 13,408
+B; moving it out made no measurable difference in time. The stack frame includes the local arrays of the RHS and
 the Jacobian, and the driver reserves it for every thread that can be
 resident at once.
 
 ## Warp-per-state
 
 One group of G lanes per state (`RoswBatchOptions::lanes_per_state`: 8, 16
-or 32, the whole warp; since 2026-11-17, before that always 32), and a
+or 32, the whole warp), and a
 persistent grid: as many groups as fit on the GPU at once
 (`cudaOccupancyMaxActiveBlocksPerMultiprocessor` with the dynamic shared
 memory, times the SM count), each drawing the next state from a global
@@ -520,28 +517,22 @@ group of 32):
 | status and counters | 4 ints per state | global, `RoswBatchDeviceStats[n]` | written by lane 0 when the state is done |
 
 Shared memory per group is `8 (4 ns + 1)` bytes (2.8 KB for Solid-gas-88,
-19.9 KB for CRECK 621). Since 2026-11-19 one region holds `c`, `g`, `h`, `row`
-and `z` in turn: each is dead outside its call (RHS or Jacobian, factor,
-solve), and each call ends with `ln.sync()`; only `pinv` lives from the factor
-through the stages, across their RHS calls. Before, every buffer had its own
-space, `8 (6 ns + 3)` bytes (4.2 KB and 30 KB). A block has
-`ROSW_WARPS_PER_BLOCK` warps of `32/G` groups each, fewer warps if the
-device's shared memory per block is short (with G = 8, four groups of CRECK
-621 need 80 KB: `rosw_batch` refuses it). Since 2026-11-20 a block is one
-warp, and `__launch_bounds__(32, ROSW_MIN_BLOCKS_PER_SM)` with 16 blocks caps
-the kernel at 128 registers (`docs/profiling.md`, "Option C launch shape on
-the A30"). Before, a block was 4 warps with no cap. Before the aliasing, on the GTX 1650 Ti (sm_75,
-Release, Nsight Compute, Solid-gas-88), 186 registers per thread allowed 2
-blocks of 4 warps per SM and shared memory (16.8 KB per block) 3, so registers
-set the occupancy at 25%; the grid was 32 blocks, 128 warps. The read-only tables
-the lanes need (`WarpTables`: reaction order and families, stoichiometry by
-species, the `J` scatter map, L and U by columns) are built on the host by
-`WarpStateTables` (`src/WarpStateTables.cuh`, shared with option A's warp
-kernels below), once per `RoswWorkspace` since 2026-11-27 (once per call
-before; `rosw_batch` still builds a workspace per call); their use:
-`src/WarpStateDevice.cuh`, `docs/rosenbrock.md`, "Warp-per-state".
+19.9 KB for CRECK 621). One region holds `c`, `g`, `h`, `row` and `z` in turn:
+each is dead outside its call (RHS or Jacobian, factor, solve), and each call
+ends with `ln.sync()`; only `pinv` lives from the factor through the stages,
+across their RHS calls. A block is `ROSW_WARPS_PER_BLOCK` warps (default 1) of
+`32/G` groups each, fewer warps if the device's shared memory per block is
+short (with G = 8, four groups of CRECK 621 need 80 KB: `rosw_batch` refuses
+it), and `__launch_bounds__(32 * ROSW_WARPS_PER_BLOCK, ROSW_MIN_BLOCKS_PER_SM)`
+with 16 blocks caps the kernel at 128 registers (`docs/profiling.md`, "Option C
+launch shape"). The read-only tables the lanes need (`WarpTables`: reaction
+order and families, stoichiometry by species, the `J` scatter map, L and U by
+columns) are built on the host by `WarpStateTables` (`src/WarpStateTables.cuh`,
+shared with option A's warp kernels below), once per `RoswWorkspace`
+(`rosw_batch` builds a workspace per call); their use: `src/WarpStateDevice.cuh`,
+`docs/rosenbrock.md`, "Warp-per-state".
 
-## Persistent buffers and the C API (M4.3, 2026-11-27)
+## Persistent buffers and the C API
 
 `rosw_batch_device` takes `y`, `P`, `rho` and `cp` already on the device, in
 the `batch_rhs` layout, and keeps every other buffer of the tables above in a
@@ -554,13 +545,13 @@ handle, plus its own device `y` and `dy` (`n(ns+1)` each), `P`, `rho`, `cp`
 in one array of `3n` (`P` at `[0, n)`, `rho` at `[n, 2n)`, `cp` at `[2n, 3n)`,
 offsets from the current `n`), and pinned host copies of `y` and of that
 array. Its caller's layout is the device one: cell `i` at `y[i(ns+1)]`, `Y_k`
-then `T`, the sandbox's `y0ode`.
+then `T`, Basilisk's `y0ode`.
 
-# Option A warp-per-state (`WarpBatch`, 2026-11-17)
+# Option A warp-per-state (`WarpBatch`)
 
 `WarpBatch` (`src/WarpBatch.cuh`) runs option A's four batch operations
 with the device functions of option C's warp kernel, a group of G = 8, 16 or
-32 lanes per state; `cvode_batch`'s default since 2026-11-18 (`CvodeDirectLu::lanes`). Every array is
+32 lanes per state; `cvode_batch`'s default (`CvodeDirectLu::lanes`). Every array is
 state-major, CVODE's own layout, because the lanes of a group work on one
 state: the entries a group touches together are contiguous, which is what
 entry-major gave the thread-per-state kernels.
@@ -573,10 +564,10 @@ entry-major gave the thread-per-state kernels.
 | `a` (factors) | `nnz(L+U)` | **state-major** `a[s*nnz(L+U) + p]` | entry-major `a[p*n + s]` |
 | `pinv` (`1/u_ii`) | `ns+1` | state-major `[s*(ns+1) + i]`, written by the factor for the solves | none: the thread solve divides |
 
-With `CvodeDirectLu::fused_setup` (the default since 2026-11-19) CVODE's
+With `CvodeDirectLu::fused_setup` (the default) CVODE's
 matrix holds `J` from one evaluation to the next, and `WarpBatch::lu_setup`
-assembles `I - gamma J` into `a` directly (`docs/cvode_batch.md`, "Fused
-setup"); no `M` exists.
+assembles `I - gamma J` into `a` directly (`docs/cvode_batch.md`, "Direct
+sparse LU"); no `M` exists.
 
 Scratch: shared memory per group, `c`, `g/RT` (RHS), plus `h/RT`
 (Jacobian), `row` and `pinv` (factor), `z` (solve); `q` and the chunk sums

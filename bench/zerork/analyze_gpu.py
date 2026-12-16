@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summary of a zerork_gpu_bench.sh run (pair 3 of PLAN.md): per mechanism,
+"""Summary of a zerork_gpu_bench.sh run (pair 3 of README.md): per mechanism,
 batch and N, every method's time, steps and error, and its time relative to
 option C at the base rtol. Standard library only (runs on the cluster too).
 

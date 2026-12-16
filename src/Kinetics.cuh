@@ -1,5 +1,5 @@
 #pragma once
-// Batched gas-phase kinetics on the GPU (M1.4-M1.5): for every state of a
+// Batched gas-phase kinetics on the GPU: for every state of a
 // batch, the species formation rates wdot and the heat release Q, from the
 // mechanism and thermo tables already on the device. Implemented in
 // Kinetics.cu; device formulas in KineticsDevice.cuh.

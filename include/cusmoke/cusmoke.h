@@ -1,4 +1,4 @@
-/* cuSMOKE C API (M4.3): batched stiff chemistry on the GPU for a CFD code.
+/* cuSMOKE C API: batched stiff chemistry on the GPU for a CFD code.
  *
  * One call integrates n constant-pressure gas reactors (cells) over dt with
  * option C, the per-cell Rosenbrock-W integrator on the GPU (docs/capi.md,
@@ -169,7 +169,7 @@ CUSMOKE_API cusmoke_status cusmoke_integrate(cusmoke_t handle, int n, double dt,
                                              const double* P, const double* rho, const double* cp,
                                              double* sources, int* status, cusmoke_stats* stats);
 
-/* Source terms of n states, without integrating (Phase 2: the chemistry of
+/* Source terms of n states, without integrating (the chemistry of
  * the premixed flame, docs/premixed-flame.md).
  *   y        [n*(ns+1)] the states (the batch layout above)
  *   P        [n] Pa
@@ -191,7 +191,7 @@ CUSMOKE_API cusmoke_status cusmoke_source_terms(cusmoke_t handle, int n, const d
                                                 const double* P, double* sources,
                                                 cusmoke_stats* stats);
 
-/* Transport properties of n states (Phase 2: the transport of the premixed
+/* Transport properties of n states (the transport of the premixed
  * flame, docs/flame-transport.md), as OpenSMOKE++'s
  * TransportPropertiesMap_CHEMKIN gives them from the same kinetics.xml, with
  * X the mole fractions from Y as given (not clipped nor normalized):

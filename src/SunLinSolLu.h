@@ -1,5 +1,5 @@
 #pragma once
-// A SUNLinearSolver for CVODE (option A, M3.5): the Newton systems
+// A SUNLinearSolver for CVODE (option A): the Newton systems
 // (I - gamma J) x = b of the whole batch solved directly with the
 // fixed-pattern sparse LU (LUFactor.cuh), one state per thread, or with the
 // warp-per-state kernels of WarpBatch (WarpBatch.cuh).
@@ -17,7 +17,7 @@
 // M = I - gamma J inside the factor kernel. That spares CVODE's
 // SUNMatScaleAddI and its two copies of J per setup (one kernel each on a
 // SUNMatrix_cuSparse; 13 to 16% of option A's GPU time on the Fatehi cells,
-// bench/README.md, "Nsight Systems on the A30").
+// docs/profiling.md and docs/cvode_batch.md).
 //
 // (A SUNLINEARSOLVER_MATRIX_EMBEDDED solver would get neither: CVODE never
 // calls its setup, src/cvode/cvode_ls.c in SUNDIALS 7.9, so it would have to

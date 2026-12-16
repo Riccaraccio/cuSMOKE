@@ -1,5 +1,5 @@
 #pragma once
-// Finite-difference Jacobian of the batch-reactor RHS on the CPU (M3.4), the
+// Finite-difference Jacobian of the batch-reactor RHS on the CPU, the
 // reference for the pattern (test_jacobian_fd) and for the device Jacobian
 // (test_jacobian). Includes OpenSMOKE++ through opensmoke_reference.h: include
 // it from exactly one host-only .cpp per executable.

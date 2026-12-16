@@ -1,7 +1,6 @@
 #pragma once
-// Option A's batch kernels, warp-per-state (written at the user's request,
-// 2026-11-17): the RHS, the Jacobian and the sparse LU of every state of a
-// batch, with a group of 8, 16 or 32 lanes per state (WarpStateDevice.cuh, the
+// Option A's batch kernels, warp-per-state: the RHS, the Jacobian and the
+// sparse LU of every state of a batch, with a group of 8, 16 or 32 lanes per state (WarpStateDevice.cuh, the
 // device functions option C uses). Same results as batch_rhs (Reactor.cuh),
 // batch_jacobian (Jacobian.cuh) and batch_lu_factor / batch_lu_solve
 // (LUFactor.cuh) up to rounding; every layout is state-major, CVODE's own

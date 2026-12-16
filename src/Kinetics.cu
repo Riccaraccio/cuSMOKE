@@ -1,8 +1,8 @@
-// Rates of progress, formation rates and heat release on the GPU (M1.4-M1.5).
+// Rates of progress, formation rates and heat release on the GPU.
 // Interface: Kinetics.cuh. Formulas: KineticsDevice.cuh. Layout: docs/layout.md,
 // "Kinetics evaluation".
 //
-// Thread-per-state (guide ch. 9): thread s evaluates every reaction for state
+// Thread-per-state: thread s evaluates every reaction for state
 // s, so all lanes of a warp are on the same reaction at the same time. Table
 // reads are warp-uniform, and branches on the reaction family never diverge.
 #include "Kinetics.cuh"

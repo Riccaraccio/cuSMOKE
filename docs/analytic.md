@@ -1,7 +1,7 @@
-# Analytic integrator test (2026-11-20)
+# Analytic integrator test
 
 Every other integrator check in this project compares with another
-integrator. The M3.2 reference is serial CVODE at a tight tolerance
+integrator. The CPU reference is serial CVODE at a tight tolerance
 (`docs/reference.md`), and the benches compare with CVODE at the same
 tolerance. Neither says how far an integrator is from the true solution, or
 whether its error shrinks in proportion to its tolerance. This test answers
@@ -86,10 +86,10 @@ batch has 200 cold states, 381 igniting and 419 burning.
   CVODE at rtol 1e-12 is within 253 units of `chain_exact`, which is a closed
   form.
 
-## Tolerance sweep, laptop, 2026-11-20
+## Tolerance sweep, laptop
 
 The run used `bench/analytic_sweep.sh build --n 1000` on a GTX 1650 Ti Max-Q
-(sm_75), Release build, tree 18634bb plus this test. The data are in
+(sm_75), Release build. The data are in
 `bench/results/analytic_laptop_20261120/` (git-ignored) and the charts in its
 `plots/`. The setup:
 - rtol goes from 1e-3 to 1e-10, with `atol_Y = 1e-5 rtol` and
@@ -149,7 +149,7 @@ tolerance.
 
 The wall times in `work.png` are from 1000 states on the laptop. They show
 what each tolerance costs a method, not a GPU-against-CPU speed comparison
-(that is M3.8).
+(that is `docs/speedup.md`).
 
 ## Tests
 

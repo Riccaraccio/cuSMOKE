@@ -1,5 +1,5 @@
 #!/bin/bash
-# M3.8 calibration of the CPU baseline: make_reference (serial CVODE per
+# Calibration of the CPU baseline: make_reference (serial CVODE per
 # state, the baseline of bench/speedup_bench.sh) against OpenSMOKE++'s own
 # BatchReactor parametric analysis (OpenSMOKEppSolvers
 # src/batchreactor/BatchReactor.cpp:874, its OpenSMOKE BDF solver) on the

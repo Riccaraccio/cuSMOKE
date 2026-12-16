@@ -1,5 +1,5 @@
 #!/bin/bash
-# Pair 1 of bench/zerork/PLAN.md: OpenSMOKE++'s BatchReactor against Zero-RK's
+# Pair 1 of bench/zerork/README.md: OpenSMOKE++'s BatchReactor against Zero-RK's
 # CPU plugin, constant volume (OpenSMOKE++ has an analytic Jacobian only for
 # NonIsothermal-ConstantVolume), on the same states, one core each.
 #

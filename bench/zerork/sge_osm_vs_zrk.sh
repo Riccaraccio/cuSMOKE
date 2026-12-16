@@ -1,5 +1,5 @@
 #!/bin/bash
-# SGE job: pair 1 of bench/zerork/PLAN.md on the cluster. OpenSMOKE++'s
+# SGE job: pair 1 of bench/zerork/README.md on the cluster. OpenSMOKE++'s
 # BatchReactor against Zero-RK's CPU plugin, constant volume, on the A30 node's
 # CPU (the CPU of the cuSMOKE speedup curve), for several mechanisms, batch
 # sizes N and core counts P. Timings only; the accuracy comes from the tight

@@ -1,7 +1,6 @@
 #pragma once
-// Warp-per-state device functions (M3.6, written at the user's request,
-// 2026-11-17): the reactor RHS, its Jacobian and the sparse LU of one state,
-// with a group of G lanes of a warp (G = 8, 16 or 32) sharing the work. Used by
+// Warp-per-state device functions: the reactor RHS, its Jacobian and the
+// sparse LU of one state, with a group of G lanes of a warp (G = 8, 16 or 32) sharing the work. Used by
 // option C (rosw_batch, RoswBatch.cu) and by option A's warp-per-state kernels
 // (WarpBatch.cu). The thread-per-state versions are device_batch_reactor_rhs
 // (ReactorDevice.cuh), device_batch_reactor_jacobian (JacobianDevice.cuh) and

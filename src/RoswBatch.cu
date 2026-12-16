@@ -1,4 +1,4 @@
-// M3.6, option C: a Rosenbrock-W integrator per state on the GPU (RoswBatch.h).
+// Option C: a Rosenbrock-W integrator per state on the GPU (RoswBatch.h).
 //
 // The port of tests/rosw_method.h (rosw_integrate), thread-per-state; the
 // test compares this function with it state by state (docs/rosenbrock.md,
@@ -67,8 +67,8 @@ __device__ inline double rosw_initial_step_device(int size, const double* y, con
   return std::fmin(span, 0.01 * d0 / d1);
 }
 
-// Launch shape of the warp kernel (default since 2026-11-20, A30 job 662801,
-// docs/profiling.md, "Option C launch shape on the A30"): one-warp blocks,
+// Launch shape of the warp kernel (A30 job 662801,
+// docs/profiling.md, "Option C launch shape"): one-warp blocks,
 // and __launch_bounds__ asking for 16 of them per SM, which caps the kernel
 // at 128 registers (65,536 / (16 * 32)). The bound is a compiler hint, not a
 // device limit; the grid still comes from the occupancy API (warp_launch).
@@ -611,7 +611,7 @@ static WarpLaunch warp_launch(int ns, int n) {
 // --- Host side: the workspace and the entry points ---------------------------
 //
 // RoswWorkspace keeps every device buffer of a call (RoswBatch.h), so that a
-// caller that integrates one batch per time step (the C API, M4.3) allocates
+// caller that integrates one batch per time step (the C API) allocates
 // only while its batches grow. rosw_batch builds a workspace per call, as it
 // allocated per call before.
 

@@ -1,4 +1,4 @@
-// M3.2: compares the end states of two batch datasets (batch_dataset.h), e.g.
+// Compares the end states of two batch datasets (batch_dataset.h), e.g.
 // a GPU integrator's output against the CPU reference of make_reference. The
 // error of each state is in units of the tolerance:
 //   e_s = max_k |y_k - yref_k| / (rtol |yref_k| + atol_k)

@@ -1,6 +1,6 @@
 #pragma once
-// Constant-pressure gas batch reactor on the device (M3.1): the right-hand
-// side f(y) of one state, for every Phase 3 integrator (the batch kernel that
+// Constant-pressure gas batch reactor on the device: the right-hand
+// side f(y) of one state, for every integrator (the batch kernel that
 // CVODE calls in option A, and the per-state integrator of option C).
 //
 // The same reactor as Basilisk's gas_batch_nonisothermal_constantpressure
@@ -17,8 +17,8 @@
 //   dY_k/dt = MW_k wdot_k / rho                        [1/s]
 //   dT/dt   = Q / (rho cp)                             [K/s]
 // rho [kg/m^3] and cp [J/(kg K), mass-based] are inputs, frozen over the
-// step as in Basilisk without VARPROP, or, with `variable` (VARPROP, written
-// at the user's request 2026-11-30; docs/layout.md, "Variable rho and cp"),
+// step as in Basilisk without VARPROP, or, with `variable` (VARPROP;
+// docs/layout.md, "Variable rho and cp"),
 // those of the bounded state at this call:
 //   rho = P / (R T sum_k Y_k / MW_k)       (the density of the concentrations)
 //   cp  = sum_k Y_k cp_k(T) / sum_k Y_k   (OpenSMOKE++'s, Y not normalized)

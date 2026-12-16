@@ -157,7 +157,7 @@ def main():
     ap.add_argument("--vs", help="second bench CSV (another GPU) for gpu_vs.png")
     ap.add_argument("--label", help="name of this run in gpu_vs.png (default: its GPU)")
     ap.add_argument("--vs-label", help="name of the --vs run in gpu_vs.png (default: its GPU),\n"
-                    "e.g. --label 'after M1.7' --vs-label 'before M1.7' for two runs on one GPU")
+                    "e.g. --label 'after' --vs-label 'before' for two runs on one GPU")
     ap.add_argument("--transparent", action="store_true",
                     help="transparent figure and plot background (for slides)")
     a = ap.parse_args()

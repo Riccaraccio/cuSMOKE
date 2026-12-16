@@ -1,7 +1,7 @@
-// cuSMOKE C API (M4.3, include/cusmoke/cusmoke.h; docs/capi.md).
+// cuSMOKE C API (include/cusmoke/cusmoke.h; docs/capi.md).
 //
 // Plumbing around option C (and, for cusmoke_source_terms, the reactor RHS
-// alone, Phase 2): the mechanism is read once with OpenSMOKE++ and
+// alone): the mechanism is read once with OpenSMOKE++ and
 // uploaded (Mechanism, Thermo, LuSchedule); each call packs the cells into
 // pinned host buffers, copies them to persistent device buffers and runs
 // rosw_batch_device with a persistent RoswWorkspace. Nothing is allocated

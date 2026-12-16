@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plots of the M3.8 speedup curve (bench/speedup_bench.sh), one PNG per chart,
+"""Plots of the speedup curve (bench/speedup_bench.sh), one PNG per chart,
 in the style of plot_bench.py, and the break-even table.
 
     python3 bench/plot_speedup.py <run-dir> [--out DIR] [--transparent]

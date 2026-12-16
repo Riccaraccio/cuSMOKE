@@ -1,5 +1,5 @@
 #pragma once
-// Batch-reactor Jacobian on the GPU from host arrays (M3.4 test): uploads the
+// Batch-reactor Jacobian on the GPU from host arrays (for the tests): uploads the
 // states and the pattern, runs the device Jacobian, downloads it. No CUDA
 // types here, so the host-only test that includes OpenSMOKE++ can call it;
 // implemented in jacobian_eval.cu.

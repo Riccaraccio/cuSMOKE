@@ -1,4 +1,4 @@
-// M1.1 round trip: upload -> kernel through view() -> download, compared bit for bit.
+// Round trip: upload -> kernel through view() -> download, compared bit for bit.
 // The kernel only moves data (wdot = Y, Q = T + P); it is not chemistry. Tagged
 // values (Y = 1000*s + k) expose any AoS/SoA mix-up, n = 1000 exercises the
 // padding states, and one sentinel past each output array catches overruns.

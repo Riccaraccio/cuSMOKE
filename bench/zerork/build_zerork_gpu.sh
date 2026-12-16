@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Zero-RK with its GPU path (ENABLE_GPU, MAGMA), for pair 3 of PLAN.md.
+# Builds Zero-RK with its GPU path (ENABLE_GPU, MAGMA), for pair 3 of README.md.
 # BUILD.md, "GPU".
 #
 #   bash build_zerork_gpu.sh <src> <build> <prefix> <arch> [jobs]

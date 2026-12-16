@@ -1,4 +1,4 @@
-// M1.2: mechanism tables host -> device -> copy kernel -> host, compared bit for bit.
+// Mechanism tables host -> device -> copy kernel -> host, compared bit for bit.
 // Host-only translation unit (OpenSMOKE++ may be included in only one per
 // executable); the copy kernel lives in table_check.cu.
 // Loads the mechanism with OpenSMOKE++ (folder given as argv[1] by CMake), builds

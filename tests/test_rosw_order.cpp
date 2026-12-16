@@ -1,4 +1,4 @@
-// M3.6 plumbing: checks the user's rosw_step and rosw_integrate
+// Checks rosw_step and rosw_integrate
 // (tests/rosw_method.h) on the Kaps problem, which has an exact solution for
 // every eps:
 //   y1' = -(2 + 1/eps) y1 + y2^2 / eps,   y2' = y1 - y2 - y2^2,   y(0) = (1, 1)

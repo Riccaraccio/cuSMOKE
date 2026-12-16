@@ -1,5 +1,5 @@
 #pragma once
-// Constant-pressure gas batch reactor on the GPU (M3.1): host interface of the
+// Constant-pressure gas batch reactor on the GPU: host interface of the
 // right-hand side f(t, y) for a batch of states. Physics and clamping:
 // ReactorDevice.cuh. Kernel: Reactor.cu.
 #include "MechanismView.cuh"

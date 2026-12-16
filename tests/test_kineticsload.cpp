@@ -1,4 +1,4 @@
-// M1.4-M1.5: GPU kinetics (formation_rates, src/Kinetics.cu) against OpenSMOKE++
+// GPU kinetics (formation_rates, src/Kinetics.cu) against OpenSMOKE++
 // on randomized states of a real mechanism (folder given as argv[1] by CMake):
 //   1. rate of progress q of every reaction, worst error per reaction family;
 //   2. formation rates wdot of every species;

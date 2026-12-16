@@ -1,24 +1,24 @@
-# Batch-reactor Jacobian and its sparse LU (M3.4 plumbing)
+# Batch-reactor Jacobian and its sparse LU
 
-The integrators of Phase 3 solve `(I - gamma J) x = b` many times per step,
+The integrators solve `(I - gamma J) x = b` many times per step,
 with `J = df/dy` of the batch-reactor RHS (`batch_rhs`, `docs/layout.md`,
 "Batch reactor state"), `y = (Y_1 .. Y_ns, T)`, `n = ns + 1`. This page is the
 host side, computed once per mechanism: which entries of `J` can be nonzero,
 an ordering that keeps the LU factors sparse, the symbolic factorization and
-the elimination schedule a fixed-pattern LU follows (M3.5), then the device
-Jacobian (M3.4) in that pattern. The device LU (M3.5) is not here.
+the elimination schedule a fixed-pattern LU follows; then the device Jacobian
+in that pattern and the device LU.
 
 | File | Role |
 |---|---|
 | `src/JacobianPattern.h`, `.cpp` | `jacobian_pattern`, `minimum_degree_order`, `symbolic_lu` (`LuSymbolic`). CUDA-free, in `cusmoke` |
-| `tests/lu_reference.h` | CPU LU by the schedule (`assemble_newton`, `lu_factor_reference`, `lu_solve_reference`): the reference for M3.5 |
+| `tests/lu_reference.h` | CPU LU by the schedule (`assemble_newton`, `lu_factor_reference`, `lu_solve_reference`): the reference for the device LU |
 | `tests/test_jacobian_pattern.cpp` | ctest `jacobian_pattern`: hand-written mechanism, random matrices against dense LU. No OpenSMOKE++, no GPU |
 | `tests/fd_jacobian.h` | Finite-difference Jacobian of the CPU RHS (`Full`, `FixedMW`), the dependence probe, the noise estimate |
 | `tests/test_jacobian_fd.cpp` | ctest `jacobian_fd_<mech>`: pattern against the RHS, fill and FLOPs, LU without pivoting against Eigen |
 | `tests/check_lu_fill.py` | The same fill and FLOPs from SciPy's SuperLU (by hand, after `test_jacobian_fd --mtx DIR`) |
 | `src/JacobianDevice.cuh`, `src/Jacobian.{cuh,cu}` | `batch_jacobian`: the analytic FixedMW Jacobian of every state on the device, in the pattern, thread-per-state |
-| `src/LuScheduleView.{cuh,cu}` | `LuSchedule`: `LuSymbolic` validated and uploaded once, `LuScheduleView` for kernels (M3.5 plumbing) |
-| `src/LUFactorDevice.cuh` | `assemble_lu`, `factor_lu`, `solve_lu`: the LU of one state on the device, through strides (M3.5, written as plumbing at the user's request) |
+| `src/LuScheduleView.{cuh,cu}` | `LuSchedule`: `LuSymbolic` validated and uploaded once, `LuScheduleView` for kernels |
+| `src/LUFactorDevice.cuh` | `assemble_lu`, `factor_lu`, `solve_lu`: the LU of one state on the device, through strides |
 | `src/LUFactor.{cuh,cu}` | `batch_lu_setup` (assemble + factor, pivot flag per state), `batch_lu_factor` (from an assembled `M`, CVODE's path) and `batch_lu_solve`, thread-per-state |
 | `tests/test_lu.cpp`, `lu_eval.{h,cu}` | ctest `lu_<mech>`: the device LU against `lu_reference.h` and a dense solve. `lu_check_<mech>`: the check of the check |
 | `tests/test_jacobian.cpp`, `jacobian_eval.{h,cu}` | ctest `jacobian_<mech>`: the device Jacobian against finite differences, in both layouts |
@@ -52,11 +52,10 @@ sparse part, `J_c D`: the **FixedMW** Jacobian, the Jacobian of `f` with
 (`rho` and `cp` are frozen inputs of `batch_rhs`; at fixed `MW_mix`,
 `dc_k/dT = -c_k / T` as in the full RHS).
 
-The choice is yours (M3.4), and changes the values, not the pattern:
+The rank-one term is dropped (`J ≈ J_c D`): an approximate Jacobian costs
+Newton iterations in CVODE and nothing in accuracy for a Rosenbrock-W method,
+which is built for one. The alternatives change the values, not the pattern:
 
-- **Drop the rank-one term** (`J ≈ J_c D`). An approximate Jacobian costs
-  Newton iterations in CVODE and nothing in accuracy for a Rosenbrock-W
-  method (M3.6), which is built for one.
 - **Keep it** through Sherman–Morrison: `I - gamma J_c D` is factored as
   here, and the rank-one correction costs one more triangular solve per
   factorization and a dot product per solve.
@@ -73,7 +72,7 @@ expects `eff - 1`.
 
 ## Variable rho and cp
 
-With `rho` and `cp` evaluated from the state at every call (the sandbox's
+With `rho` and `cp` evaluated from the state at every call (Basilisk's
 `VARPROP`, `docs/layout.md`, "Variable rho and cp"), FixedMW also holds
 `MW_mix` in `rho = P MW_mix / (R T)`, so `1/rho` moves with `T` only, and
 `cp = sum_k Y_k cp_k / sum_k Y_k` with `T` and `Y`. On top of the frozen
@@ -88,7 +87,7 @@ d f_T / dY_m +=  -f_T (cp_m - cp) / (cp sum_k Y_k)          T row, every species
 The third line reaches every species, including those in no reaction (the T
 row of `jacobian_pattern` has only species that are in some row), so an exact
 variable-property J needs a dense T row; within the present pattern those
-entries would be dropped. The terms through `MW_mix` (the sandbox's
+entries would be dropped. The terms through `MW_mix` (Basilisk's
 `f_i MW/MW_j` and `f_T MW/MW_j`) are rank one and dropped with the rest of
 FixedMW's.
 
@@ -98,7 +97,7 @@ twin the J of the frozen formulas evaluated at the state's own `rho` and `cp`
 (what a device kernel gets that only adds `rho` and `cp` to the RHS and
 calls its present Jacobian with them), against the finite-difference J of
 the variable-property RHS. On the variable-property reference batches (200
-states, rtol 1e-7, Jacobian age 1, laptop, 2026-11-30):
+states, rtol 1e-7, Jacobian age 1, laptop):
 
 | Batch | steps median/max, frozen physics | variable, exact J | variable, frozen-formula J | largest error (units), the three |
 |---|---|---|---|---|
@@ -155,7 +154,7 @@ without pivoting. Row `i` of `L + U` is row `i` of `B` plus, for every
 part of row `k`. That is exact for unsymmetric `B`, and has 6% (GRI) to 18%
 (CRECK 368) fewer nonzeros than the symmetric `B + B^T` structure.
 
-### Measured (2026-10-30, `test_jacobian_fd`)
+### Measured (`test_jacobian_fd`)
 
 `nnz` of `J` with third body exact, of `L + U` (unit diagonal of `L` not
 stored), and FLOPs per factorization and per solve (`LuSymbolic`):
@@ -199,10 +198,10 @@ over the `U` part of row `k`. `from_a` scatters the entries of `J` (pattern
 order) to their positions in `lu`; `assemble_newton` builds `I - gamma J`
 with it. Solves run in permuted indices: `b'_i = b[perm[i]]`, then
 `x[perm[i]] = x'_i`. `lu_reference.h` is this loop on the CPU, and what
-M3.5's device LU is checked against.
+the device LU is checked against.
 
 `upd_dst` has `(factor FLOPs - divisions) / 2` entries: 3.2 million ints for
-CRECK 621, 13 MB, shared by all states (read-only data, guide ch. 7).
+CRECK 621, 13 MB, shared by all states (read-only data).
 
 ### Pivots
 
@@ -212,9 +211,8 @@ states per mechanism and compares the solve with Eigen's partial-pivoting LU.
 Worst relative residual `|Mx - b| / (|M| |x|)`: `6.6e-18` (CRECK 621). The
 smallest pivot relative to the largest entry of its row is small, 2.5e-11
 (CRECK 368) to 2.0e-9 (GRI), because stiff rows have off-diagonal entries far
-above 1. The residuals show it does no harm at these states. M3.5 should
-repeat the check on the test batches (`--dataset`) and at the `gamma` the
-integrators actually use.
+above 1. The residuals show it does no harm at these states; `test_lu` repeats the
+check on the test batches (below).
 
 ## Checking the device Jacobian (`test_jacobian`)
 
@@ -254,7 +252,7 @@ rounds, and gave entries of 1e5 where the true value is 0.
 (what the test compares) and entry-major `J[e*n + s]`, and requires the two
 to agree bit for bit.
 
-Measured (2026-10-30, GTX 1650 Ti Max-Q, Release), worst `|J - J_fd|` in
+Measured (GTX 1650 Ti Max-Q, Release), worst `|J - J_fd|` in
 units of the bound:
 
 | States | tol 1e-6 | tol 1e-8 |
@@ -275,8 +273,7 @@ differences resolve, and CRECK 621 reaches it on two diagonal entries.
 `batch_rhs` vector, one thread per state, into any pattern from
 `jacobian_pattern`. Entry `e` of state `s` goes to
 `J[s*state_stride + e*entry_stride]`, so the layout is the caller's: `(nnz,
-1)` state-major, `(1, n)` entry-major. The layout the LU reads is decided in
-M3.5. Formulas, per reaction, in `src/JacobianDevice.cuh`:
+1)` state-major, `(1, n)` entry-major. Formulas, per reaction, in `src/JacobianDevice.cuh`:
 
 - **Formulation:** FixedMW, the rank-one term through `MW_mix` dropped
   ("Formulation" above). `dM/dc_m = eff_m - 1`.
@@ -305,12 +302,8 @@ M3.5. Formulas, per reaction, in `src/JacobianDevice.cuh`:
   the bounded state, and a zero column for every `y_m` outside its bound
   (`Y_m > 1`, `T` outside [200, 5000] K), where the RHS uses the bound and
   does not depend on `y_m`. `Y_m` has no lower bound (signed
-  concentrations), so a negative species keeps its column. History: the RHS
-  first clipped `Y` at 0 and the Jacobian kept the unclipped derivative
-  there, which stalled CVODE's Newton iteration on H2/CO ignition and
-  burning (`M_kk = 1 + gamma |J_kk|` instead of 1); zeroing those columns
-  fixed the stall but made negative values permanent, which is why the
-  lower bound was removed (`docs/cvode_batch.md`, "Direct sparse LU").
+  concentrations), so a negative species keeps its column
+  (`docs/cvode_batch.md`, "Why the RHS has no lower bound on Y").
   `test_jacobian`'s states are inside the bounds, so it does not see the
   difference.
 
@@ -323,10 +316,11 @@ irreversible reactions.
 
 Cost per state: four `[ns]` arrays in local memory (`c`, `g/RT`, `h/RT`,
 `wdot`, 20 KB at 640 species), and global read-modify-writes into `J` with
-a binary search per scattered entry. A precomputed (reaction, column) to
-position map would remove the searches. Not profiled yet.
+a binary search per scattered entry; entry-major it is FP64-bound
+(`docs/profiling.md`). The warp-per-state kernels use a precomputed
+(reaction, column) to position map instead of the searches.
 
-## Checking the device LU (`test_lu`, M3.5)
+## Checking the device LU (`test_lu`)
 
 `LuSchedule` (`src/LuScheduleView.cuh`) uploads a `LuSymbolic` into one
 device allocation (13.7 MB for CRECK 621, mostly `upd_dst`), after checking
@@ -347,7 +341,7 @@ relative residual
 reports, without failing on them, the factors and `x` against
 `lu_reference.h` and the smallest pivot relative to its row.
 
-Check of the check (2026-10-30, `--check-the-check`, CPU variants in place
+Check of the check (`--check-the-check`, CPU variants in place
 of the device): the schedule with fused multiply-adds, which is what nvcc
 emits for `a -= l*u`, gives residuals of at most 1e-18 on all five
 mechanisms (8 random states). It also gives factors that differ from the
@@ -359,8 +353,9 @@ fails. ctest runs this as `lu_check_<mech>`.
 Pivots on the test batches (the check asked for in "Pivots"): on the 8 H2/CO
 and GRI datasets, 200 states each, the smallest pivot relative to its row is
 2.2e-11 (GRI cold, `gamma` 1e-4) and the largest FMA-variant residual is
-1.9e-17 (GRI burning, `gamma` 1e-8). No pivoting is safe on these states.
-The `gamma` CVODE uses is not measured yet.
+1.9e-17 (GRI burning, `gamma` 1e-8). No pivoting is safe on these states;
+the integrators report the smallest pivot of every factorization they make
+(option C on CRECK 114 burning: 1.4e-12 relative to its row).
 
 ### Device LU (`src/LUFactorDevice.cuh`, `src/LUFactor.cuh`)
 
@@ -377,11 +372,11 @@ state, solve keeps the permuted vector in a per-thread array (`MaxN` up to
 641) and reads `b` and writes `x` in the `batch_rhs` layout. A per-state
 integrator calls the device functions inside its own kernel instead.
 
-Checked (2026-11-04, GTX 1650 Ti Max-Q, Release): all five mechanisms (8
+Checked (GTX 1650 Ti Max-Q, Release): all five mechanisms (8
 random states) and the eight H2/CO and GRI datasets (200 states) pass
 `test_lu`, state-major, and the device functions also in entry-major. The
 residuals are those of the CPU FMA variant of `--check-the-check`, digit for
 digit (at most 1.9e-17), as expected from nvcc contracting `a -= l*u` into an
-FMA. No pivot is flagged on these states. Since 2026-11-05 `test_lu` and
-`SunLinSolLu.cu` keep the factors entry-major (`docs/layout.md`, "LU factors
-of option A"); J and M stay state-major.
+FMA. No pivot is flagged on these states. `test_lu` keeps the factors
+entry-major, as the thread-per-state path of option A does (`docs/layout.md`,
+"LU factors of option A"); J and M stay state-major.

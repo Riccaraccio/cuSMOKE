@@ -1,6 +1,5 @@
 // Kinetics benchmark: GPU formation_rates (src/Kinetics.cu) against OpenSMOKE++
 // on the CPU, serial and OpenMP, for one mechanism and a range of batch sizes.
-// First baseline for M1.7; the method follows guide ch. 11.
 //
 //   bench_kinetics <kinetics-folder> [--n 64,256,...] [--reps R] [--cpu-reps R]
 //                  [--threads T] [--cpu-budget S] [--label NAME] [--csv FILE]

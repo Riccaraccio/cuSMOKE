@@ -1,4 +1,4 @@
-// M3.5: the device LU of the batch-reactor Newton matrix M = I - gamma J
+// The device LU of the batch-reactor Newton matrix M = I - gamma J
 // (no pivoting, minimum-degree order, the schedule of LuSymbolic) against the
 // same LU on the CPU (lu_reference.h) and a dense solve.
 //

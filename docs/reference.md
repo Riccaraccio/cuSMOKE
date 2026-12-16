@@ -1,6 +1,6 @@
-# CPU reference for the batch-reactor integrators (M3.2)
+# CPU reference for the batch-reactor integrators
 
-Every Phase 3 integrator (option A, M3.3; option C, M3.6) advances a batch of
+Every integrator (options A and C) advances a batch of
 constant-pressure reactors over one interval `dt`. This is what they are
 checked against: the same states, integrated one at a time on the CPU at
 tight tolerances, with the same right-hand side.
@@ -12,7 +12,7 @@ tight tolerances, with the same right-hand side.
 | `tests/cpu_integrator.h` | `CpuIntegrator`: serial CVODE on `reactor_rhs`, one state at a time |
 | `tests/make_reference.cpp` | Builds a test batch, integrates it, checks it, writes the dataset |
 | `tests/compare_batch.cpp` | Compares the end states of two datasets |
-| `tests/test_cvode_batch.cpp` | M3.3 harness: option A on a dataset, compared in-process |
+| `tests/test_cvode_batch.cpp`, `tests/test_rosw_batch.cpp` | the integrators on a dataset, compared in-process |
 
 `make_reference` needs OpenSMOKE++ and SUNDIALS (`-DCUSMOKE_USE_SUNDIALS=ON`);
 `compare_batch` needs neither.
@@ -46,40 +46,27 @@ in units of the GPU default tolerance (`rtol 1e-7`, `atol_Y 1e-12`,
 So on the most sensitive H2/CO ignition state the reference itself carries
 up to ~3 units of the GPU tolerance. Everywhere else it is well below 1.
 
-**Why `Y_k >= 0` is constrained: negative mass fractions.** (Measured with
-the RHS of M3.1, which clipped `Y_k` at 0. Since 2026-11-04 the RHS has no
-lower bound, so the mechanism below no longer applies: a negative species
-keeps its consumption and decays back. The reference keeps the constraint by
-default; its unconstrained behaviour with the new RHS has not been
-re-measured at these tight tolerances. `docs/cvode_batch.md`.) Without the
-constraint, BDF can overshoot a fast-decaying species below 0 (high-order
-BDF is not L-stable). The clamp of the RHS then removes that species'
-consumption, so nothing pulls it back. It stays negative, and the matching
-amount of its elements shows up in other species. Seen on H2/CO burning states:
-- carbon is present only as noise, about 1e-15;
-- OCHO decomposes in a fraction of a microsecond at 2500 K;
-- over `dt = 1e-5 s`, OCHO reached −1.1e-8 and CO2 +8.9e-9 at `rtol = 1e-10`,
-  `atol_Y = 1e-14`, against −4.5e-12 and +2.5e-12 at `rtol = 1e-12`,
-  `atol_Y = 1e-16`.
-
-Elements stay conserved; the composition does not. On CRECK 114 without the
-constraint, CVODE failed outright with `atol_Y <= 1e-15` (repeated
-error-test failures at `h ~ 1e-13 s`). At `rtol = 1e-10`, `atol_Y = 1e-14` it went through,
-but one burning state took 38567 steps (median 289) and ended with
-`Y_k` down to −4.5e-8. The exact solution never leaves `Y_k >= 0`, so the
-constraint only removes integration error. It does not make CRECK 114 cheap:
-single states still take tens of thousands of steps (table under "Cost"). The GPU integrators will meet
-the same effect without it: watch for negative `Y_k` and step counts on
-burning states in M3.3 and M3.6.
+**Why `Y_k >= 0` is constrained.** Without the constraint, BDF can overshoot
+a fast-decaying species below 0 (high-order BDF is not L-stable), and the
+matching amount of its elements shows up in other species: on H2/CO burning
+states, OCHO (carbon present only as noise, decomposing in a fraction of a
+microsecond at 2500 K) reached −1.1e-8 and CO2 +8.9e-9 at `rtol = 1e-10`,
+against −4.5e-12 and +2.5e-12 at `rtol = 1e-12` (measured with an RHS that
+clipped `Y_k` at 0; the RHS now has no lower bound, `docs/cvode_batch.md`). On
+CRECK 114 without the constraint CVODE failed with `atol_Y <= 1e-15`, and at
+`rtol = 1e-10` one burning state took 38567 steps (median 289). The exact
+solution never leaves `Y_k >= 0`, so the constraint only removes integration
+error. It does not make CRECK 114 cheap: single states still take tens of
+thousands of steps (table under "Cost").
 
 `--unconstrained 1` drops the constraint. Use it for a reference whose step
-counts compare directly with an unconstrained GPU integrator (M3.6:
-"per-state step counts close to the CPU's"), at the GPU's tolerances.
+counts compare directly with an unconstrained GPU integrator, at the GPU's
+tolerances.
 
 ### Variable rho and cp
 
 `--properties variable` integrates with `rho` and `cp` evaluated from the
-state at every RHS call, as the sandbox with `VARPROP` (`docs/layout.md`,
+state at every RHS call, as Basilisk with `VARPROP` (`docs/layout.md`,
 "Variable rho and cp"); the default, `frozen`, keeps them at the initial
 state's. Only the reference integration changes: the ignition trajectories
 that pick the initial states always refresh `rho` and `cp` per chunk, so the
@@ -88,7 +75,7 @@ two datasets of one seed have the same `y0`, `P`, `rho` and `cp`, and
 differ). The dataset records the mode (`properties`, "Format").
 
 How far the two models are apart on the test batches (200 states,
-`dt = 1e-5 s`, the default seed; laptop, 2026-11-30): end temperature,
+`dt = 1e-5 s`, the default seed): end temperature,
 variable minus frozen, and the difference in units of the GPU tolerance
 (rtol 1e-7, atol_Y 1e-12, atol_T 1e-6 K):
 
@@ -107,8 +94,7 @@ On the real cell batches `T` moves much less over one chemistry call
 (Fatehi halves: median 0.15-0.24 K, largest 9.4 K; laminar flames: largest
 8.6-40 K, in 0-2% of the cells beyond 0.1% of T), where a rough estimate,
 `dT · dT / (2T)`, puts the frozen model's error at about one tolerance unit on
-Fatehi and tens of units in the worst flame cells. Not yet measured with
-replays.
+Fatehi and tens of units in the worst flame cells.
 
 ctest: `reference_variable_<batch>_<mech>` (ignition and burning, H2/CO and
 GRI) writes `<mech>_<batch>_variable.bin`; `rosw_cpu_variable_<batch>_<mech>`
@@ -117,14 +103,14 @@ GPU.
 
 ### Radiation
 
-`--radiation T_env` adds the optically thin radiation of the sandbox's gas
+`--radiation T_env` adds the optically thin radiation of Basilisk's gas
 reactor (`radiation.h`, `opensmoke_optically_thin`) to `dT/dt`:
 `divq_rad = -4 sigma kP (T^4 - T_env^4)`, with OpenSMOKE++'s own
 `kPlanckMix` (`TransportPropertiesMap_CHEMKIN`, through `CpuRadiation` in
-`tests/opensmoke_reference.h`), `sigma` the sandbox's 5.669e-8, `T_env` the
+`tests/opensmoke_reference.h`), `sigma` 5.669e-8 as in Basilisk, `T_env` the
 case's `TG0`. Off by default. As with `--properties`, the initial states do
 not change, and the dataset records it (`radiation`, "Format"). It combines
-with `--properties variable`, the sandbox's reactor with `VARPROP`.
+with `--properties variable`, Basilisk's reactor with `VARPROP`.
 
 ctest: `reference_radiation_<batch>_<mech>` (ignition and burning, H2/CO and
 GRI, `T_env` 300 K) and `reference_variable_radiation_burning_<mech>`.
@@ -184,9 +170,9 @@ Without a `.meta` file every state is at `--P` (default 101325 Pa) and of
 kind `unknown`; `--P` together with a `.meta` file is an error (`--meta
 none` ignores the file). `--meta FILE` and `--end FILE` name the files
 explicitly, `none` turns one off. The run's log has a line `CHEMDUMP <iter>
-<half> dtc <dtc>` for each dumped call: pass that `dtc` as `--dt`. (Dumps
-made before 2026-11-16 have neither the `.end` file nor this line; their
-`dtc` is half of the step in the run's `tsolve.dat`.)
+<half> dtc <dtc>` for each dumped call: pass that `dtc` as `--dt`. (Older dumps have
+neither the `.end` file nor this line; their `dtc` is half of the step in the
+run's `tsolve.dat`.)
 
 With a `.end` file, `make_reference` prints the replay against the run's
 end states, the run as the reference, in units of the replay's tolerances
@@ -206,24 +192,13 @@ make_reference ~/basilisk/OpenSMOKEppInterface/kinetics/biomass/Solid-gas-88/kin
     --rtol 1.1920929e-5 --atol-Y 1e-10 --atol-T 1e-10 --run-out run-134065-2.bin
 ```
 
-Differences from the run that stay: the physics is cuSMOKE's (`rho` and
-`cp` frozen over the call, no radiation), while the sandbox's reactor
+Differences from the run: by default the physics is cuSMOKE's (`rho` and
+`cp` frozen over the call, no radiation), while Basilisk's reactor
 recomputes `rho` and `cp` at each evaluation under `VARPROP`, uses the
-constant `rhoG` and `cpG` without it, and adds the optically thin radiation.
-The comparison with the `.end` states measures these differences together
-with the two solvers' errors.
-
-**First use (2026-11-16, `test/chemistry.c` of the sandbox, 256 cells of
-`biomass/Red-gas-2507` at 900 K, no `VARPROP`).** In this test, with no
-transport, the clipped `.end` of each first half equals the `.cells` of the
-second half bit for bit. The comparison found that the test's reactor runs
-over `dtc` = 0.5 s, not `DT/2` = 5e-5 s: the test calls `dtnext (DT)`
-without assigning the result, and the loop of `run.h` never sets `dt`, which
-stays 1. Replayed at 5e-5 s, CH2O ends at 1e-11 against the run's 2.2e-5
-(7.7e4 tolerance units); at 0.5 s, at 2.8e-5 (1.6e4 units; constant `rhoG`
-= 0.3 and `cpG` = 1100 in the run, radiation). The same `dtnext (DT)` is in
-the sandbox's `chemistry-solid.c`, `gas-source-cell.c`,
-`opensmoke-binning.c` and `strang-cell.c`.
+constant `rhoG` and `cpG` without it, and adds the optically thin radiation
+(`--properties variable`, `--radiation T_env` match it). The comparison with
+the `.end` states measures these differences together with the two solvers'
+errors.
 
 ## Format
 
@@ -231,7 +206,7 @@ One file holds one batch. First a text header, one `key value` per line:
 `cusmoke-batch 1`, `mechanism`, `batch`, `integrator`, `ns`, `n`, `dt`,
 `rtol`, `atol_Y`, `atol_T` (the tolerances `y1` was computed with),
 `properties` (`frozen` or `variable`: the reactor's `rho` and `cp`; absent
-in files written before 2026-11-30, which read as `frozen`), `radiation`
+reads as `frozen`), `radiation`
 (`off`, or `T_env` in K: the optically thin radiation; absent reads as
 `off`), and `species`
 with the names. Then the line `data`, followed by binary arrays in
@@ -271,7 +246,7 @@ files whose initial states, `P`, `rho`, `cp` or `dt` differ.
 ## How accurate an integrator can be
 
 A toy mechanism with exact end states measures this without a reference
-integrator: `docs/analytic.md` (2026-11-20). On its thermal runaway, every
+integrator: `docs/analytic.md`. On its thermal runaway, every
 method's largest error is 10^2 to 10^5 times its tolerance, in the states
 still in their induction period at the end of `dt`.
 
@@ -295,7 +270,8 @@ solver's own tolerance units (`atol` the same for Y and T):
 
 The error in relative terms falls 47–74× for 100× tighter tolerances on the
 ignition and burning batches. So OpenSMOKE++ converges to this reference,
-and in tolerance units the error stays roughly constant. The M3.3 tests take
+and in tolerance units the error stays roughly constant. The
+`cvode_batch` tests take
 10× the worst column-1 value over the two mechanisms as their limit
 (`ignition` 6e5, `burning` 3e3, `mixed` 6e4; `CMakeLists.txt`). `cold` is
 100 instead. Option A judges the whole batch with one weighted RMS norm
@@ -328,5 +304,5 @@ Median and max steps per state (CVODE, constrained):
 | CRECK 114 | 3 / 28 | 294 / 57336 | 358 / 58829 |
 
 `ctest` builds H2/CO and GRI 3.0 (all four batches, 200 states) into
-`build/reference/`, as fixtures of the M3.3 tests. Generate CRECK 114 by
-hand. The CRECK 368/621 references have not been tried.
+`build/reference/`, as fixtures of the integrator tests. Generate CRECK 114
+by hand (minutes); CRECK 368 and 621 take hours on the CPU.

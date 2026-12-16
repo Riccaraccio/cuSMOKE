@@ -1,4 +1,4 @@
-// M3.3: option A (cvode_batch, src/CvodeBatch.h) against the M3.2 CPU
+// Option A (cvode_batch, src/CvodeBatch.h) against the CPU
 // reference. Integrates the initial states of a make_reference dataset with
 // one CVODE over the batch on the GPU, and reports the error of every state
 // in units of the GPU tolerance (batch_dataset.h), plus CVODE's counters.
@@ -8,9 +8,9 @@
 //                    [--nonnegative 1] [--dgmax G] [--msbp K] [--lanes 0|8|16|32]
 //                    [--fused 0|1]
 //
-// --solver: lu (default) the direct sparse LU of M3.5 (CvodeDirectLu), on
+// --solver: lu (default) the direct sparse LU (CvodeDirectLu), on
 // the Jacobian pattern with third bodies exact and its minimum-degree LU;
-// spgmr the matrix-free SPGMR of M3.3. --nonnegative 1: with CVODE's
+// spgmr the matrix-free SPGMR. --nonnegative 1: with CVODE's
 // Y_k >= 0 constraint (off by default, CvodeTolerances). --dgmax and --msbp:
 // redo the linear-solver setup when gamma changes by more than G, or every K
 // steps (CvodeTolerances::dgmax_lsetup, lsetup_frequency; default CVODE's).
